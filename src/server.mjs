@@ -2,6 +2,9 @@ import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { createProvider, NominatimError } from './provider.mjs';
 import { geocode } from './geocode.mjs';
+import { createAddressParser } from './address-parser.mjs';
+
+const parser = createAddressParser({ mode: process.env.ADDRESS_PARSER_MODE ?? 'rules', url: process.env.LIBPOSTAL_URL });
 
 import { createObserver } from './geonames.mjs';
 
@@ -62,7 +65,7 @@ const server = createServer(async (request, response) => {
 
   if (request.method === 'GET' && path === '/api/health') {
     try {
-      return send(response, 200, { ready: true, mode: provider.mode, ...await provider.status() });
+      return send(response, 200, { ready: true, mode: provider.mode, addressParserMode: parser.mode, ...await provider.status() });
     } catch (error) {
       return sendFailure(response, error, { ready: false, mode: provider.mode });
     }
@@ -83,7 +86,7 @@ const server = createServer(async (request, response) => {
     if (typeof address !== 'string' || !/[\p{L}\p{N}]/u.test(address) || address.length > 500) {
       return send(response, 400, { error: 'invalid_address' });
     }
-    return send(response, 200, await geocode(address, provider, observer));
+    return send(response, 200, await geocode(address, provider, observer, parser));
   } catch (error) {
     return sendFailure(response, error);
   } finally {
