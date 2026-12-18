@@ -24,14 +24,33 @@ function notice(message, tone = '') {
   $('status').dataset.tone = tone;
 }
 
+function failureText(result, httpStatus) {
+  switch (result?.reason) {
+    case 'upstream_connection': return 'Backend chưa kết nối được với Nominatim. Kiểm tra container và nhật ký nominatim.';
+    case 'database_not_ready': return 'Nominatim báo cơ sở dữ liệu chưa sẵn sàng (mã ' + result.statusCode + ').';
+    case 'upstream_timeout': return 'Nominatim chưa phản hồi trong 8 giây. Kiểm tra tải máy và thử lại.';
+    case 'upstream_http': return 'Nominatim trả HTTP ' + result.upstreamStatus + '. Kiểm tra nhật ký nominatim.';
+    case 'invalid_response': return 'Nominatim trả dữ liệu không hợp lệ. Kiểm tra URL và phiên bản dịch vụ.';
+    default: return 'API DRS trả HTTP ' + httpStatus + '. Kiểm tra nhật ký backend.';
+  }
+}
+
+let healthTimer;
+let healthRequest = 0;
 async function status() {
+  clearTimeout(healthTimer);
+  const id = ++healthRequest;
   try {
     const response = await fetch('/api/health');
     const result = await response.json();
+    if (id !== healthRequest) return;
     $('mode').textContent = result.mode === 'fixture' ? 'Dữ liệu giả lập'
-      : result.ready ? 'Nominatim nội bộ' : 'Nominatim đang khởi tạo hoặc chưa sẵn sàng';
+      : result.ready ? 'Nominatim nội bộ' : failureText(result, response.status);
+    if (!result.ready) healthTimer = setTimeout(status, 10000);
   } catch {
-    $('mode').textContent = 'Chưa kết nối được dịch vụ';
+    if (id !== healthRequest) return;
+    $('mode').textContent = 'Chưa kết nối được API DRS';
+    healthTimer = setTimeout(status, 10000);
   }
 }
 status();
@@ -106,7 +125,7 @@ $('query').addEventListener('submit', async (event) => {
     });
     if (response.status === 400) notice('Nhập địa chỉ có nội dung, tối đa 500 ký tự.', 'error');
     else if (response.status === 429) notice('Dịch vụ đang bận. Hãy thử lại sau.', 'error');
-    else if (!response.ok) notice('Dịch vụ chưa sẵn sàng. Kiểm tra trạng thái import Nominatim.', 'error');
+    else if (!response.ok) notice(failureText(await response.json().catch(() => null), response.status), 'error');
     else render(await response.json());
   } catch {
     notice('Không kết nối được với dịch vụ.', 'error');

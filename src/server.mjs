@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
-import { createProvider } from './provider.mjs';
+import { createProvider, NominatimError } from './provider.mjs';
 import { geocode } from './geocode.mjs';
 
 import { createObserver } from './geonames.mjs';
@@ -16,6 +16,13 @@ const assets = new Map(await Promise.all([
   ['/styles.css', 'styles.css', 'text/css'],
 ].map(async ([path, file, type]) =>
   [path, { type: type + '; charset=utf-8', data: await readFile(new URL('../public/' + file, import.meta.url)) }])));
+
+function sendFailure(response, error, extra = {}) {
+  if (error instanceof NominatimError) {
+    return send(response, 503, { ...extra, error: 'geocoder_unavailable', ...error.details });
+  }
+  return send(response, 500, { ...extra, error: 'internal_error' });
+}
 
 function send(response, status, data) {
   response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -56,8 +63,8 @@ const server = createServer(async (request, response) => {
   if (request.method === 'GET' && path === '/api/health') {
     try {
       return send(response, 200, { ready: true, mode: provider.mode, ...await provider.status() });
-    } catch {
-      return send(response, 503, { ready: false, mode: provider.mode });
+    } catch (error) {
+      return sendFailure(response, error, { ready: false, mode: provider.mode });
     }
   }
 
@@ -77,8 +84,8 @@ const server = createServer(async (request, response) => {
       return send(response, 400, { error: 'invalid_address' });
     }
     return send(response, 200, await geocode(address, provider, observer));
-  } catch {
-    return send(response, 503, { error: 'geocoder_unavailable' });
+  } catch (error) {
+    return sendFailure(response, error);
   } finally {
     active -= 1;
   }

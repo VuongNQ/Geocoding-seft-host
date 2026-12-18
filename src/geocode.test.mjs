@@ -61,5 +61,19 @@ test('production adapter uses the Nominatim API contract and detects status erro
   assert.equal(requests[0].searchParams.get('format'), 'jsonv2');
   assert.equal(requests[0].searchParams.get('countrycodes'), 'vn');
   assert.equal(requests[0].searchParams.get('addressdetails'), '1');
-  await assert.rejects(provider.status(), /not ready/);
+  await assert.rejects(provider.status(), { details: { reason: 'database_not_ready', statusCode: 700 } });
+});
+
+test('distinguishes Nominatim HTTP errors and invalid search responses', async (t) => {
+  let status = 503;
+  const upstream = createServer((request, response) => {
+    response.writeHead(status);
+    response.end('unavailable');
+  });
+  await new Promise((resolve) => upstream.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => upstream.close(resolve)));
+  const provider = createProvider({ mode: 'nominatim', baseUrl: 'http://127.0.0.1:' + upstream.address().port });
+  await assert.rejects(provider.search('Quy Nhơn'), { details: { reason: 'upstream_http', upstreamStatus: 503 } });
+  status = 200;
+  await assert.rejects(provider.search('Quy Nhơn'), { details: { reason: 'invalid_response' } });
 });

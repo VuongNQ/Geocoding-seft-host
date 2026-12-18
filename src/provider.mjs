@@ -1,3 +1,10 @@
+export class NominatimError extends Error {
+  constructor(reason, details = {}) {
+    super(reason);
+    this.details = { reason, ...details };
+  }
+}
+
 function mockPlace(name, hierarchy, lat, lon, addresstype) {
   return {
     name, lat, lon, addresstype,
@@ -34,13 +41,19 @@ export function createProvider({ mode = 'fixture', baseUrl }) {
   async function get(path, parameters) {
     const url = new URL(path, base);
     url.search = new URLSearchParams(parameters);
-    const response = await fetch(url, {
-      headers: { Accept: 'application/json' },
-      redirect: 'error',
-      signal: AbortSignal.timeout(8000),
-    });
-    if (!response.ok) throw new Error('Nominatim HTTP ' + response.status);
-    return response.json();
+    const signal = AbortSignal.timeout(8000);
+    try {
+      const response = await fetch(url, {
+        headers: { Accept: 'application/json' }, redirect: 'error', signal,
+      });
+      if (!response.ok) throw new NominatimError('upstream_http', { upstreamStatus: response.status });
+      return await response.json();
+    } catch (error) {
+      if (error instanceof NominatimError) throw error;
+      if (signal.aborted) throw new NominatimError('upstream_timeout');
+      if (error instanceof SyntaxError) throw new NominatimError('invalid_response');
+      throw new NominatimError('upstream_connection');
+    }
   }
 
   return {
@@ -50,12 +63,13 @@ export function createProvider({ mode = 'fixture', baseUrl }) {
         q: query, format: 'jsonv2', countrycodes: 'vn', addressdetails: '1',
         limit: '5', 'accept-language': 'vi',
       });
-      if (!Array.isArray(rows)) throw new Error('Invalid geocoder response');
+      if (!Array.isArray(rows)) throw new NominatimError('invalid_response');
       return rows.slice(0, 5);
     },
     async status() {
       const result = await get('/status', { format: 'json' });
-      if (result.status !== 0) throw new Error('Nominatim is not ready');
+      if (!Number.isInteger(result?.status)) throw new NominatimError('invalid_response');
+      if (result.status !== 0) throw new NominatimError('database_not_ready', { statusCode: result.status });
       return { dataUpdated: result.data_updated ?? null, version: result.software_version ?? null };
     },
   };
