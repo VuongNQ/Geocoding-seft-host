@@ -1,10 +1,11 @@
 """Private, single-worker HTTP adapter. No address/access logs."""
 import json
 from http.server import BaseHTTPRequestHandler, HTTPServer
-from postal.parser import parse_address
+from postal_adapter import parse_address
 
 # Fail startup if the model cannot load.
-parse_address("1 đường mẫu, Việt Nam")
+if not parse_address("1 đường mẫu, Việt Nam"):
+    raise RuntimeError("Libpostal startup smoke test returned no components")
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
