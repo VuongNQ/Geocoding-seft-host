@@ -9,7 +9,8 @@
   "scripts": {
     "start": "node src/server.mjs",
     "test": "node --test",
-    "sync:geonames": "node scripts/import-geonames.mjs"
+    "sync:geonames": "node scripts/import-geonames.mjs",
+    "batch": "node scripts/batch.mjs"
   },
   "dependencies": {
     "adm-zip": "0.6.1"
