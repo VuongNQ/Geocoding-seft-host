@@ -1,0 +1,39 @@
+services:
+  nominatim:
+    image: "${NOMINATIM_IMAGE:-mediagis/nominatim:5.3}"
+    shm_size: 1g
+    environment:
+      PBF_URL: "${PBF_URL:-https://download.geofabrik.de/asia/vietnam-latest.osm.pbf}"
+      NOMINATIM_PASSWORD: "${NOMINATIM_PASSWORD:?Set NOMINATIM_PASSWORD in .env}"
+      REPLICATION_URL: https://download.geofabrik.de/asia/vietnam/updates/
+      UPDATE_MODE: "${UPDATE_MODE:-none}"
+      REPLICATION_UPDATE_INTERVAL: "86400"
+      IMPORT_STYLE: full
+      IMPORT_WIKIPEDIA: "false"
+      FREEZE: "false"
+      THREADS: "4"
+      GUNICORN_WORKERS: "2"
+      POSTGRES_MAINTENANCE_WORK_MEM: 1GB
+      POSTGRES_AUTOVACUUM_WORK_MEM: 256MB
+      POSTGRES_EFFECTIVE_CACHE_SIZE: 8GB
+    volumes:
+      - nominatim-data:/var/lib/postgresql/16/main
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/status', timeout=3).close()"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30m
+
+  demo:
+    build: .
+    environment:
+      GEOCODER_MODE: nominatim
+      NOMINATIM_URL: http://nominatim:8080
+    ports:
+      - "127.0.0.1:${DEMO_PORT:-3000}:3000"
+    depends_on:
+      - nominatim
+
+volumes:
+  nominatim-data:

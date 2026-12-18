@@ -1,0 +1,65 @@
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import test from 'node:test';
+import { geocode, queryPlan } from './geocode.mjs';
+import { createProvider } from './provider.mjs';
+
+const locGiang = 'Lộc Giang, X. Ân Tường Đông, H. Hoài Ân, Bình Định';
+const fixture = createProvider({ mode: 'fixture' });
+
+test('expands the old chain and preserves the village in the updated query', () => {
+  const plan = queryPlan(locGiang.normalize('NFD'));
+  assert.equal(plan.normalized, 'Lộc Giang, xã Ân Tường Đông, huyện Hoài Ân, Bình Định');
+  assert.equal(plan.variants[1].query, 'Lộc Giang, xã Hoài Ân, Gia Lai');
+  assert.equal(queryPlan('X. Mỹ Đức, H. An Lão, Bình Định').variants.length, 1);
+});
+
+test('records a village suggestion while blocking routing', async () => {
+  const result = await geocode(locGiang, fixture);
+  assert.equal(result.status, 'candidate');
+  assert.equal(result.coordinateKind, 'synthetic');
+  assert.equal(result.suggested.matchLevel, 'village');
+  assert.equal(result.routingEligible, false);
+});
+
+test('records an area fallback without upgrading it to a village match', async () => {
+  const result = await geocode('Định Bình Nam, Hoài Đức, TX. Hoài Nhơn, Bình Định', fixture);
+  assert.equal(result.status, 'needs_review');
+  assert.equal(result.candidates[0].matchLevel, 'area');
+  assert.equal(result.suggested, null);
+});
+
+test('requires review for a same-named village in the wrong commune', async () => {
+  const result = await geocode('Thôn Tân Phú, X. Mỹ Đức, H. Phù Mỹ, Bình Định', fixture);
+  assert.equal(result.status, 'needs_review');
+  assert.equal(result.candidates[0].administrativeMatch, false);
+  assert.equal(result.suggested, null);
+});
+
+test('reports an unresolved query without assigning coordinates', async () => {
+  const result = await geocode('Địa danh thử nghiệm chưa có, Việt Nam', fixture);
+  assert.equal(result.status, 'unresolved');
+  assert.equal(result.suggested, null);
+  assert.equal(result.candidates.length, 0);
+});
+
+test('production adapter uses the Nominatim API contract and detects status errors', async (t) => {
+  const requests = [];
+  const upstream = createServer((request, response) => {
+    const url = new URL(request.url, 'http://localhost');
+    requests.push(url);
+    response.setHeader('Content-Type', 'application/json');
+    response.end(url.pathname === '/status' ? '{"status":700}' : '[]');
+  });
+  await new Promise((resolve) => upstream.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => upstream.close(resolve)));
+
+  const provider = createProvider({ mode: 'nominatim', baseUrl: 'http://127.0.0.1:' + upstream.address().port });
+  assert.deepEqual(await provider.search('Quy Nhơn'), []);
+  assert.equal(requests[0].pathname, '/search');
+  assert.equal(requests[0].searchParams.get('q'), 'Quy Nhơn');
+  assert.equal(requests[0].searchParams.get('format'), 'jsonv2');
+  assert.equal(requests[0].searchParams.get('countrycodes'), 'vn');
+  assert.equal(requests[0].searchParams.get('addressdetails'), '1');
+  await assert.rejects(provider.status(), /not ready/);
+});

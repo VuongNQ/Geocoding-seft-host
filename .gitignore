@@ -1,0 +1,6 @@
+.env
+node_modules/
+data/
+output/
+*.osm.pbf
+__pycache__/
