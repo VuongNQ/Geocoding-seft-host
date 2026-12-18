@@ -1,0 +1,8 @@
+[
+  {"address":"53/5a Đường Nhiêu Tứ, Phú Nhuận, Hồ Chí Minh","expected":{"house_number":"53/5A","road":"Nhiêu Tứ","ward":null,"district":null,"city":"Thành phố Hồ Chí Minh"}},
+  {"address":"12/3B Đường Mẫu, P. Mẫu, Q. Mẫu, TP. Hồ Chí Minh","expected":{"house_number":"12/3B","road":"Mẫu","ward":"Mẫu","district":"Mẫu","city":"Thành phố Hồ Chí Minh"}},
+  {"address":"Thôn Mẫu, X. Mẫu, H. Mẫu, T. Mẫu","expected":{"house_number":null,"road":null,"hamlet":"Mẫu","ward":"Mẫu","district":"Mẫu","city":"Mẫu"}},
+  {"address":"53/5a, Phú Nhuận, Hồ Chí Minh","expected":{"house_number":"53/5A","road":null,"ward":null,"district":null}},
+  {"address":"Đường Mẫu, Phường Mẫu, Tỉnh Mẫu","expected":{"house_number":null,"road":"Mẫu","ward":"Mẫu","city":"Mẫu"}},
+  {"address":"Nhà 12/3B đường Mẫu Phường Mẫu","expected":{"house_number":"12/3B","road":"Mẫu"}}
+]
