@@ -34,15 +34,21 @@ export function createObserver(path, enabled = true) {
     try {
       const parts = plan.normalized.split(', ').filter(Boolean);
       for (const [index, term] of parts.entries()) {
+        if (plan.parsed?.detailIndexes.includes(index)) continue;
         const search = key(term);
         const rows = lookup.all(search.exact, search.folded);
         if (!rows.length) continue;
         const contexts = parts.slice(index + 1);
         if (plan.areas) contexts.push(...plan.areas.current);
-        const expected = new Set(contexts.map((name) => key(name).folded));
+        const contextKey = (name) => {
+          const folded = key(name).folded;
+          return ['ho chi minh', 'ho chi minh city', 'ho chi minh city (hcmc)', 'hcm', 'tphcm', 'tp hcm'].includes(folded)
+            ? 'ho chi minh' : folded;
+        };
+        const expected = new Set(contexts.map(contextKey));
         const candidates = rows.map((row) => {
           const parents = JSON.parse(row.parents);
-          const matchedParents = parents.filter((name) => expected.has(key(name).folded));
+          const matchedParents = parents.filter((name) => expected.has(contextKey(name)));
           return { id: row.id, name: row.name, featureCode: row.code, parents, matchedParents,
             nameMatch: row.exactMatch ? 'name_or_alias' : 'accent_folded' };
         });
