@@ -48,6 +48,14 @@
             </table>
           </div>
         </div>
+        <section id="json-panel" class="json-panel" aria-labelledby="json-heading" hidden>
+          <div class="json-header">
+            <h3 id="json-heading">JSON tra cứu đầy đủ</h3>
+            <button type="button" id="copy-json" class="secondary">Sao chép JSON</button>
+          </div>
+          <p id="copy-feedback" class="copy-feedback" role="status"></p>
+          <textarea id="json-content" aria-label="Dữ liệu JSON tra cứu" readonly spellcheck="false" rows="14" wrap="off"></textarea>
+        </section>
       </section>
     </div>
     <footer><a href="https://www.openstreetmap.org/copyright" rel="noreferrer">© OpenStreetMap contributors</a> <span>· Dữ liệu bản đồ của chế độ Nominatim</span></footer>

@@ -77,3 +77,24 @@ test('distinguishes Nominatim HTTP errors and invalid search responses', async (
   status = 200;
   await assert.rejects(provider.search('Quy Nhơn'), { details: { reason: 'invalid_response' } });
 });
+
+test('keeps complete provider rows in each query attempt, including rejected candidates', async () => {
+  const raw = {
+    name: 'Định Bình Nam', display_name: 'Định Bình Nam, Gia Lai, Việt Nam',
+    lat: '14.4139001', lon: '109.0455101', osm_type: 'node', osm_id: 123,
+    addresstype: 'hamlet', importance: 0.2, place_rank: 20,
+    boundingbox: ['14.4', '14.5', '109.0', '109.1'],
+    address: { country_code: 'vn', municipality: 'Phường Bồng Sơn', state: 'Gia Lai' },
+  };
+  const rejected = { ...raw, lat: 'invalid', osm_id: 456 };
+  const provider = {
+    mode: 'nominatim',
+    async search(query) { return query.includes('Bồng Sơn') ? [raw, rejected] : []; },
+  };
+  const result = await geocode('Định Bình Nam, Hoài Đức, TX. Hoài Nhơn, Bình Định', provider);
+  assert.deepEqual(result.attempts[0].results, []);
+  assert.deepEqual(result.attempts[1].results, [raw, rejected]);
+  assert.equal(result.attempts[1].resultCount, 2);
+  assert.equal(result.candidates.length, 1);
+  assert.equal(result.suggested.osmId, 123);
+});

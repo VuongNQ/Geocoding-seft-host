@@ -112,23 +112,62 @@ function render(result) {
   $('details').hidden = false;
 }
 
+function showJson(value) {
+  $('json-content').value = JSON.stringify(value, null, 2);
+  $('json-content').scrollTop = 0;
+  $('json-content').scrollLeft = 0;
+  $('copy-feedback').textContent = '';
+  $('json-panel').hidden = false;
+}
+
+$('copy-json').addEventListener('click', async () => {
+  const content = $('json-content');
+  try {
+    await navigator.clipboard.writeText(content.value);
+    $('copy-feedback').textContent = 'Đã sao chép JSON.';
+  } catch {
+    content.focus();
+    content.select();
+    $('copy-feedback').textContent = 'JSON đã được chọn. Nhấn Cmd+C hoặc Ctrl+C để sao chép.';
+  }
+});
+
 $('query').addEventListener('submit', async (event) => {
   event.preventDefault();
   $('submit').disabled = true;
   $('details').hidden = true;
+  $('json-panel').hidden = true;
+  $('json-content').value = '';
+  $('copy-feedback').textContent = '';
+  const request = { address: $('address').value };
   notice('Đang tra cứu…');
   try {
     const response = await fetch('/api/geocode', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ address: $('address').value }),
+      body: JSON.stringify(request),
     });
+    const body = await response.text();
+    let result;
+    try {
+      result = JSON.parse(body);
+    } catch {
+      showJson({ request, httpStatus: response.status, response: null, rawBody: body });
+      notice('API trả nội dung không phải JSON.', 'error');
+      return;
+    }
+    showJson({ request, httpStatus: response.status, response: result });
     if (response.status === 400) notice('Nhập địa chỉ có nội dung, tối đa 500 ký tự.', 'error');
     else if (response.status === 429) notice('Dịch vụ đang bận. Hãy thử lại sau.', 'error');
-    else if (!response.ok) notice(failureText(await response.json().catch(() => null), response.status), 'error');
-    else render(await response.json());
+    else if (!response.ok) notice(failureText(result, response.status), 'error');
+    else render(result);
   } catch {
-    notice('Không kết nối được với dịch vụ.', 'error');
+    if ($('json-panel').hidden) {
+      showJson({ request, httpStatus: null, response: null, error: 'network_error' });
+      notice('Không kết nối được với dịch vụ.', 'error');
+    } else {
+      notice('Không hiển thị được kết quả. Xem JSON tra cứu để kiểm tra dữ liệu.', 'error');
+    }
   } finally {
     $('submit').disabled = false;
     status();

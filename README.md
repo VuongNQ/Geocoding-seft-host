@@ -38,6 +38,10 @@ Docker Compose chỉ công bố giao diện và API ở loopback. Nominatim và 
 
 Để benchmark có thể lặp lại, đặt `PBF_URL` thành bản theo ngày, đặt `NOMINATIM_IMAGE` bằng digest của image đã xác nhận, ghi lại checksum và giữ `UPDATE_MODE=none`. Sau nghiệm thu, có thể bật `UPDATE_MODE=continuous` trên pilot để lấy diff Việt Nam. Kiểm tra `dataUpdated` qua API health sau khi cập nhật.
 
+## JSON tra cứu
+
+Sau mỗi lần tra cứu, khối **JSON tra cứu đầy đủ** hiển thị địa chỉ gốc (request), mã HTTP và toàn bộ response API DRS. Nút **Sao chép JSON** lấy đúng nội dung đang hiển thị. Mỗi phần tử attempts chứa results với nguyên dữ liệu ứng viên mà Nominatim trả về cho truy vấn đó (tối đa 5), bao gồm các trường gốc như address, place_rank, importance, boundingbox và osm_id khi có. Ứng viên bị lọc khỏi kết quả DRS vẫn xuất hiện trong results. GeoNames hiển thị toàn bộ dữ liệu quan sát mà API trả về. Lỗi HTTP và lỗi kết nối cũng có JSON chẩn đoán.
+
 ## Chạy danh sách CSV
 
 Cài Python 3 rồi chạy lệnh sau khi API đã sẵn sàng.

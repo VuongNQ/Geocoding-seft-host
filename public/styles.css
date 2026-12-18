@@ -46,3 +46,12 @@ th { background: #f4f7f5; color: #435b50; }
 footer { color: var(--muted); padding: 24px 0; font-size: .85rem; }
 footer a { color: #13634e; }
 @media (max-width: 760px) { .workspace { grid-template-columns: 1fr; } }
+
+.json-panel { margin-top: 24px; padding-top: 18px; border-top: 1px solid var(--line); }
+.json-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.json-header h3 { margin: 0; }
+.secondary { background: #f5f8f6; border: 1px solid #aabcb3; color: #13634e; padding: 7px 12px; font-size: .85rem; font-weight: 600; }
+.secondary:hover { background: #e7f3ec; }
+.copy-feedback { color: var(--muted); margin: 6px 0; font-size: .83rem; }
+.copy-feedback:empty { margin: 0; }
+#json-content { background: #172a27; color: #ecf7f0; border-color: #445d53; font: .81rem/1.6 ui-monospace, SFMono-Regular, Consolas, monospace; min-height: 220px; margin-bottom: 0; }

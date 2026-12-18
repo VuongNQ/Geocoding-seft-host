@@ -95,7 +95,7 @@ export async function geocode(address, provider, observer) {
   for (const variant of plan.variants) {
     if (variant.kind === 'area_only' && [...candidates.values()].some(isMatchingVillage)) break;
     const rows = await provider.search(variant.query);
-    attempts.push({ ...variant, resultCount: rows.length });
+    attempts.push({ ...variant, resultCount: rows.length, results: rows });
     for (const row of rows) {
       const candidate = candidateFrom(row, variant.kind, plan);
       if (!candidate) continue;
