@@ -2,9 +2,9 @@
 #include <libpostal/libpostal.h>
 #include <stddef.h>
 
-int drs_postal_setup(void) {
-    if (!libpostal_setup()) return 0;
-    if (!libpostal_setup_parser()) {
+int drs_postal_setup(char *data_dir) {
+    if (!libpostal_setup_datadir(data_dir)) return 0;
+    if (!libpostal_setup_parser_datadir(data_dir)) {
         libpostal_teardown();
         return 0;
     }
