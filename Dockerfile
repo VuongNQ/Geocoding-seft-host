@@ -3,6 +3,8 @@ WORKDIR /app
 COPY package.json ./
 COPY src/ ./src/
 COPY public/ ./public/
+COPY scripts/benchmark-parser.mjs ./scripts/benchmark-parser.mjs
+COPY examples/parser-benchmark.json ./examples/parser-benchmark.json
 USER node
 ENV HOST=0.0.0.0
 EXPOSE 3000
