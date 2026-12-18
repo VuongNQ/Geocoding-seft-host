@@ -237,14 +237,14 @@ docker compose --profile hybrid up -d --build address-parser
 docker compose up -d --build --no-deps demo
 docker compose --profile hybrid ps
 docker compose logs -f address-parser
-docker compose exec address-parser python -c "import urllib.request; print(urllib.request.urlopen('http://localhost:8081/health').read().decode())"
+docker compose --profile hybrid exec address-parser python -c "import urllib.request; print(urllib.request.urlopen('http://localhost:8081/health').read().decode())"
 ```
 
 Không chạy down -v hay xóa volume Nominatim. Quay về rules bằng cách đặt ADDRESS_PARSER_MODE=rules trong .env, tạo lại demo và chạy `docker compose --profile hybrid stop address-parser`.
 
 ```sh
-curl -sS http://127.0.0.1:3000/api/geocode \\
-  -H 'Content-Type: application/json' \\
+curl -sS http://127.0.0.1:3000/api/geocode \
+  -H 'Content-Type: application/json' \
   -d '{"address":"53/5a Đường Nhiêu Tứ, Phú Nhuận, Hồ Chí Minh"}'
 ```
 
