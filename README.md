@@ -14,7 +14,9 @@ Mở [http://127.0.0.1:3000](http://127.0.0.1:3000). Các ca mẫu minh họa t�
 
 ## Chạy với Nominatim và dữ liệu Việt Nam
 
-Cấu hình VM PoC đề xuất là Ubuntu LTS, 4 vCPU, RAM 16 GB, SSD 100 GB. Cài Docker Engine cùng Compose. Máy cần tải image từ Docker Hub, PBF từ Geofabrik và các dữ liệu khởi tạo do image yêu cầu. Đo lại RAM, dung lượng và thời gian trên lần import thực tế.
+Cấu hình VM PoC đề xuất là Ubuntu 24.04 LTS, 4 vCPU, RAM 16 GB, SSD 100 GB. Cài Docker Engine cùng Compose V2 trên server. Máy cần tải image từ Docker Hub, PBF từ Geofabrik và các dữ liệu khởi tạo do image yêu cầu. Đo lại RAM, dung lượng và thời gian trên lần import thực tế.
+
+Để chạy đủ cả GeoNames và Nominatim, chọn một trong hai cách tạo chỉ mục SQLite ở mục [Đối chiếu địa danh với GeoNames](#đối-chiếu-địa-danh-với-geonames). Có thể chuẩn bị SQLite trước hoặc trong thời gian import OSM.
 
 1. Sao chép [.env.example](.env.example) thành `.env`. Đặt `NOMINATIM_PASSWORD` riêng. Có thể đổi `DEMO_PORT` nếu cổng 3000 đang được sử dụng.
 2. Chạy các lệnh sau trong thư mục repo.
@@ -74,16 +76,134 @@ Demo chỉ có ba ánh xạ địa giới có căn cứ theo Nghị quyết 1664
 
 ## Đối chiếu địa danh với GeoNames
 
-Từ thư mục repo trên máy host, dùng Node.js 24 trở lên để tải bản Việt Nam và dựng chỉ mục SQLite cục bộ. Bước này dùng chung cho cả fixture và Nominatim.
+Cả hai phương án bên dưới tạo cùng một chỉ mục `data/geonames.sqlite` để service Node.js đọc. Nominatim, PostgreSQL/PostGIS và API/UI vẫn chạy bằng cùng cấu hình Docker Compose. Phương án Python sử dụng Python cho import GeoNames và có thể dùng Python cho batch CSV. Hiện chưa có API geocoding viết bằng Python riêng.
+
+### Môi trường cần chuẩn bị
+
+| Thành phần | Phương án Node.js | Phương án Python |
+|---|---|---|
+| Host | Linux/macOS, Git, Docker Engine/Desktop + Compose V2 | Linux/macOS, Git, Docker Engine/Desktop + Compose V2 |
+| Runtime import trên host | Node.js >= 24, npm | Python 3.12 khuyến nghị |
+| Thư viện import | `adm-zip` từ package-lock.json, `node:sqlite` | Thư viện chuẩn `zipfile`, `sqlite3`, `urllib`; không cần pip |
+| API/UI trong Docker | Node.js 24 | Node.js 24 |
+| Nominatim | `mediagis/nominatim:5.3` | `mediagis/nominatim:5.3` |
+| Batch CSV tùy chọn | Python 3 (script hiện có) hoặc gọi REST API | Python 3 |
+| Outbound HTTPS cho GeoNames | download.geonames.org, registry.npmjs.org khi npm ci | download.geonames.org |
+
+Chạy tất cả các lệnh từ thư mục gốc của repo. Cấu hình file `.env` từ `.env.example` và đặt mật khẩu Nominatim riêng trước khi chạy Docker Compose lần đầu.
+
+### Phương án A – Node.js (khuyến nghị cho DRS)
 
 ```sh
 npm ci
 npm run sync:geonames
 ```
 
-Nếu đã có file tải về, dùng `npm run sync:geonames -- --zip /path/to/VN.zip`. Có thể dùng `--output` để tạo chỉ mục ở đường dẫn khác. Script Python cũ vẫn chạy được nếu cần tương thích với môi trường trước đây. Script đọc VN.txt, chọn lớp A (hành chính) và P (điểm dân cư), lưu mã đối tượng, tên, bí danh, chuỗi địa bàn cha khi có, ngày bản trích xuất và SHA-256 của file ZIP. Import mới thay chỉ mục sau khi build thành công. Chạy lại lệnh đồng bộ để tải snapshot mới nhất; nếu tải hoặc import thất bại thì index hiện có vẫn được giữ. Tệp tạo ra là `data/geonames.sqlite`.
+Lệnh tải bản Việt Nam mới nhất từ GeoNames, giải nén VN.txt và tạo SQLite bằng Node.js. Nếu đã có bản tải sẵn:
 
-Chạy `npm start` hoặc `docker compose up --build -d`. Nếu đang chạy, khởi động lại tiến trình Node hoặc dùng `docker compose restart demo` sau mỗi lần import. Compose mount thư mục data ở chế độ chỉ đọc. Chỉ restart service demo để đọc snapshot mới; không cần dừng hay import lại Nominatim. Khi dùng fixture, dữ liệu GeoNames lấy từ SQLite thật còn tọa độ do geocoder trả về là giả lập.
+```sh
+npm run sync:geonames -- --zip /path/to/VN.zip
+```
+
+Để lưu một snapshot thử nghiệm riêng:
+
+```sh
+npm run sync:geonames -- --zip /path/to/VN.zip --output data/geonames-node.sqlite
+```
+
+### Phương án B – Python
+
+```sh
+python3 --version
+python3 scripts/import_geonames.py
+```
+
+Script tự tải, giải nén và tạo SQLite. Nếu đã có bản tải sẵn:
+
+```sh
+python3 scripts/import_geonames.py --zip /path/to/VN.zip
+```
+
+Để lưu một snapshot thử nghiệm riêng:
+
+```sh
+python3 scripts/import_geonames.py --zip /path/to/VN.zip --output data/geonames-python.sqlite
+```
+
+Với phương án này, nếu dùng Docker cho API/UI, host chỉ cần Python cho import và Docker để chạy các service. Image Node.js được tải thông qua Dockerfile khi build service demo. Nếu muốn chạy fixture trực tiếp bằng `npm start`, vẫn cần Node.js 24 trên host.
+
+### Tích hợp Docker với chỉ mục đã tạo
+
+Sau khi chọn và chạy một trong hai phương án import mặc định, kiểm tra file trên host:
+
+```sh
+ls -lh data/geonames.sqlite
+```
+
+Lần đầu khởi động service:
+
+```sh
+docker compose config --quiet
+docker compose up --build -d
+docker compose logs -f nominatim
+```
+
+Với service đang chạy, sau mỗi lần đồng bộ GeoNames, khởi động lại riêng demo để mở chỉ mục mới:
+
+```sh
+docker compose restart demo
+docker compose exec demo ls -lh /app/data/geonames.sqlite
+```
+
+Compose mount thư mục `./data` của host vào `/app/data` ở chế độ chỉ đọc. Container đọc `/app/data/geonames.sqlite`. Cổng mặc định của UI/API là 3000. Nếu đổi `DEMO_PORT`, dùng cổng thực tế cho các lệnh sau:
+
+```sh
+curl -sS http://127.0.0.1:3000/api/health
+curl -fsS http://127.0.0.1:3000/api/geocode \
+  -H 'Content-Type: application/json' \
+  -d '{"address":"Lộc Giang, X. Ân Tường Đông, H. Hoài Ân, Bình Định"}'
+```
+
+Kiểm tra `ready: true` ở health API cho Nominatim, và đối tượng `geonames` có `snapshot.date`, `snapshot.sha256` cùng trạng thái `found`, `ambiguous` hoặc `no_match` ở geocode API. `unavailable` cho biết chưa mở được chỉ mục hoặc gặp lỗi đọc. `disabled` cho biết chế độ quan sát đã tắt. Khi UI báo thiếu chỉ mục, kiểm tra file ở cả host và container rồi restart demo. Không cần dừng hoặc import lại Nominatim cho lần cập nhật GeoNames.
+
+Nếu chạy fixture tại host, dùng `npm start` với Node.js 24 và chỉ mục mặc định sau khi import bằng một trong hai script. GeoNames lúc đó dùng dữ liệu thật, tọa độ do fixture geocoder trả về là giả lập.
+
+Cả hai script đọc VN.txt, chọn lớp A (hành chính) và P (điểm dân cư), lưu ID, tên, bí danh, chuỗi địa bàn cha khi có, ngày trích xuất và SHA-256 của ZIP. Chỉ mục mới thay file cũ sau khi build thành công. Có thể chạy lại script theo lịch của host; hiện repo chưa tự cài đặt lịch đồng bộ. Chọn một script cho mỗi lượt cập nhật cùng đường dẫn. Giữ lại bản ZIP hoặc lưu checksum nếu cần tái hiện benchmark.
+
+### Benchmark Node.js và Python
+
+Đo ngày 18/12/2026 trên cùng một VN.zip (SHA-256 `ccad4bc98a67a11b4644139c22b6b4d883485663cdabd8332a0385ec8353d4e8`), Node.js 24.24.0 với SQLite 3.54.1 và Python 3.12.16 với SQLite 3.55.0, trên cùng môi trường Linux thực thi thử nghiệm.
+
+| Import GeoNames (trung vị 7 lượt, đọc ZIP cục bộ) | Node.js | Python |
+|---|---:|---:|
+| Thời gian hoàn tất | 1,098 s | 1,614 s |
+| Thời gian CPU | 1,269 s | 1,613 s |
+| RAM đỉnh (RSS) | 164,79 MiB | 88,34 MiB |
+| Dung lượng SQLite | 7,305 MiB | 7,363 MiB |
+| Địa danh | 53.417 | 53.417 |
+| Tên và bí danh | 133.624 | 133.624 |
+
+Đối chiếu hai bảng place và alias theo nội dung, chuẩn hóa định dạng JSON của parents khi so sánh, không phát hiện bản ghi khác nhau. Node.js giảm khoảng 32% thời gian import trong lượt đo, Python dùng ít RAM hơn.
+
+| Truy vấn SQLite (trung vị 5 lượt, 10.040 truy vấn/lượt) | Node.js | Python |
+|---|---:|---:|
+| Tổng thời gian | 298,31 ms | 179,91 ms |
+| P50 | 0,016 ms | 0,009 ms |
+| P95 | 0,072 ms | 0,043 ms |
+| Tổng số dòng kết quả/lượt | 38.690 | 38.690 |
+
+Phép đo truy vấn sử dụng cùng file SQLite, cùng bộ tham số tên/bí danh và câu truy vấn join/group của GeoNames observer, chạy sau khi làm nóng cache. Đây là phép đo trực tiếp SQLite qua từng runtime, chưa bao gồm chuẩn hóa địa chỉ, xếp hạng ứng viên, HTTP, concurrency và phản hồi Nominatim. Phiên bản SQLite khác nhau cũng có thể ảnh hưởng số đo. Kết quả không đại diện cho công suất production.
+
+Để đo lại thời gian import trên máy triển khai, dùng cùng bản ZIP cục bộ đã lưu:
+
+```sh
+time npm run sync:geonames -- --zip /path/to/VN.zip --output data/geonames-node.sqlite
+time python3 scripts/import_geonames.py --zip /path/to/VN.zip --output data/geonames-python.sqlite
+```
+
+Chạy nhiều lượt luân phiên và so sánh trung vị. Phép đo qua npm bao gồm cả thời gian khởi động npm, trong khi số liệu benchmark trên chạy trực tiếp interpreter và script.
+
+**Lựa chọn cho DRS:** Node.js phù hợp để đồng bộ dữ liệu trong cùng hệ sinh thái API hiện tại. Python phù hợp khi cần ít RAM hơn cho import hoặc có thêm pipeline phân tích dữ liệu dùng Python. Không cần thay đổi Docker Compose hay schema SQLite khi chuyển giữa hai lựa chọn import.
 
 **Luồng quan sát.** Sau khi chuẩn hóa, API tra lần lượt các thành phần phân cách bằng dấu phẩy, từ chi tiết tới địa bàn rộng hơn. Ở thành phần đầu tiên có kết quả, ứng dụng tìm cả tên và bí danh, xếp các gợi ý theo số tên đơn vị cha khớp ngữ cảnh rồi ưu tiên khớp có dấu. Giao diện cho xem tối đa 5 ứng viên cùng tổng số trùng tên. Trường matchedParents cho biết chính xác cấp cha nào khớp. Một tên duy nhất hoặc một tỉnh trùng tên chỉ là gợi ý. Các mã địa bàn cũ và mới đôi khi thiếu liên kết trong nguồn, khi đó giao diện hiển thị phần thông tin xác định được.
 
