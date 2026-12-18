@@ -218,14 +218,14 @@ Nguồn tên, bí danh và mã địa danh: [GeoNames](https://www.geonames.org/
 Pipeline: địa chỉ gốc → chuẩn hóa/alias → Address Parser → GeoNames (observe) → Nominatim → kiểm tra cấp khớp → JSON/UI.
 
 - `rules` (mặc định): Node.js 24, không cần cài Python hay tải model. Nhận diện số nhà có dấu /, đường, tiền tố hành chính, thành phố Hồ Chí Minh. Các thành phần thiếu căn cứ giữ null hoặc đưa vào unclassified.
-- `hybrid`: Node.js gọi HTTP nội bộ sang Python 3.12 + [pypostal](https://github.com/openvenues/pypostal) 1.1.11 + [libpostal](https://github.com/openvenues/libpostal) v1.1 (MIT). Python chỉ phục vụ parser; API/UI và GeoNames vẫn chạy bằng Node. Mỗi request có timeout 1,5 giây; lỗi hoặc thiếu sidecar tự fallback về rules. Không log địa chỉ trong container parser.
+- `hybrid`: Node.js gọi HTTP nội bộ sang Python 3.12 (ctypes) + [libpostal](https://github.com/openvenues/libpostal) v1.1 (MIT) qua C bridge tối giản; không cần gói pip postal. Python chỉ phục vụ parser; API/UI và GeoNames vẫn chạy bằng Node. Mỗi request có timeout 1,5 giây; lỗi hoặc thiếu sidecar tự fallback về rules. Không log địa chỉ trong container parser.
 - Kết quả model giữ nguyên trong `addressParser.model`. Quy tắc ưu tiên hơn model; model chỉ bổ sung số nhà/đường có mặt trong input. Dự đoán cấp hành chính của model chưa được xác nhận, không tự dùng để đổi phường/xã hay thu hẹp địa bàn. Ba alias cũ/mới trong geocode.mjs vẫn giữ nguyên, chưa phải bộ ánh xạ toàn quốc.
 - GeoNames bỏ qua thành phần số nhà/đường được nhận diện bằng rules; đối chiếu tên cha HCMC với Ho Chi Minh City (HCMC). Vẫn là lớp quan sát, không loại bỏ ứng viên Nominatim.
 - Nominatim thử nguyên địa chỉ trước; với số nhà/đường rõ ràng có ngữ cảnh, nếu chưa khớp cả số nhà và đường thì thử bỏ số nhà. Không nâng kết quả cấp đường thành cấp số nhà; routingEligible vẫn false trong PoC.
 
 ### Môi trường và triển khai
 
-Cấu hình PoC hiện có (4 vCPU, 16 GB RAM, SSD 100 GB) là điểm khởi đầu. Dự trù thêm vài GB đĩa cho model/image và vài GB RAM cho Libpostal/build; cần đo trên host, đặc biệt nếu Nominatim đang import. Docker Compose V2, kết nối tới GitHub, PyPI và Debian package mirror khi build. Dockerfile có xử lý arm64 bằng --disable-sse2; chưa xác nhận build thực tế trên Apple Silicon hoặc amd64 trong lượt này.
+Cấu hình PoC hiện có (4 vCPU, 16 GB RAM, SSD 100 GB) là điểm khởi đầu. Dự trù thêm vài GB đĩa cho model/image và vài GB RAM cho Libpostal/build; cần đo trên host, đặc biệt nếu Nominatim đang import. Docker Compose V2, kết nối tới GitHub và Debian package mirror khi build. Dockerfile có xử lý arm64 bằng --disable-sse2; chưa xác nhận build thực tế trên Apple Silicon hoặc amd64 trong lượt này.
 
 Không cần cài Python/libpostal trên host khi chạy Docker. Không mở port 8081 ra ngoài host. Với service Nominatim đang chạy:
 
@@ -261,3 +261,18 @@ docker compose exec -e LIBPOSTAL_URL=http://address-parser:8081 demo node script
 ```
 
 Tập mẫu nhỏ chỉ kiểm thử chức năng. Thay bằng JSON cục bộ gồm các item `{address, expected}`, với expected là các field có nhãn chính xác (null nếu chưa xác định). Có thể chạy trên host: `npm run benchmark:parser -- /path/to/labeled.json`, hoặc mount dữ liệu vào thư mục data đã có và truyền đường dẫn trong container. Nếu có LIBPOSTAL_URL, script so sánh rules/hybrid, ghi số trường khớp, tỷ lệ khớp toàn bộ (exact/rows), trạng thái model, P50/P95 latency. Hybrid unavailable làm lệnh exit 1. Không xuất địa chỉ thô trong báo cáo tổng hợp. Không sử dụng thông tin khách hàng thật trong repo; chuẩn bị 1.000–5.000 địa chỉ đã ẩn danh để đo trước khi dùng production. Số liệu chưa phải benchmark GeoNames/Nominatim hay độ chính xác tọa độ.
+
+### Khắc phục lỗi build Libpostal trên ARM64
+
+Nếu bản cũ lỗi `pip wheel postal==1.1.11` tại `pyneardupe.c` (thiếu `libpostal_near_dupe_hash_options_t`), cập nhật nhánh tính năng. Dockerfile mới biên dịch C bridge chỉ gọi parser của Libpostal; không build Python wheel hay chức năng near-dupe. Build đã có smoke test thực sự với model trước khi hoàn tất image.
+
+```sh
+git pull
+docker compose --profile hybrid up -d --build address-parser
+docker compose --profile hybrid ps
+docker compose logs --tail=100 address-parser
+docker compose --profile hybrid exec address-parser python -c "from postal_adapter import parse_address; print(parse_address('53/5a Đường Nhiêu Tứ, Phú Nhuận, Hồ Chí Minh'))"
+docker compose up -d --no-deps demo
+```
+
+Không cần `--no-cache`: Docker có thể tái sử dụng layer đã build Libpostal. Nếu lỗi TLS khi tải từ GitHub xuất hiện lại, kiểm tra CA tin cậy của Docker Desktop và proxy doanh nghiệp (nếu có). Không tắt xác thực SSL/TLS. Không xóa volume Nominatim hoặc import lại OSM để sửa parser.
