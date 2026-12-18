@@ -84,9 +84,14 @@ test('WOF observation is independent of Nominatim candidates, including unavaila
   const provider=createProvider({mode:'fixture'});
   const address='Lộc Giang, X. Ân Tường Đông, H. Hoài Ân, Bình Định';
   const baseline=await geocode(address,provider);
-  for (const obs of [observer,createWofObserver('/missing'),createWofObserver('',false)]) {
-    const {whosonfirst,...result}=await geocode(address,provider,undefined,obs);
-    assert.ok(whosonfirst);
-    assert.deepEqual(result,baseline);
+  for (const [obs, expectedStatus] of [
+    [observer, 'no_match'],
+    [createWofObserver('/missing'), 'unavailable'],
+    [createWofObserver('', false), 'disabled'],
+  ]) {
+    const { whosonfirst, ...result } = await geocode(address, provider, undefined, undefined, obs);
+    assert.equal(whosonfirst.status, expectedStatus);
+    assert.deepEqual({ ...result, addressParser: { ...result.addressParser, durationMs: 0 } },
+      { ...baseline, addressParser: { ...baseline.addressParser, durationMs: 0 } });
   }
 });

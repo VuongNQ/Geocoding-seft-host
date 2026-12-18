@@ -1,3 +1,5 @@
+import { createAddressParser } from './address-parser.mjs';
+
 // Nghị quyết 1664/NQ-UBTVQH15, các khoản 112, 25 và 15.
 // Require the full legacy parent chain before applying an alias.
 const aliases = [
@@ -6,7 +8,7 @@ const aliases = [
   { former: ['Mỹ Đức', 'Phù Mỹ', 'Bình Định'], current: ['xã Phù Mỹ Bắc', 'Gia Lai'] },
 ];
 
-const expansions = { 'tx.': 'thị xã', 'tt.': 'thị trấn', 'tp.': 'thành phố', 'x.': 'xã', 'p.': 'phường', 'h.': 'huyện', 't.': 'tỉnh' };
+const expansions = { 'tx.': 'thị xã', 'tt.': 'thị trấn', 'tp.': 'thành phố', 'x.': 'xã', 'p.': 'phường', 'h.': 'huyện', 'q.': 'quận', 't.': 'tỉnh' };
 const adminPrefix = /^(thị xã|thị trấn|thành phố|tỉnh|huyện|quận|phường|xã)\s+/iu;
 const villagePrefix = /^(thôn|ấp|làng|khu phố|xóm|bản)\s+/iu;
 
@@ -18,7 +20,7 @@ export function queryPlan(address) {
   const parts = address.normalize('NFC').replace(/[;\n\r]+/g, ',').split(',')
     .map((part) => part.trim().replace(/\s+/g, ' '))
     .filter(Boolean)
-    .map((part) => part.replace(/^(tx\.|tt\.|tp\.|x\.|p\.|h\.|t\.)\s*/iu,
+    .map((part) => part.replace(/^(tx\.|tt\.|tp\.|x\.|p\.|h\.|q\.|t\.)\s*/iu,
       (match, prefix) => expansions[prefix.toLowerCase()] + ' '));
   if (nameKey(parts.at(-1) ?? '') === 'việt nam') parts.pop();
   const normalized = parts.join(', ');
@@ -67,14 +69,21 @@ function candidateFrom(row, kind, plan) {
   const lon = Number(row.lon);
   if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) return null;
   const object = objectLevel(row);
-  const detailMatches = plan.detail.length === 1 && nameKey(plan.detail[0]) === nameKey(row.name ?? '');
-  const matchLevel = kind === 'area_only' ? 'area' : object;
+  const parsed = plan.parsed?.components;
+  const streetMatches = Boolean(parsed?.road && nameKey(parsed.road) === nameKey(
+    String(row.address?.road ?? row.name ?? '').replace(/^(đường|phố)\s+/iu, '')));
+  const houseMatches = Boolean(parsed?.house_number && nameKey(parsed.house_number) === nameKey(String(row.address?.house_number ?? '')));
+  const detailMatches = parsed?.house_number ? houseMatches && streetMatches
+    : plan.detail.length === 1 && nameKey(plan.detail[0]) === nameKey(row.name ?? '');
+  const matchLevel = kind === 'area_only' ? 'area'
+    : kind === 'street_only' && object === 'address' ? 'unknown' : object;
 
   return {
     label: row.display_name,
     matchLevel,
     administrativeMatch: areaMatch(row, plan.areas),
     detailMatches,
+    ...(parsed?.house_number && { houseMatches, streetMatches }),
     lat,
     lon,
     osmType: row.osm_type ?? null,
@@ -83,8 +92,21 @@ function candidateFrom(row, kind, plan) {
   };
 }
 
-export async function geocode(address, provider, observer, wofObserver) {
+const rulesParser = createAddressParser();
+
+export async function geocode(address, provider, observer, parser = rulesParser, wofObserver) {
   const plan = queryPlan(address);
+  const parsed = await parser.parse(plan.normalized);
+  plan.parsed = parsed;
+  // Preserve original/updated-admin queries. Only relax a clearly identified
+  // house-and-road query, never remove administrative context.
+  const parts = plan.normalized.split(', ');
+  const context = parts.filter((_, index) => !parsed.detailIndexes.includes(index));
+  if (parsed.components.house_number && parsed.components.road && parsed.sources.road === 'rules'
+      && parsed.detailIndexes.length && context.length >= 1) {
+    const road = [parsed.components.road, ...context].join(', ');
+    if (!plan.variants.some(({ query }) => query === road)) plan.variants.push({ kind: 'street_only', query: road });
+  }
   const geonames = observer?.observe(plan);
   const whosonfirst = wofObserver?.observe(plan);
   const candidates = new Map();
@@ -94,6 +116,7 @@ export async function geocode(address, provider, observer, wofObserver) {
     candidate.administrativeMatch === true && candidate.detailMatches && candidate.matchLevel === 'village';
 
   for (const variant of plan.variants) {
+    if (variant.kind === 'street_only' && [...candidates.values()].some(c => c.matchLevel === 'address' && c.detailMatches)) break;
     if (variant.kind === 'area_only' && [...candidates.values()].some(isMatchingVillage)) break;
     const rows = await provider.search(variant.query);
     attempts.push({ ...variant, resultCount: rows.length, results: rows });
@@ -118,6 +141,7 @@ export async function geocode(address, provider, observer, wofObserver) {
     ...(whosonfirst && { whosonfirst }),
     mode: provider.mode,
     normalizedAddress: plan.normalized,
+    addressParser: parsed,
     status: suggested ? 'candidate' : results.length ? 'needs_review' : 'unresolved',
     reason: suggested ? 'administrative_chain_and_village_match' : results.length ? 'verify_candidate' : 'no_candidate',
     coordinateKind: provider.mode === 'fixture' ? 'synthetic' : 'osm_representative',

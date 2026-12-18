@@ -1,10 +1,11 @@
 const $ = (id) => document.getElementById(id);
 const examples = [
+  '53/5a Đường Nhiêu Tứ, Phú Nhuận, Hồ Chí Minh',
   'Định Bình Nam, Hoài Đức, TX. Hoài Nhơn, Bình Định',
   'Lộc Giang, X. Ân Tường Đông, H. Hoài Ân, Bình Định',
   'Thôn Tân Phú, X. Mỹ Đức, H. Phù Mỹ, Bình Định',
 ];
-const queryLabels = { normalized: 'Chuẩn hóa', updated_admin: 'Địa giới mới', area_only: 'Tra theo vùng' };
+const queryLabels = { normalized: 'Chuẩn hóa', updated_admin: 'Địa giới mới', area_only: 'Tra theo vùng', street_only: 'Tra theo đường' };
 const levelLabels = { village: 'Thôn / khu dân cư', area: 'Khu vực hành chính', locality: 'Đơn vị địa phương', address: 'Số nhà', street: 'Đường', unknown: 'Chưa xác định' };
 
 for (const address of examples) {
@@ -80,6 +81,29 @@ function renderGeoNames(observation) {
   }
 }
 
+function renderParser(parser) {
+  const fields = { house_number: 'Số nhà', road: 'Đường', hamlet: 'Thôn / ấp', ward: 'Phường / xã',
+    district: 'Quận / huyện', city: 'Tỉnh / thành phố', country: 'Quốc gia' };
+  const statuses = { disabled: 'Chỉ sử dụng quy tắc Việt Nam', ok: 'Hybrid · Libpostal đã phản hồi',
+    empty: 'Hybrid · Libpostal không có kết quả', unavailable: 'Hybrid · Libpostal chưa sẵn sàng, dùng quy tắc Việt Nam' };
+  $('parser-status').textContent = statuses[parser?.modelStatus] ?? 'Chưa có dữ liệu';
+  $('parser-fields').replaceChildren();
+  for (const [field, label] of Object.entries(fields)) {
+    const dt = document.createElement('dt');
+    const dd = document.createElement('dd');
+    dt.textContent = label;
+    dd.textContent = parser?.components[field] ?? 'Chưa xác định';
+    $('parser-fields').append(dt, dd);
+  }
+  if (parser?.unclassified.length) {
+    const dt = document.createElement('dt');
+    const dd = document.createElement('dd');
+    dt.textContent = 'Thành phần chưa xác định cấp';
+    dd.textContent = parser.unclassified.map(item => item.value).join(', ');
+    $('parser-fields').append(dt, dd);
+  }
+}
+
 function renderWof(observation) {
   const list = $('wof-list');
   list.replaceChildren();
@@ -103,8 +127,9 @@ function renderWof(observation) {
 }
 
 function render(result) {
-  renderWof(result.whosonfirst);
+  renderParser(result.addressParser);
   renderGeoNames(result.geonames);
+  renderWof(result.whosonfirst);
   const synthetic = result.mode === 'fixture' ? ' Kết quả giả lập.' : '';
   if (result.status === 'candidate') notice('Có ứng viên khớp tên thôn và chuỗi hành chính.' + synthetic);
   if (result.status === 'needs_review') notice('Cần duyệt địa bàn hoặc cấp khớp trước khi sử dụng.' + synthetic, 'review');
