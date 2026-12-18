@@ -70,15 +70,16 @@ Demo chỉ có ba ánh xạ địa giới có căn cứ theo Nghị quyết 1664
 
 ## Đối chiếu địa danh với GeoNames
 
-Từ thư mục repo, dùng Python 3 để tải bản Việt Nam và dựng chỉ mục SQLite cục bộ. Bước này dùng chung cho cả fixture và Nominatim.
+Từ thư mục repo trên máy host, dùng Node.js 24 trở lên để tải bản Việt Nam và dựng chỉ mục SQLite cục bộ. Bước này dùng chung cho cả fixture và Nominatim.
 
 ```sh
-python3 scripts/import_geonames.py
+npm ci
+npm run sync:geonames
 ```
 
-Nếu đã có file tải về, dùng `python3 scripts/import_geonames.py --zip /path/to/VN.zip`. Script đọc VN.txt, chọn lớp A (hành chính) và P (điểm dân cư), lưu mã đối tượng, tên, bí danh, chuỗi địa bàn cha khi có, ngày bản trích xuất và SHA-256 của file ZIP. Import mới thay chỉ mục sau khi build thành công. Tệp tạo ra là `data/geonames.sqlite`.
+Nếu đã có file tải về, dùng `npm run sync:geonames -- --zip /path/to/VN.zip`. Có thể dùng `--output` để tạo chỉ mục ở đường dẫn khác. Script Python cũ vẫn chạy được nếu cần tương thích với môi trường trước đây. Script đọc VN.txt, chọn lớp A (hành chính) và P (điểm dân cư), lưu mã đối tượng, tên, bí danh, chuỗi địa bàn cha khi có, ngày bản trích xuất và SHA-256 của file ZIP. Import mới thay chỉ mục sau khi build thành công. Chạy lại lệnh đồng bộ để tải snapshot mới nhất; nếu tải hoặc import thất bại thì index hiện có vẫn được giữ. Tệp tạo ra là `data/geonames.sqlite`.
 
-Chạy `npm start` hoặc `docker compose up --build -d`. Nếu đang chạy, khởi động lại tiến trình Node hoặc dùng `docker compose restart demo` sau mỗi lần import. Compose mount thư mục data ở chế độ chỉ đọc. Khi dùng fixture, dữ liệu GeoNames lấy từ SQLite thật còn tọa độ do geocoder trả về là giả lập.
+Chạy `npm start` hoặc `docker compose up --build -d`. Nếu đang chạy, khởi động lại tiến trình Node hoặc dùng `docker compose restart demo` sau mỗi lần import. Compose mount thư mục data ở chế độ chỉ đọc. Chỉ restart service demo để đọc snapshot mới; không cần dừng hay import lại Nominatim. Khi dùng fixture, dữ liệu GeoNames lấy từ SQLite thật còn tọa độ do geocoder trả về là giả lập.
 
 **Luồng quan sát.** Sau khi chuẩn hóa, API tra lần lượt các thành phần phân cách bằng dấu phẩy, từ chi tiết tới địa bàn rộng hơn. Ở thành phần đầu tiên có kết quả, ứng dụng tìm cả tên và bí danh, xếp các gợi ý theo số tên đơn vị cha khớp ngữ cảnh rồi ưu tiên khớp có dấu. Giao diện cho xem tối đa 5 ứng viên cùng tổng số trùng tên. Trường matchedParents cho biết chính xác cấp cha nào khớp. Một tên duy nhất hoặc một tỉnh trùng tên chỉ là gợi ý. Các mã địa bàn cũ và mới đôi khi thiếu liên kết trong nguồn, khi đó giao diện hiển thị phần thông tin xác định được.
 

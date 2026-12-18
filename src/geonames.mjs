@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 
-function key(value) {
+export function key(value) {
   const exact = value.normalize('NFC').toLowerCase().trim().replace(/\s+/gu, ' ')
     .replace(/^(thành phố|thị xã|thị trấn|khu phố|phường|huyện|quận|tỉnh|xã|thôn|ấp|làng|bản|xóm)\s+/u, '');
   const folded = exact.normalize('NFD').replace(/\p{Mn}/gu, '').replaceAll('đ', 'd')

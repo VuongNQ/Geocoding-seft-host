@@ -3,6 +3,15 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=24" },
-  "scripts": { "start": "node src/server.mjs", "test": "node --test" }
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node src/server.mjs",
+    "test": "node --test",
+    "sync:geonames": "node scripts/import-geonames.mjs"
+  },
+  "dependencies": {
+    "adm-zip": "0.6.1"
+  }
 }
