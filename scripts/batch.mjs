@@ -7,6 +7,7 @@ const FIELDS = [
   'id', 'status', 'reason', 'mode', 'coordinate_kind', 'match_level',
   'lat', 'lon', 'candidate_count', 'routing_eligible', 'geonames_status', 'geonames_total',
   'geonames_ids', 'geonames_term', 'geonames_parent_fallback', 'geonames_snapshot',
+  'wof_status', 'wof_total', 'wof_ids', 'wof_term', 'wof_parent_fallback', 'wof_snapshot',
 ];
 
 // Parse UTF-8 CSV incrementally, including BOM, quoted commas, escaped quotes and multiline fields.
@@ -66,6 +67,7 @@ async function geocode(endpoint, address) {
     }
     const observation = result.geonames ?? {};
     const suggestion = result.suggested ?? {};
+    const wof = result.whosonfirst ?? {};
     return {
       status: result.status, reason: result.reason, mode: result.mode,
       coordinate_kind: result.coordinateKind, match_level: suggestion.matchLevel,
@@ -76,6 +78,11 @@ async function geocode(endpoint, address) {
       geonames_term: spreadsheetText(observation.term),
       geonames_parent_fallback: observation.parentFallback == null ? '' : String(observation.parentFallback),
       geonames_snapshot: observation.snapshot?.sha256,
+      wof_status: wof.status, wof_total: wof.total,
+      wof_ids: (wof.candidates ?? []).map(c => c.id).join('|'),
+      wof_term: spreadsheetText(wof.term),
+      wof_parent_fallback: wof.parentFallback == null ? '' : String(wof.parentFallback),
+      wof_snapshot: wof.snapshot?.sha256,
     };
   } catch {
     return { status: 'error', reason: 'api_unavailable' };

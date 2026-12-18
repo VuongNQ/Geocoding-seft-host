@@ -30,6 +30,8 @@ services:
     environment:
       GEONAMES_MODE: "${GEONAMES_MODE:-observe}"
       GEONAMES_DB: /app/data/geonames.sqlite
+      WOF_MODE: "${WOF_MODE:-observe}"
+      WOF_DB: /app/data/whosonfirst.sqlite
       GEOCODER_MODE: nominatim
       NOMINATIM_URL: http://nominatim:8080
     volumes:

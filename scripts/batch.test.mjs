@@ -34,6 +34,7 @@ test('batch preserves schema, handles errors and never overwrites results', asyn
       status: 'candidate', reason: 'matched', mode: 'fixture', coordinateKind: 'village',
       suggested: { matchLevel: 'village', lat: 0, lon: 108 }, candidates: [{}], routingEligible: false,
       geonames: { status: 'found', total: 1, candidates: [{ id: 123 }], term: '=unsafe', parentFallback: false, snapshot: { sha256: 'abc' } },
+      whosonfirst: { status: 'found', total: 1, candidates: [{ id: 456 }], term: '=wof', parentFallback: true, snapshot: { sha256: 'xyz' } },
     }));
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -45,8 +46,8 @@ test('batch preserves schema, handles errors and never overwrites results', asyn
   const raw = await readFile(output, 'utf8');
   assert.ok(raw.startsWith('\uFEFF'));
   const [header, ...rows] = await parse([raw]);
-  assert.deepEqual(header, ['id','status','reason','mode','coordinate_kind','match_level','lat','lon','candidate_count','routing_eligible','geonames_status','geonames_total','geonames_ids','geonames_term','geonames_parent_fallback','geonames_snapshot']);
-  assert.deepEqual(rows[0], ["'=1",'candidate','matched','fixture','village','village','0','108','1','false','found','1','123',"'=unsafe",'false','abc']);
+  assert.deepEqual(header, ['id','status','reason','mode','coordinate_kind','match_level','lat','lon','candidate_count','routing_eligible','geonames_status','geonames_total','geonames_ids','geonames_term','geonames_parent_fallback','geonames_snapshot','wof_status','wof_total','wof_ids','wof_term','wof_parent_fallback','wof_snapshot']);
+  assert.deepEqual(rows[0], ["'=1",'candidate','matched','fixture','village','village','0','108','1','false','found','1','123',"'=unsafe",'false','abc','found','1','456',"'=wof",'true','xyz']);
   assert.deepEqual(rows.slice(1).map(row => row.slice(0,3)), [['2','error','http_429'],['3','error','api_unavailable'],['4','error','missing_id_or_address']]);
   await assert.rejects(runBatch(input, output, endpoint), { code: 'EEXIST' });
   assert.equal(await readFile(output, 'utf8'), raw);
