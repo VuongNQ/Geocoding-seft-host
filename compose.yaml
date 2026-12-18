@@ -28,8 +28,12 @@ services:
   demo:
     build: .
     environment:
+      GEONAMES_MODE: "${GEONAMES_MODE:-observe}"
+      GEONAMES_DB: /app/data/geonames.sqlite
       GEOCODER_MODE: nominatim
       NOMINATIM_URL: http://nominatim:8080
+    volumes:
+      - ./data:/app/data:ro
     ports:
       - "127.0.0.1:${DEMO_PORT:-3000}:3000"
     depends_on:

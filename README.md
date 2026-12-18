@@ -67,3 +67,23 @@ Demo chỉ có ba ánh xạ địa giới có căn cứ theo Nghị quyết 1664
 - [Nominatim Search API](https://nominatim.org/release-docs/latest/api/Search/)
 - [Nghị quyết 1664](https://xaydungchinhsach.chinhphu.vn/toan-van-nghi-quyet-so-1664-nq-ubtvqh15-sap-xep-cac-dvhc-cap-xa-cua-tinh-gia-lai-nam-2025-119250616194200895.htm)
 - [© OpenStreetMap contributors và giấy phép ODbL](https://www.openstreetmap.org/copyright)
+
+## Đối chiếu địa danh với GeoNames
+
+Từ thư mục repo, dùng Python 3 để tải bản Việt Nam và dựng chỉ mục SQLite cục bộ. Bước này dùng chung cho cả fixture và Nominatim.
+
+```sh
+python3 scripts/import_geonames.py
+```
+
+Nếu đã có file tải về, dùng `python3 scripts/import_geonames.py --zip /path/to/VN.zip`. Script đọc VN.txt, chọn lớp A (hành chính) và P (điểm dân cư), lưu mã đối tượng, tên, bí danh, chuỗi địa bàn cha khi có, ngày bản trích xuất và SHA-256 của file ZIP. Import mới thay chỉ mục sau khi build thành công. Tệp tạo ra là `data/geonames.sqlite`.
+
+Chạy `npm start` hoặc `docker compose up --build -d`. Nếu đang chạy, khởi động lại tiến trình Node hoặc dùng `docker compose restart demo` sau mỗi lần import. Compose mount thư mục data ở chế độ chỉ đọc. Khi dùng fixture, dữ liệu GeoNames lấy từ SQLite thật còn tọa độ do geocoder trả về là giả lập.
+
+**Luồng quan sát.** Sau khi chuẩn hóa, API tra lần lượt các thành phần phân cách bằng dấu phẩy, từ chi tiết tới địa bàn rộng hơn. Ở thành phần đầu tiên có kết quả, ứng dụng tìm cả tên và bí danh, xếp các gợi ý theo số tên đơn vị cha khớp ngữ cảnh rồi ưu tiên khớp có dấu. Giao diện cho xem tối đa 5 ứng viên cùng tổng số trùng tên. Trường matchedParents cho biết chính xác cấp cha nào khớp. Một tên duy nhất hoặc một tỉnh trùng tên chỉ là gợi ý. Các mã địa bàn cũ và mới đôi khi thiếu liên kết trong nguồn, khi đó giao diện hiển thị phần thông tin xác định được.
+
+POST /api/geocode bổ sung trường `geonames` gồm trạng thái, snapshot, từ khóa đã khớp, cờ `parentFallback`, tổng số và danh sách ứng viên. Các trạng thái gồm `found`, `ambiguous`, `no_match`, `unavailable` và `disabled`. Chỉ mục thiếu hoặc lỗi vẫn cho phép tra Nominatim. Để tắt quan sát, đặt biến môi trường `GEONAMES_MODE=off` cho Node hoặc đặt trong .env rồi tạo lại service demo bằng Compose.
+
+**Đánh giá theo lô.** Chạy script batch trên cùng một CSV có nhãn xã/thôn. Các cột `geonames_term`, `geonames_status`, `geonames_total`, `geonames_parent_fallback`, `geonames_ids` và `geonames_snapshot` cho phép đếm tỷ lệ tìm được, tỷ lệ mơ hồ và đối chiếu thủ công top 5. Ghi riêng các dòng chỉ tìm được thành phần địa chỉ rộng hơn. Chế độ này thu thập bằng chứng để chọn quy tắc thử tiếp theo. Việc thay đổi thứ tự truy vấn hoặc đưa gợi ý vào viewbox cần một lượt đánh giá riêng trên tập có nhãn.
+
+Nguồn tên, bí danh và mã địa danh: [GeoNames](https://www.geonames.org/), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Chỉ mục được lọc theo quốc gia, loại đối tượng và chuẩn hóa tên từ [bản trích xuất chính thức](https://download.geonames.org/export/dump/).

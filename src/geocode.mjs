@@ -83,8 +83,9 @@ function candidateFrom(row, kind, plan) {
   };
 }
 
-export async function geocode(address, provider) {
+export async function geocode(address, provider, observer) {
   const plan = queryPlan(address);
+  const geonames = observer?.observe(plan);
   const candidates = new Map();
   const attempts = [];
 
@@ -112,6 +113,7 @@ export async function geocode(address, provider) {
   const suggested = matching.length === 1 ? matching[0] : null;
 
   return {
+    ...(geonames && { geonames }),
     mode: provider.mode,
     normalizedAddress: plan.normalized,
     status: suggested ? 'candidate' : results.length ? 'needs_review' : 'unresolved',

@@ -11,7 +11,8 @@ from urllib.request import Request, urlopen
 
 FIELDS = [
     "id", "status", "reason", "mode", "coordinate_kind", "match_level",
-    "lat", "lon", "candidate_count", "routing_eligible",
+    "lat", "lon", "candidate_count", "routing_eligible", "geonames_status", "geonames_total",
+    "geonames_ids", "geonames_term", "geonames_parent_fallback", "geonames_snapshot",
 ]
 
 
@@ -29,10 +30,17 @@ def geocode(endpoint, address):
     except (URLError, TimeoutError, ValueError):
         return {"status": "error", "reason": "api_unavailable"}
 
+    observation = result.get("geonames", {})
     suggestion = result["suggested"] or {}
     return {
         "status": result["status"],
         "reason": result["reason"],
+        "geonames_status": observation.get("status"),
+        "geonames_total": observation.get("total"),
+        "geonames_ids": "|".join(str(c["id"]) for c in observation.get("candidates", [])),
+        "geonames_term": spreadsheet_text(observation.get("term", "")),
+        "geonames_parent_fallback": str(observation["parentFallback"]).lower() if "parentFallback" in observation else "",
+        "geonames_snapshot": (observation.get("snapshot") or {}).get("sha256"),
         "mode": result["mode"],
         "coordinate_kind": result["coordinateKind"],
         "match_level": suggestion.get("matchLevel"),

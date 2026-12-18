@@ -3,6 +3,9 @@ import { readFile } from 'node:fs/promises';
 import { createProvider } from './provider.mjs';
 import { geocode } from './geocode.mjs';
 
+import { createObserver } from './geonames.mjs';
+
+const observer = createObserver(process.env.GEONAMES_DB ?? 'data/geonames.sqlite', process.env.GEONAMES_MODE !== 'off');
 const provider = createProvider({
   mode: process.env.GEOCODER_MODE,
   baseUrl: process.env.NOMINATIM_URL,
@@ -73,7 +76,7 @@ const server = createServer(async (request, response) => {
     if (typeof address !== 'string' || !/[\p{L}\p{N}]/u.test(address) || address.length > 500) {
       return send(response, 400, { error: 'invalid_address' });
     }
-    return send(response, 200, await geocode(address, provider));
+    return send(response, 200, await geocode(address, provider, observer));
   } catch {
     return send(response, 503, { error: 'geocoder_unavailable' });
   } finally {

@@ -36,7 +36,33 @@ async function status() {
 }
 status();
 
+function renderGeoNames(observation) {
+  const messages = {
+    no_match: 'Chưa tìm thấy địa danh.',
+    disabled: 'Đã tắt đối chiếu.',
+    unavailable: 'Chưa đọc được chỉ mục. Import VN.zip rồi khởi động lại demo.',
+  };
+  const list = $('geonames-list');
+  list.replaceChildren();
+  if (!observation || messages[observation.status]) {
+    $('geonames-status').textContent = messages[observation?.status] ?? 'Chưa có dữ liệu.';
+    return;
+  }
+  const scope = observation.parentFallback ? 'Thành phần địa chỉ rộng hơn' : 'Thành phần địa chỉ';
+  $('geonames-status').textContent = scope + ' “' + observation.term + '” · '
+    + observation.total + ' địa danh, hiển thị ' + observation.candidates.length + ' · ' + observation.snapshot.date;
+  for (const item of observation.candidates) {
+    const li = document.createElement('li');
+    const match = item.nameMatch === 'accent_folded' ? 'khớp sau khi bỏ dấu' : 'khớp tên hoặc bí danh';
+    li.textContent = item.name + ' (' + item.featureCode + ', #' + item.id + ') · ' + match
+      + ' · Địa bàn cha: ' + (item.parents.join(', ') || 'thiếu dữ liệu')
+      + ' · Khớp ngữ cảnh: ' + (item.matchedParents.join(', ') || 'chưa xác định');
+    list.append(li);
+  }
+}
+
 function render(result) {
+  renderGeoNames(result.geonames);
   const synthetic = result.mode === 'fixture' ? ' Kết quả giả lập.' : '';
   if (result.status === 'candidate') notice('Có ứng viên khớp tên thôn và chuỗi hành chính.' + synthetic);
   if (result.status === 'needs_review') notice('Cần duyệt địa bàn hoặc cấp khớp trước khi sử dụng.' + synthetic, 'review');
