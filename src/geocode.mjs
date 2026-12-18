@@ -94,7 +94,7 @@ function candidateFrom(row, kind, plan) {
 
 const rulesParser = createAddressParser();
 
-export async function geocode(address, provider, observer, parser = rulesParser) {
+export async function geocode(address, provider, observer, parser = rulesParser, wofObserver) {
   const plan = queryPlan(address);
   const parsed = await parser.parse(plan.normalized);
   plan.parsed = parsed;
@@ -108,6 +108,7 @@ export async function geocode(address, provider, observer, parser = rulesParser)
     if (!plan.variants.some(({ query }) => query === road)) plan.variants.push({ kind: 'street_only', query: road });
   }
   const geonames = observer?.observe(plan);
+  const whosonfirst = wofObserver?.observe(plan);
   const candidates = new Map();
   const attempts = [];
 
@@ -137,6 +138,7 @@ export async function geocode(address, provider, observer, parser = rulesParser)
 
   return {
     ...(geonames && { geonames }),
+    ...(whosonfirst && { whosonfirst }),
     mode: provider.mode,
     normalizedAddress: plan.normalized,
     addressParser: parsed,

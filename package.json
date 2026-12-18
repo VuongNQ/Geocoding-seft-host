@@ -10,6 +10,8 @@
     "start": "node src/server.mjs",
     "test": "node --test",
     "sync:geonames": "node scripts/import-geonames.mjs",
+    "batch": "node scripts/batch.mjs",
+    "sync:wof": "node scripts/import-whosonfirst.mjs",
     "benchmark:parser": "node scripts/benchmark-parser.mjs"
   },
   "dependencies": {

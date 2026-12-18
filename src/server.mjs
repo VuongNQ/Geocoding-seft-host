@@ -4,11 +4,12 @@ import { createProvider, NominatimError } from './provider.mjs';
 import { geocode } from './geocode.mjs';
 import { createAddressParser } from './address-parser.mjs';
 
-const parser = createAddressParser({ mode: process.env.ADDRESS_PARSER_MODE ?? 'rules', url: process.env.LIBPOSTAL_URL });
-
 import { createObserver } from './geonames.mjs';
+import { createWofObserver } from './whosonfirst.mjs';
 
+const parser = createAddressParser({ mode: process.env.ADDRESS_PARSER_MODE ?? 'rules', url: process.env.LIBPOSTAL_URL });
 const observer = createObserver(process.env.GEONAMES_DB ?? 'data/geonames.sqlite', process.env.GEONAMES_MODE !== 'off');
+const wofObserver = createWofObserver(process.env.WOF_DB ?? 'data/whosonfirst.sqlite', process.env.WOF_MODE !== 'off');
 const provider = createProvider({
   mode: process.env.GEOCODER_MODE,
   baseUrl: process.env.NOMINATIM_URL,
@@ -64,10 +65,11 @@ const server = createServer(async (request, response) => {
   }
 
   if (request.method === 'GET' && path === '/api/health') {
+    const health = { mode: provider.mode, addressParserMode: parser.mode, whosonfirst: wofObserver.status() };
     try {
-      return send(response, 200, { ready: true, mode: provider.mode, addressParserMode: parser.mode, ...await provider.status() });
+      return send(response, 200, { ready: true, ...health, ...await provider.status() });
     } catch (error) {
-      return sendFailure(response, error, { ready: false, mode: provider.mode });
+      return sendFailure(response, error, { ready: false, ...health });
     }
   }
 
@@ -86,7 +88,7 @@ const server = createServer(async (request, response) => {
     if (typeof address !== 'string' || !/[\p{L}\p{N}]/u.test(address) || address.length > 500) {
       return send(response, 400, { error: 'invalid_address' });
     }
-    return send(response, 200, await geocode(address, provider, observer, parser));
+    return send(response, 200, await geocode(address, provider, observer, parser, wofObserver));
   } catch (error) {
     return sendFailure(response, error);
   } finally {

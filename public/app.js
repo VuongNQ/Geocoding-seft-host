@@ -104,9 +104,32 @@ function renderParser(parser) {
   }
 }
 
+function renderWof(observation) {
+  const list = $('wof-list');
+  list.replaceChildren();
+  const messages = { no_match: 'Chưa tìm thấy địa danh.', disabled: 'Đã tắt đối chiếu.',
+    unavailable: 'Chưa đọc được chỉ mục. Chạy npm run sync:wof rồi restart demo.' };
+  if (!observation || messages[observation.status]) {
+    $('wof-status').textContent = messages[observation?.status] ?? 'Chưa có dữ liệu.';
+    return;
+  }
+  $('wof-status').textContent = (observation.parentFallback ? 'Địa bàn rộng hơn' : 'Thành phần địa chỉ')
+    + ' “' + observation.term + '” · ' + observation.total + ' ứng viên · ' + observation.snapshot.date;
+  const states = { current: 'Nguồn đánh dấu hiện hành', unknown: 'Chưa xác minh hiện hành', historical: 'Địa danh lịch sử' };
+  for (const item of observation.candidates) {
+    const li = document.createElement('li');
+    li.textContent = item.name + ' (' + item.placetype + ', #' + item.id + ') · ' + states[item.lifecycle]
+      + ' · Địa bàn cha: ' + (item.parents.join(', ') || 'thiếu dữ liệu')
+      + ' · Khớp ngữ cảnh: ' + (item.matchedParents.join(', ') || 'chưa xác định')
+      + (item.lat !== null && item.lon !== null ? ' · Tọa độ đại diện: ' + item.lat.toFixed(5) + ', ' + item.lon.toFixed(5) : '');
+    list.append(li);
+  }
+}
+
 function render(result) {
   renderParser(result.addressParser);
   renderGeoNames(result.geonames);
+  renderWof(result.whosonfirst);
   const synthetic = result.mode === 'fixture' ? ' Kết quả giả lập.' : '';
   if (result.status === 'candidate') notice('Có ứng viên khớp tên thôn và chuỗi hành chính.' + synthetic);
   if (result.status === 'needs_review') notice('Cần duyệt địa bàn hoặc cấp khớp trước khi sử dụng.' + synthetic, 'review');
