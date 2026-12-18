@@ -193,9 +193,9 @@ Pipeline: địa chỉ gốc → chuẩn hóa/alias → Address Parser → GeoNa
 
 - `rules` (mặc định): Node.js 24, không cần cài Python hay tải model. Nhận diện số nhà có dấu /, đường, tiền tố hành chính, thành phố Hồ Chí Minh. Các thành phần thiếu căn cứ giữ null hoặc đưa vào unclassified.
 - `hybrid`: Node.js gọi HTTP nội bộ sang Python 3.12 (ctypes) + [libpostal](https://github.com/openvenues/libpostal) (MIT; source pin `25099c506612b34b23b1bfe286ca6321fcf06f35`, model chính thức v1.0.0) qua C bridge tối giản; không cần gói pip postal. Python chỉ phục vụ parser; API/UI và GeoNames vẫn chạy bằng Node. Mỗi request có timeout 1,5 giây; lỗi hoặc thiếu sidecar tự fallback về rules. Không log địa chỉ trong container parser.
-- Kết quả model giữ nguyên trong `addressParser.model`. Quy tắc ưu tiên hơn model; model chỉ bổ sung số nhà/đường có mặt trong input. Dự đoán cấp hành chính của model chưa được xác nhận, không tự dùng để đổi phường/xã hay thu hẹp địa bàn. Ba alias cũ/mới trong geocode.mjs vẫn giữ nguyên, chưa phải bộ ánh xạ toàn quốc.
+- Kết quả model giữ nguyên trong `addressParser.model`. Quy tắc ưu tiên hơn model; model chỉ bổ sung số nhà/đường có mặt trong input. Dự đoán cấp hành chính của model chưa được xác nhận, không tự dùng để đổi phường/xã hay thu hẹp địa bàn. Các alias cũ/mới được quản lý trong src/admin-mapping.mjs, có nguồn nghị quyết; chưa phải bộ ánh xạ toàn quốc.
 - GeoNames bỏ qua thành phần số nhà/đường được nhận diện bằng rules; đối chiếu tên cha HCMC với Ho Chi Minh City (HCMC). Vẫn là lớp quan sát, không loại bỏ ứng viên Nominatim.
-- Nominatim thử nguyên địa chỉ trước; với số nhà/đường rõ ràng có ngữ cảnh, nếu chưa khớp cả số nhà và đường thì thử bỏ số nhà. Không nâng kết quả cấp đường thành cấp số nhà; routingEligible vẫn false trong PoC.
+- Nominatim thử nguyên địa chỉ trước, sau đó các truy vấn có ngữ cảnh thích hợp (xem mục nâng cấp bên dưới). Không nâng kết quả cấp hẻm/đường thành cấp số nhà; routingEligible vẫn false trong PoC.
 
 ### Môi trường và triển khai
 
@@ -277,7 +277,7 @@ npm run sync:wof
 docker compose up -d --no-deps --build demo
 ```
 
-Lệnh clone shallow dữ liệu Việt Nam từ repo chính thức, đọc bản GeoJSON chính (bỏ file hình học alternate), dựng `data/whosonfirst.sqlite` và thay thế file cũ nguyên tử sau khi thành công. Không tải hình học vào SQLite; chỉ lưu ID, tên/bí danh, placetype, lifecycle, chuỗi cha, tọa độ đại diện, nguồn geometry, snapshot ngày import, Git revision (nếu biết) và SHA-256 dữ liệu đầu vào. Dữ liệu thô trong thư mục tạm được xóa sau import. Có thể clone trước hoặc dùng bản export đã tải sẵn (thư mục chứa `data/`):
+Lệnh clone shallow dữ liệu Việt Nam từ repo chính thức, đọc bản GeoJSON chính (bỏ file hình học alternate), dựng `data/whosonfirst.sqlite` và thay thế file cũ nguyên tử sau khi thành công. Mặc định không tải hình học vào SQLite; chỉ lưu ID, tên/bí danh, placetype, lifecycle, chuỗi cha, tọa độ đại diện, nguồn geometry, snapshot ngày import, Git revision (nếu biết) và SHA-256 dữ liệu đầu vào. Dữ liệu thô trong thư mục tạm được xóa sau import. Có thể clone trước hoặc dùng bản export đã tải sẵn (thư mục chứa `data/`):
 
 ```sh
 npm run sync:wof -- --source /path/to/whosonfirst-data-admin-vn
@@ -295,3 +295,52 @@ Lặp lại lệnh sync để cập nhật. Sau khi import thành công, chạy 
 - Nguồn và giấy phép: [Who’s On First / LICENSE](https://github.com/whosonfirst-data/whosonfirst-data-admin-vn/blob/master/LICENSE.md), [nguồn thành phần](https://github.com/whosonfirst/whosonfirst-sources/blob/master/sources/README.md). Dữ liệu tổng hợp từ nhiều nguồn, có yêu cầu attribution khác nhau; giữ các attribution khi sử dụng/phân phối, bao gồm GeoNames và Yahoo! GeoPlanet khi áp dụng.
 
 Vẫn cần đo thời gian import, dung lượng thực tế và độ phủ địa giới sau sáp nhập trên máy UAT; WOF không yêu cầu tăng RAM/SSD cố định cho tới khi đo.
+
+## Nâng cấp Hybrid — nhận diện hẻm, truy vấn và đối chiếu
+
+Ví dụ `53/5a Đường Nhiêu Tứ, Phú Nhuận, Hồ Chí Minh`: giữ nguyên số nhà `53/5A`; phân tích `hẻm 53` + số nhà còn lại `5A` là **giả thuyết**, không phải dữ liệu xác minh. Tên Phú Nhuận không có tiền tố vẫn mơ hồ giữa quận cũ và phường mới.
+
+- Query planner giữ truy vấn gốc, thử địa giới mới khi đủ chuỗi hành chính, và tạo biến thể số nhà/hẻm/đường cùng ngữ cảnh; Structured Search dùng tham số riêng của Nominatim thay vì kết hợp với `q`. Khi gặp ứng viên có đường tương thích và địa bàn hợp lý, có thể thử thêm biến thể dùng tên phường từ ứng viên. Đây là giả thuyết, không tự đổi địa chỉ khách hàng.
+- Ánh xạ cục bộ theo Nghị quyết 1664 và 1685/NQ-UBTVQH15: giữ ba chuỗi cũ Bình Định → Gia Lai, thêm các phường cũ nguyên vẹn của Quận Phú Nhuận → Cầu Kiệu, Đức Nhuận, Phú Nhuận. Không chuyển toàn quận Phú Nhuận thành một phường; không ánh xạ phường cũ bị chia nếu thiếu dữ kiện. Chưa bao phủ cả nước.
+- Mỗi lần tra thử tối đa 12 biến thể, tuần tự, giới hạn upstream khoảng 22 giây cho request geocode (bao gồm parser và thời gian trôi qua các bước local), mỗi HTTP Nominatim tối đa 8 giây. Nếu đã có phản hồi nhưng truy vấn sau lỗi/hết thời gian, JSON báo `searchStatus: partial`, không gợi ý tọa độ; lỗi upstream đầu tiên vẫn trả HTTP 503.
+- Xếp hạng theo bằng chứng số nhà, tên đường/hẻm, cấp đối tượng và hành chính. Các trường `houseMatches`, `streetMatches`, `alleyMatches`, `administrativeMatch`, `validation`, `objectLevel`, `matchLevel` giúp phân biệt số nhà với tòa nhà, hẻm, đường và địa bàn. Giữ raw response ở `attempts[].results`, tham số structured, lỗi từng lượt và trạng thái hoàn tất. Xem/copy toàn bộ JSON từ UI.
+- Chỉ đề xuất ứng viên khi duy nhất có bằng chứng khớp yêu cầu và chuỗi hành chính; `routingEligible: false` vẫn bắt buộc. Ví dụ kết quả OSM "Chung cư Nhiêu Tứ 1, Hẻm 53 Nhiêu Tứ, Phường Cầu Kiệu" có thể hỗ trợ truy vấn hẻm/phường tiếp theo, nhưng không chứng minh tọa độ nhà 53/5A.
+
+### Kiểm tra ranh giới WOF (tùy chọn)
+
+```sh
+npm run sync:wof -- --include-boundaries
+docker compose restart demo
+curl -sS http://127.0.0.1:3000/api/health
+```
+
+Import hình học Polygon/MultiPolygon làm tăng dung lượng và thời gian đồng bộ. Kiểm tra `whosonfirst.boundaries` trong health; index cũ không chứa geometry vẫn chạy bình thường. JSON `whosonfirst.pointChecks` ghi kết quả point-in-polygon của tối đa 3 ứng viên Nominatim đối với các địa danh WOF cùng ngữ cảnh. Ranh giới cũ, thiếu hoặc bất nhất chỉ là bằng chứng tham khảo; không xác minh ranh giới chính thức 2025 hoặc số nhà.
+
+### Reverse validation (tùy chọn)
+
+Đặt `REVERSE_VALIDATION_MODE=observe` trong .env rồi tạo lại demo:
+```sh
+docker compose up -d --build --no-deps demo
+```
+Mặc định `off`. Nếu còn thời gian trong budget, backend gọi Nominatim /reverse cho ứng viên đứng đầu. JSON `reverseValidation` giữ phản hồi gốc và bằng chứng đối chiếu. Reverse chỉ trả đối tượng OSM phù hợp gần nhất, không khẳng định điểm đầu vào là số nhà; không đổi thứ hạng hoặc tự cấp quyền định tuyến. Không gọi reverse cho tọa độ fixture.
+
+### Benchmark geocoding end-to-end
+
+```sh
+npm test
+npm run benchmark:geocode -- examples/geocode-benchmark.json --url http://127.0.0.1:3000
+# Hoặc chạy từ container với bộ nhãn cục bộ lưu trong thư mục data:
+docker compose exec demo node scripts/benchmark-geocode.mjs /app/data/labeled-geocode.json --url http://127.0.0.1:3000
+```
+
+Tập mẫu kiểm thử chức năng không phải ground truth tọa độ. Cung cấp JSON gồm từng `address` và `expected` với `matchLevel` (string, array hoặc null), tọa độ chuẩn `lat`/`lon` nếu được xác minh, tùy chọn `maxDistanceMeters`, `status`, `routingEligible`. Báo cáo tách top candidate và suggested, coverage, cấp khớp, sai số Haversine P50/P95 và latency. Dữ liệu fixture không dùng tính sai số địa lý. Không đưa địa chỉ khách hàng hoặc tọa độ thật vào repo; đo trên tập nhãn nội bộ có quyền truy cập phù hợp, so sánh trước/sau cùng snapshot và cấu hình host. Không diễn giải tỷ lệ khớp cấp hẻm như độ chính xác số nhà.
+
+### Cập nhật từ phiên bản cũ
+
+```sh
+git switch feature/hybrid-address-parser
+git pull --ff-only
+docker compose up -d --build --no-deps demo
+```
+
+Giữ volume Nominatim hiện có, không chạy down -v. Không cần build lại Libpostal nếu không thay đổi sidecar. WOF boundary và reverse là tùy chọn; có thể chạy Node rules hoặc Hybrid.

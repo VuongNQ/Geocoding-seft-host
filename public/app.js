@@ -5,8 +5,8 @@ const examples = [
   'Lộc Giang, X. Ân Tường Đông, H. Hoài Ân, Bình Định',
   'Thôn Tân Phú, X. Mỹ Đức, H. Phù Mỹ, Bình Định',
 ];
-const queryLabels = { normalized: 'Chuẩn hóa', updated_admin: 'Địa giới mới', area_only: 'Tra theo vùng', street_only: 'Tra theo đường' };
-const levelLabels = { village: 'Thôn / khu dân cư', area: 'Khu vực hành chính', locality: 'Đơn vị địa phương', address: 'Số nhà', street: 'Đường', unknown: 'Chưa xác định' };
+const queryLabels = { normalized: 'Chuẩn hóa', updated_admin: 'Địa giới mới', area_only: 'Tra theo vùng', street_only: 'Tra theo đường', alley_only: 'Tra theo hẻm', alley_address: 'Số nhà trong hẻm', alley_address_full: 'Số nhà đầy đủ + hẻm', structured_address: 'Truy vấn cấu trúc', updated_admin_street: 'Đường + địa giới mới', observed_admin_address: 'Số nhà + địa bàn ứng viên', observed_alley_address: 'Số nhà trong hẻm + địa bàn ứng viên', observed_alley_only: 'Hẻm + địa bàn ứng viên' };
+const levelLabels = { village: 'Thôn / khu dân cư', area: 'Khu vực hành chính', locality: 'Đơn vị địa phương', address: 'Số nhà', alley: 'Hẻm / ngõ', building: 'Tòa nhà', ward: 'Phường / xã', district: 'Quận / huyện', street: 'Đường', unknown: 'Chưa xác định' };
 
 for (const address of examples) {
   const button = document.createElement('button');
@@ -95,6 +95,14 @@ function renderParser(parser) {
     dd.textContent = parser?.components[field] ?? 'Chưa xác định';
     $('parser-fields').append(dt, dd);
   }
+  if (parser?.alley) {
+    const dt = document.createElement('dt'), dd = document.createElement('dd');
+    const alley = parser.alley;
+    dt.textContent = 'Phân tích hẻm';
+    dd.textContent = [alley.prefix, alley.number, alley.road].join(' ') + ' · '
+      + (alley.evidence === 'hypothesis' ? 'Giả thuyết từ số nhà, chưa xác minh' : 'Có tên hẻm trong địa chỉ');
+    $('parser-fields').append(dt, dd);
+  }
   if (parser?.unclassified.length) {
     const dt = document.createElement('dt');
     const dd = document.createElement('dd');
@@ -131,23 +139,47 @@ function render(result) {
   renderGeoNames(result.geonames);
   renderWof(result.whosonfirst);
   const synthetic = result.mode === 'fixture' ? ' Kết quả giả lập.' : '';
-  if (result.status === 'candidate') notice('Có ứng viên khớp tên thôn và chuỗi hành chính.' + synthetic);
+  if (result.status === 'candidate') notice((result.suggested?.matchLevel === 'address'
+    ? 'Có ứng viên khớp số nhà, đường và chuỗi hành chính.'
+    : 'Có ứng viên khớp tên thôn và chuỗi hành chính.') + ' Chưa được duyệt định tuyến.' + synthetic);
   if (result.status === 'needs_review') notice('Cần duyệt địa bàn hoặc cấp khớp trước khi sử dụng.' + synthetic, 'review');
   if (result.status === 'unresolved') notice('Chưa tìm được ứng viên.' + synthetic, 'review');
+  if (result.searchStatus === 'partial') notice('Tra cứu chưa hoàn tất (' + (result.searchStopReason ?? 'lỗi upstream')
+    + '). Không sử dụng kết quả để định tuyến.' + synthetic, 'review');
   $('normalized').textContent = result.normalizedAddress;
+  $('admin-mapping').textContent = result.administrativeMapping
+    ? 'Đối chiếu địa giới: ' + result.administrativeMapping.former.join(', ') + ' → '
+      + result.administrativeMapping.current.join(', ') + ' · ' + result.administrativeMapping.source.resolution : '';
+  const reverse = result.reverseValidation;
+  const reverseLabels = { disabled: 'Đã tắt', observed: 'Đã đối chiếu đối tượng OSM gần nhất; không xác nhận số nhà',
+    unavailable: 'Không thực hiện được', synthetic: 'Không áp dụng với dữ liệu giả lập', no_candidate: 'Không có ứng viên', no_match: 'Không có kết quả' };
+  $('reverse-status').textContent = 'Reverse: ' + (reverseLabels[reverse?.status] ?? 'Chưa có dữ liệu');
+  const boundaryLabels = { inside: 'Trong ranh giới nguồn', outside: 'Ngoài ranh giới nguồn', boundary: 'Trên ranh giới nguồn',
+    ambiguous: 'Các ranh giới không thống nhất', partial: 'Thiếu ranh giới để đối chiếu đầy đủ', no_geometry: 'Không có hình học',
+    no_context: 'Thiếu ngữ cảnh', disabled: 'Đã tắt', unavailable: 'Chưa có chỉ mục ranh giới' };
+  $('boundary-status').textContent = 'Ranh giới WOF: ' + (result.whosonfirst?.pointChecks?.length
+    ? result.whosonfirst.pointChecks.map((check, index) => 'Ứng viên ' + (index + 1) + ' — ' + (boundaryLabels[check.status] ?? check.status)).join('; ')
+    : 'Chưa đối chiếu tọa độ');
   $('attempts').replaceChildren();
   for (const attempt of result.attempts) {
     const item = document.createElement('li');
-    item.textContent = queryLabels[attempt.kind] + ' · ' + attempt.query + ' (' + attempt.resultCount + ' ứng viên)';
+    item.textContent = (queryLabels[attempt.kind] ?? attempt.kind) + (attempt.structured ? ' (structured)' : '')
+      + ' · ' + attempt.query + (attempt.error ? ' · Lỗi: ' + attempt.error.reason : ' (' + attempt.resultCount + ' ứng viên)');
     $('attempts').append(item);
   }
 
   $('candidates').replaceChildren();
   for (const candidate of result.candidates) {
     const row = $('candidates').insertRow();
-    row.insertCell().textContent = candidate.label + ' · ' + levelLabels[candidate.matchLevel];
+    row.insertCell().textContent = candidate.label + ' · ' + (levelLabels[candidate.matchLevel] ?? candidate.matchLevel);
     row.insertCell().textContent = candidate.administrativeMatch === null ? 'Chưa đối chiếu'
       : candidate.administrativeMatch ? 'Khớp chuỗi địa bàn' : 'Chưa khớp chuỗi địa bàn';
+    const comparison = row.cells[1];
+    if (typeof candidate.houseMatches === 'boolean') {
+      comparison.textContent += ' · Số nhà: ' + (candidate.houseMatches ? 'khớp' : 'chưa khớp');
+      comparison.textContent += ' · Đường: ' + (candidate.streetMatches ? 'khớp' : 'chưa khớp');
+      if (candidate.alleyMatches) comparison.textContent += ' · Có bằng chứng khớp hẻm';
+    }
     const coordinates = row.insertCell();
     coordinates.className = 'coordinates';
     coordinates.textContent = candidate.lat.toFixed(5) + ', ' + candidate.lon.toFixed(5);

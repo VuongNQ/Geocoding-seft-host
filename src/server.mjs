@@ -7,6 +7,8 @@ import { createAddressParser } from './address-parser.mjs';
 import { createObserver } from './geonames.mjs';
 import { createWofObserver } from './whosonfirst.mjs';
 
+const reverseMode = process.env.REVERSE_VALIDATION_MODE ?? 'off';
+if (!['off', 'observe'].includes(reverseMode)) throw new Error('Invalid REVERSE_VALIDATION_MODE');
 const parser = createAddressParser({ mode: process.env.ADDRESS_PARSER_MODE ?? 'rules', url: process.env.LIBPOSTAL_URL });
 const observer = createObserver(process.env.GEONAMES_DB ?? 'data/geonames.sqlite', process.env.GEONAMES_MODE !== 'off');
 const wofObserver = createWofObserver(process.env.WOF_DB ?? 'data/whosonfirst.sqlite', process.env.WOF_MODE !== 'off');
@@ -65,7 +67,7 @@ const server = createServer(async (request, response) => {
   }
 
   if (request.method === 'GET' && path === '/api/health') {
-    const health = { mode: provider.mode, addressParserMode: parser.mode, whosonfirst: wofObserver.status() };
+    const health = { mode: provider.mode, addressParserMode: parser.mode, reverseValidationMode: reverseMode, whosonfirst: wofObserver.status() };
     try {
       return send(response, 200, { ready: true, ...health, ...await provider.status() });
     } catch (error) {
@@ -88,7 +90,7 @@ const server = createServer(async (request, response) => {
     if (typeof address !== 'string' || !/[\p{L}\p{N}]/u.test(address) || address.length > 500) {
       return send(response, 400, { error: 'invalid_address' });
     }
-    return send(response, 200, await geocode(address, provider, observer, parser, wofObserver));
+    return send(response, 200, await geocode(address, provider, observer, parser, wofObserver, { reverseMode }));
   } catch (error) {
     return sendFailure(response, error);
   } finally {

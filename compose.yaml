@@ -32,6 +32,7 @@ services:
       LIBPOSTAL_URL: http://address-parser:8081
       GEONAMES_MODE: "${GEONAMES_MODE:-observe}"
       GEONAMES_DB: /app/data/geonames.sqlite
+      REVERSE_VALIDATION_MODE: "${REVERSE_VALIDATION_MODE:-off}"
       WOF_MODE: "${WOF_MODE:-observe}"
       WOF_DB: /app/data/whosonfirst.sqlite
       GEOCODER_MODE: nominatim

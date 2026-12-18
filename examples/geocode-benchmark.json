@@ -1,0 +1,18 @@
+[
+  {
+    "address": "Lộc Giang, X. Ân Tường Đông, H. Hoài Ân, Bình Định",
+    "expected": {"matchLevel": "village", "status": "candidate", "routingEligible": false}
+  },
+  {
+    "address": "Định Bình Nam, Hoài Đức, TX. Hoài Nhơn, Bình Định",
+    "expected": {"matchLevel": "area", "status": "needs_review", "routingEligible": false}
+  },
+  {
+    "address": "Thôn Tân Phú, X. Mỹ Đức, H. Phù Mỹ, Bình Định",
+    "expected": {"matchLevel": "village", "status": "needs_review", "routingEligible": false}
+  },
+  {
+    "address": "12/3B Đường Giả Lập Không Tồn Tại, P. Giả Lập, TP. Hồ Chí Minh",
+    "expected": {"matchLevel": null, "status": "unresolved", "routingEligible": false}
+  }
+]

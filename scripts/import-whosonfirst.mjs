@@ -9,6 +9,7 @@ import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import { key } from '../src/geonames.mjs';
 import { WOF_SOURCE } from '../src/whosonfirst.mjs';
+import { prepareBoundary } from '../src/wof-boundary.mjs';
 
 const exec = promisify(execFile);
 const dataRepo = WOF_SOURCE + '.git';
@@ -57,19 +58,16 @@ async function* primaryFiles(dir) {
   }
 }
 
-export async function buildWof(source, destination, revision = null) {
+const ADMIN_PLACETYPES = new Set([
+  'country','dependency','disputed','macroregion','region','macrocounty','county',
+  'localadmin','locality','borough','macrohood','neighbourhood','microhood','district',
+]);
+
+export async function buildWof(source, destination, revision = null, { includeBoundaries = false } = {}) {
   const root = join(source,'data');
   const places = new Map(), digest=createHash('sha256');
-  for await (const path of primaryFiles(root)) {
-    const bytes = await readFile(path);
-    digest.update(relative(root,path).split('\\').join('/')+'\0'); digest.update(bytes); digest.update('\0');
-    const place=readPlace(JSON.parse(bytes.toString('utf8')));
-    if (!place) continue;
-    if (places.has(place.id)) throw new Error('Duplicate WOF ID '+place.id);
-    places.set(place.id,place);
-  }
-  if (!places.size) throw new Error('Empty WOF Vietnam extract');
-  const sha256=digest.digest('hex'), date=new Date().toISOString().slice(0,10);
+  const date=new Date().toISOString().slice(0,10);
+  let sha256, boundaryRecords=0, boundarySkipped=0;
   await mkdir(dirname(destination),{recursive:true});
   const dir=await mkdtemp(join(dirname(destination),'.wof-')), temp=join(dir,'index.sqlite');
   try {
@@ -80,6 +78,34 @@ export async function buildWof(source, destination, revision = null) {
           hierarchies TEXT NOT NULL, lat REAL, lon REAL, coordinate_kind TEXT, geometry_source TEXT);
         CREATE TABLE alias(folded TEXT, exact TEXT, place_id INTEGER, PRIMARY KEY(folded,exact,place_id)) WITHOUT ROWID;
         BEGIN;`);
+      let insertBoundary;
+      if (includeBoundaries) {
+        db.exec(`CREATE TABLE boundary(place_id INTEGER PRIMARY KEY REFERENCES place(id) DEFERRABLE INITIALLY DEFERRED,
+          min_lon REAL NOT NULL, min_lat REAL NOT NULL, max_lon REAL NOT NULL, max_lat REAL NOT NULL, geometry TEXT NOT NULL);
+          CREATE INDEX boundary_bbox ON boundary(min_lon,max_lon,min_lat,max_lat);`);
+        insertBoundary=db.prepare('INSERT INTO boundary VALUES (?,?,?,?,?,?)');
+      }
+      // Process one source geometry at a time. Keep only name/hierarchy data
+      // in memory while writing polygon geometry to the temporary SQLite file.
+      for await (const path of primaryFiles(root)) {
+        const bytes = await readFile(path);
+        digest.update(relative(root,path).split('\\').join('/')+'\0'); digest.update(bytes); digest.update('\0');
+        const feature=JSON.parse(bytes.toString('utf8'));
+        const place=readPlace(feature);
+        if (!place) continue;
+        if (places.has(place.id)) throw new Error('Duplicate WOF ID '+place.id);
+        places.set(place.id,place);
+        if (insertBoundary && ADMIN_PLACETYPES.has(place.placetype) &&
+            ['Polygon','MultiPolygon'].includes(feature.geometry?.type)) {
+          const prepared=prepareBoundary(feature.geometry);
+          if (prepared) {
+            insertBoundary.run(place.id,...prepared.bbox,JSON.stringify(prepared.geometry));
+            boundaryRecords++;
+          } else boundarySkipped++;
+        }
+      }
+      if (!places.size) throw new Error('Empty WOF Vietnam extract');
+      sha256=digest.digest('hex');
       db.prepare('INSERT INTO snapshot VALUES (?,?,?,?)').run(date,sha256,revision,places.size);
       const insert=db.prepare('INSERT INTO place VALUES (?,?,?,?,?,?,?,?,?)');
       const alias=db.prepare('INSERT OR IGNORE INTO alias VALUES (?,?,?)');
@@ -98,12 +124,12 @@ export async function buildWof(source, destination, revision = null) {
     await chmod(temp,0o644);
     await rename(temp,destination);
   } finally { await rm(dir,{recursive:true,force:true}); }
-  return { records:places.size, date, revision, sha256 };
+  return { records:places.size, date, revision, sha256, ...(includeBoundaries && { boundaryRecords, boundarySkipped }) };
 }
 
 async function main() {
-  const {values}=parseArgs({options:{source:{type:'string'},output:{type:'string',default:'data/whosonfirst.sqlite'},help:{type:'boolean'}}});
-  if (values.help) { console.log('npm run sync:wof -- [--source /path/to/whosonfirst-data-admin-vn] [--output data/whosonfirst.sqlite]'); return; }
+  const {values}=parseArgs({options:{source:{type:'string'},output:{type:'string',default:'data/whosonfirst.sqlite'},help:{type:'boolean'},'include-boundaries':{type:'boolean',default:false}}});
+  if (values.help) { console.log('npm run sync:wof -- [--source /path/to/whosonfirst-data-admin-vn] [--output data/whosonfirst.sqlite] [--include-boundaries]'); return; }
   const temp=values.source ? null : await mkdtemp(join(tmpdir(),'drs-wof-'));
   const source=values.source ? resolve(values.source) : join(temp,'repo');
   try {
@@ -119,7 +145,7 @@ async function main() {
       const dirty=await exec('git',['-C',source,'status','--porcelain'],{timeout:30_000,maxBuffer:1024*1024});
       if (!dirty.stdout.trim()) revision=result.stdout.trim();
     } catch { /* Local data export may not be a Git checkout. */ }
-    const result=await buildWof(source,resolve(values.output),revision);
+    const result=await buildWof(source,resolve(values.output),revision,{includeBoundaries:values['include-boundaries']});
     console.log(JSON.stringify(result,null,2));
     console.log('WOF index ready: '+resolve(values.output));
   } finally { if (temp) await rm(temp,{recursive:true,force:true}); }

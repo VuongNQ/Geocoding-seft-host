@@ -9,6 +9,26 @@ const prefixes = [
 const fold = (s) => s.toLowerCase().normalize('NFD').replace(/\p{Mn}/gu, '').replaceAll('đ', 'd').trim();
 const isHcm = (s) => ['ho chi minh', 'ho chi minh city', 'hcm', 'tphcm', 'tp hcm'].includes(fold(s).replace(/^thanh pho\s+/, ''));
 const house = /^(?:số\s+)?(\d+[\p{L}]?(?:[/-]\d+[\p{L}]?)*)(?:\s+|$)(.*)$/iu;
+const alleyRoad = /^(hẻm|ngõ|ngách|kiệt)\s+(\d+[\p{L}]?(?:\/\d+[\p{L}]?)*)\s+(?:(?:đường|phố)\s+)?(.+)$/iu;
+const alleyOnly = /^(hẻm|ngõ|ngách|kiệt)\s+\d+[\p{L}]?(?:\/\d+[\p{L}]?)*$/iu;
+
+export function parseAlleyRoad(road) {
+  const match = String(road ?? '').trim().match(alleyRoad);
+  if (!match) return null;
+  return { prefix: match[1].toLocaleLowerCase('vi'), number: match[2].toUpperCase(), road: match[3] };
+}
+
+// A slash in a house number is not sufficient evidence that the first segment
+// is an alley. Expose this as a query hypothesis, without changing the number.
+export function inferAlley({ house_number = null, road = null } = {}) {
+  const explicit = parseAlleyRoad(road);
+  if (explicit) return { evidence: 'explicit', ...explicit, remainingHouseNumber: house_number, originalHouseNumber: house_number };
+  if (!road || !house_number) return null;
+  const match = String(house_number).match(/^(\d+)\/(\d+[\p{L}]?(?:\/\d+[\p{L}]?)*)$/iu);
+  if (!match) return null;
+  return { evidence: 'hypothesis', prefix: 'hẻm', number: match[1], road,
+    remainingHouseNumber: match[2].toUpperCase(), originalHouseNumber: house_number };
+}
 
 export function parseRules(normalized) {
   const parts = normalized.split(', ').filter(Boolean);
@@ -31,8 +51,12 @@ export function parseRules(normalized) {
       set('house_number', number.toUpperCase());
       if (rest) set('road', rest.replace(/^(đường|phố)\s+/iu, '').trim());
       detailIndexes.push(index);
-    } else if (/^(đường|phố)\s+/iu.test(part)) {
-      set('road', part.replace(/^(đường|phố)\s+/iu, ''));
+    } else if (/^(đường|phố)\s+/iu.test(part) || parseAlleyRoad(part) ||
+        (alleyOnly.test(part) && /^(đường|phố)\s+/iu.test(parts[index + 1] ?? ''))) {
+      const value = part.replace(/^(đường|phố)\s+/iu, '');
+      if (alleyOnly.test(components.road ?? '') && /^(đường|phố)\s+/iu.test(part)) {
+        components.road += ' ' + value; // explicitly separated alley and base road
+      } else set('road', value);
       detailIndexes.push(index);
     } else if (index === parts.length - 1 && parts.length >= 2) {
       // A trailing unlabeled token is not proof of a province.
@@ -44,7 +68,7 @@ export function parseRules(normalized) {
       unclassified.push({ index, value: part });
     }
   }
-  return { components, sources, unclassified, detailIndexes };
+  return { components, sources, unclassified, detailIndexes, alley: inferAlley(components) };
 }
 
 export function createAddressParser({ mode = 'rules', url, timeoutMs = 1500, fetcher = fetch } = {}) {
@@ -85,6 +109,7 @@ export function createAddressParser({ mode = 'rules', url, timeoutMs = 1500, fet
         result.components[label] = label === 'house_number' ? value.toUpperCase() : value;
         result.sources[label] = 'libpostal';
       }
+      result.alley = inferAlley(result.components);
       return { mode, modelStatus, ...result, model, durationMs: Number((performance.now() - start).toFixed(2)) };
     },
   };

@@ -5,6 +5,8 @@ COPY src/ ./src/
 COPY public/ ./public/
 COPY scripts/benchmark-parser.mjs ./scripts/benchmark-parser.mjs
 COPY examples/parser-benchmark.json ./examples/parser-benchmark.json
+COPY scripts/benchmark-geocode.mjs ./scripts/benchmark-geocode.mjs
+COPY examples/geocode-benchmark.json ./examples/geocode-benchmark.json
 USER node
 ENV HOST=0.0.0.0
 EXPOSE 3000

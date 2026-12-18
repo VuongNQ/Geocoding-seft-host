@@ -70,27 +70,48 @@ test('model transport failure and invalid output fall back safely', async () => 
 
 test('original house query precedes road fallback and never enables routing', async () => {
   const queries = [];
-  const result = await geocode(sample, { mode: 'fixture', async search(query) {
-    queries.push(query);
+  const result = await geocode(sample, { mode: 'fixture', async search(query, options) {
+    queries.push({ query, structured: options.structured });
     return query.startsWith('53') ? [] : [{
       name: 'Nhiêu Tứ', lat: 10, lon: 106, addresstype: 'road',
       display_name: 'Nhiêu Tứ', address: { country_code: 'vn', road: 'Nhiêu Tứ' },
     }];
   } });
-  assert.deepEqual(queries, [sample, 'Nhiêu Tứ, Phú Nhuận, Hồ Chí Minh']);
-  assert.equal(result.attempts[1].kind, 'street_only');
+  assert.deepEqual(queries.map(item => item.query), [sample,
+    '53/5A Nhiêu Tứ, Phú Nhuận, Hồ Chí Minh',
+    '5A hẻm 53 Nhiêu Tứ, Phú Nhuận, Hồ Chí Minh',
+    '53/5A hẻm 53 Nhiêu Tứ, Phú Nhuận, Hồ Chí Minh',
+    'hẻm 53 Nhiêu Tứ, Phú Nhuận, Hồ Chí Minh',
+    'Nhiêu Tứ, Phú Nhuận, Hồ Chí Minh']);
+  assert.equal(queries[1].structured.street, '53/5A Nhiêu Tứ');
+  assert.equal(result.attempts[1].kind, 'structured_address');
+  assert.equal(result.attempts.at(-1).kind, 'street_only');
   assert.equal(result.candidates[0].matchLevel, 'street');
   assert.equal(result.routingEligible, false);
   assert.equal(result.status, 'needs_review');
 });
 
-test('an exact house and road match avoids street fallback, but requires human review', async () => {
+test('an exact house and road match with unverified administrative context does not suppress cautious fallback', async () => {
   const result = await geocode(sample, { mode: 'fixture', async search() {
     return [{ name: '53/5A', lat: 10, lon: 106, addresstype: 'house', display_name: 'Nhà mẫu',
       address: { country_code: 'vn', road: 'Đường Nhiêu Tứ', house_number: '53/5A' } }];
   } });
-  assert.equal(result.attempts.length, 1);
+  assert.equal(result.attempts.length, 6);
+  assert.equal(result.attempts.at(-1).kind, 'street_only');
   assert.equal(result.candidates[0].detailMatches, true);
   assert.equal(result.candidates[0].matchLevel, 'address');
+  assert.notEqual(result.candidates[0].administrativeMatch, true);
+  assert.equal(result.suggested, null);
   assert.equal(result.routingEligible, false);
+});
+
+test('old explicit ward and updated ward are separate full-address queries with verified source', async () => {
+  const former = '53/5A Đường Nhiêu Tứ, phường 7, quận Phú Nhuận, Hồ Chí Minh';
+  const result = await geocode(former, { mode: 'fixture', async search() { return []; } });
+  assert.equal(result.attempts[0].query, former);
+  assert.equal(result.attempts[1].kind, 'updated_admin');
+  assert.equal(result.attempts[1].query, '53/5A Đường Nhiêu Tứ, phường Cầu Kiệu, Thành phố Hồ Chí Minh');
+  assert.equal(result.administrativeMapping.source.resolution, '1685/NQ-UBTVQH15');
+  assert.ok(result.attempts.some(v => v.kind === 'area_only'));
+  assert.equal(result.suggested, null);
 });
