@@ -9,8 +9,8 @@ Geocoding địa chỉ Việt Nam self-host: Nominatim/OSM + GeoNames + Who’s 
 | Chế độ | Thành phần | Khi sử dụng |
 |---|---|---|
 | Fixture | Node.js 24, dữ liệu geocoder giả lập | Thử UI/API nhanh, không Docker |
-| Rules | Docker: demo + Nominatim; SQLite GeoNames/WOF tùy chọn | Chạy dữ liệu OSM thật, không Libpostal |
-| Hybrid (hướng dẫn chính) | Docker: demo + Nominatim + address-parser (Libpostal); SQLite GeoNames/WOF | Kiểm thử đầy đủ địa chỉ Việt Nam |
+| Rules | Docker: demo + Nominatim + 2 job init SQLite; GeoNames/WOF có thể tắt | Chạy dữ liệu OSM thật, không Libpostal |
+| Hybrid (hướng dẫn chính) | Docker: demo + Nominatim + address-parser (Libpostal) + GeoNames/WOF init | Kiểm thử đầy đủ địa chỉ Việt Nam |
 
 `routingEligible: false` ở mọi chế độ: các tọa độ là ứng viên cần xác minh, không phải điểm dừng thu hồi nợ đã được phê duyệt.
 
@@ -19,15 +19,15 @@ Geocoding địa chỉ Việt Nam self-host: Nominatim/OSM + GeoNames + Who’s 
 | Thành phần | Yêu cầu |
 |---|---|
 | OS | Ubuntu 24.04 LTS cho VM PoC; macOS dùng Docker Desktop để phát triển |
-| Docker | Docker Engine/Desktop, Docker Compose V2; đủ RAM và dung lượng cho import OSM và build model |
+| Docker | Docker Engine/Desktop, Docker Compose V2 >= 2.20.0 (optional dependency); đủ RAM và dung lượng cho import OSM và build model |
 | Phần cứng PoC | 4 vCPU, 16 GB RAM, SSD 100 GB là cấu hình khởi điểm của Nominatim; Hybrid và WOF boundary cần thêm tài nguyên, phải đo dung lượng thực tế trước khi triển khai |
-| Công cụ host | Git, Node.js >=24, npm, curl để tải/đồng bộ dữ liệu và kiểm thử |
+| Công cụ host | Git, Docker/Compose; curl hoặc trình duyệt để kiểm thử. Node.js/npm chỉ tùy chọn khi phát triển trên host |
 | Demo | Node.js 24 trong container; HTTP cổng 3000 |
 | Address Parser | Python 3.12 + Libpostal/C bridge trong container; HTTP nội bộ cổng 8081 |
 | Nominatim | `mediagis/nominatim:5.3`, PostgreSQL 16/PostGIS nội bộ |
-| GeoNames / WOF | SQLite qua `node:sqlite`; không cần database server riêng |
+| GeoNames / WOF | Hai job init Docker dùng Node.js 24, npm dependency `adm-zip`, Git và SQLite; không cần database server riêng |
 
-Máy host **không cần cài Python, PostgreSQL, PostGIS hoặc Libpostal**. Các runtime này nằm trong image Docker tương ứng. Node.js trên host dùng để chạy script đồng bộ SQLite, batch và benchmark.
+Máy host **không cần cài Node.js, npm, Python, PostgreSQL, PostGIS hoặc Libpostal để triển khai Docker**. Các runtime/dependency nằm trong image tương ứng. Node.js >=24 và npm trên host chỉ cần cho fixture, chạy test, batch/benchmark hoặc sync thủ công ngoài Docker.
 
 Outbound HTTPS cần truy cập Docker Hub/registry, Geofabrik, GeoNames, npm registry, GitHub (repo và release model Libpostal, gồm các host tải asset chuyển hướng) và Debian package mirror. Nominatim dùng dữ liệu từ Geofabrik; các nguồn còn lại được tải khi chạy script hoặc build image. Không cần mở inbound port cho các nguồn dữ liệu.
 
@@ -35,8 +35,6 @@ Kiểm tra công cụ trước khi cài:
 
 ```sh
 git --version
-node --version
-npm --version
 docker version
 docker compose version
 df -h .
@@ -48,14 +46,12 @@ Trên Docker Desktop, kiểm tra giới hạn RAM/CPU/disk của VM Docker, khô
 
 Tất cả lệnh chạy từ thư mục repo, trên cùng host; ví dụ dùng shell bash/zsh.
 
-### Bước 1 — Clone đúng nhánh và cài dependency trên host
+### Bước 1 — Clone đúng nhánh
 
 ```sh
 git clone --branch feature/hybrid-address-parser --single-branch https://github.com/VuongNQ/Geocoding-seft-host.git
 cd Geocoding-seft-host
 git branch --show-current
-npm ci
-mkdir -p data
 ```
 
 Nếu repo đã có sẵn, thực hiện theo [mục nâng cấp](#4-nâng-cấp-từ-bản-đang-chạy), không clone lại hoặc xóa dữ liệu hiện tại.
@@ -77,6 +73,7 @@ DEMO_PORT=3000
 ADDRESS_PARSER_MODE=hybrid
 GEONAMES_MODE=observe
 WOF_MODE=observe
+WOF_INCLUDE_BOUNDARIES=true
 REVERSE_VALIDATION_MODE=off
 ```
 
@@ -86,6 +83,8 @@ REVERSE_VALIDATION_MODE=off
 | `--profile hybrid` | Kích hoạt service `address-parser` của Compose |
 | `GEONAMES_MODE=observe` | Đối chiếu GeoNames, không lọc cứng ứng viên |
 | `WOF_MODE=observe` | Đối chiếu địa danh WOF, không lọc cứng |
+| `WOF_INCLUDE_BOUNDARIES=true` | Tự tạo/nâng cấp index WOF có ranh giới; false chỉ yêu cầu index tên |
+| `DATA_INIT_USER=0:0` | UID:GID chạy job import; mặc định root trong container để ghi bind mount mới |
 | `REVERSE_VALIDATION_MODE=off` | Mặc định tắt /reverse, bật `observe` khi cần đánh giá |
 | `UPDATE_MODE=none` | Import snapshot OSM, chưa cập nhật replication tự động |
 | `DEMO_PORT=3000` | Cổng loopback trên host; container luôn dùng 3000 |
@@ -96,95 +95,89 @@ REVERSE_VALIDATION_MODE=off
 docker compose --profile hybrid config --quiet
 ```
 
-### Bước 3 — Khởi động Nominatim và theo dõi import OSM
+### Bước 3 — Khởi động toàn bộ stack bằng Docker
+
+```sh
+docker compose --profile hybrid up -d --build
+```
+
+Không cần `npm ci`, `npm run sync:geonames` hoặc `npm run sync:wof` trên host. Docker tự chuẩn bị:
+
+| Service | Resource | Nơi lưu |
+|---|---|---|
+| `nominatim` | Image PostgreSQL/PostGIS/Nominatim, Vietnam PBF và chỉ mục OSM | Volume `nominatim-data` (DB) |
+| `address-parser` | Libpostal source, model, Python/C bridge | Image parser |
+| `geonames-init` | VN.zip và chỉ mục GeoNames | `./data/geonames.sqlite` |
+| `wof-init` | WOF Việt Nam (kèm boundary mặc định) | `./data/whosonfirst.sqlite` |
+| `demo` | Node.js, API/UI | Image demo; mount `./data` chỉ đọc |
+
+Hai job init dùng cùng cấu hình `Dockerfile.data` (Node 24, Git, `npm ci` từ lockfile), chạy một lần và có thể thực thi song song. Mỗi job kiểm tra metadata/schema và các bảng cần thiết của SQLite hiện có; chỉ tải khi thiếu/không đọc được hoặc WOF thiếu geometry khi bật boundary. Đây là kiểm tra readiness nhanh, không phải kiểm định toàn bộ tính toàn vẹn/độ phủ dữ liệu. Dữ liệu cũ được giữ nguyên nếu import hoặc kiểm tra bản mới thất bại. Job exit 0 khi import thành công, reuse hoặc nguồn bị tắt; exit khác 0 sẽ chặn khởi động mới demo. Không chạy hai lần import cùng một nguồn đồng thời.
+
+Demo chờ cả hai job init hoàn tất thành công, và chờ parser healthy khi profile Hybrid được bật (parser là dependency tùy chọn, API vẫn có fallback rules). Nominatim được khởi động độc lập; demo có thể mở UI trong lúc Nominatim còn import và health sẽ báo chưa sẵn sàng. Điều này tránh bắt buộc chờ một import OSM kéo dài. Sau khi job thay thế file, nếu demo đã chạy từ trước và không được recreate, cần `docker compose restart demo` để mở index mới.
+
+### Bước 4 — Tùy chọn chia nhỏ cài đặt trên host ít RAM
+
+Chỉ dùng luồng sau **thay cho** lệnh one-command ở bước 3 nếu cần tránh build Libpostal đồng thời với import OSM:
 
 ```sh
 docker compose up -d nominatim
 docker compose logs -f nominatim
 ```
 
-Lần đầu image tải Vietnam PBF, khởi tạo PostgreSQL, import, index các đối tượng và khởi động API. Thời gian phụ thuộc máy và snapshot. Các rank index không phải số phần trăm tiến độ hoàn tất. Nhấn Ctrl+C chỉ thoát theo dõi log, không dừng container.
-
-Trong terminal khác:
+Có thể khởi động hai job SQLite trong terminal khác nếu đủ tài nguyên:
 
 ```sh
-docker compose --profile hybrid ps -a
+docker compose up -d --build geonames-init wof-init
+docker compose logs -f geonames-init wof-init
+```
+
+Nominatim thật sự sẵn sàng khi HTTP status nội bộ trả JSON `status: 0`:
+
+```sh
 docker compose exec nominatim curl -sS 'http://localhost:8080/status?format=json'
 ```
 
-Nominatim thực sự sẵn sàng khi API status phản hồi hợp lệ với `status: 0`. Trong lúc import, health có thể là `starting`, HTTP 503 hoặc chưa kết nối được. Không xóa volume để xử lý tình trạng này.
-
-### Bước 4 — Đồng bộ GeoNames và Who’s On First
-
-Hai script độc lập, chạy trên host trong khi Nominatim import nếu đủ tài nguyên. Có thể mở hai terminal riêng để thực hiện song song; không khởi chạy hai import vào cùng một file SQLite.
-
-Terminal GeoNames:
+Sau khi Nominatim hoàn tất, build/start parser và các dependency còn lại:
 
 ```sh
-npm run sync:geonames
+docker compose --profile hybrid up -d --build address-parser
+docker compose --profile hybrid up -d --build demo
 ```
 
-Terminal WOF (bao gồm hình học ranh giới cho kiểm thử point-in-polygon):
+Lần đầu import OSM và build Libpostal có thể mất nhiều thời gian. Các rank index không phải tổng phần trăm tiến độ. Ctrl+C khi theo dõi log không dừng container. Không xóa volume khi health Nominatim còn starting.
+
+### Bước 5 — Kiểm tra các resource đã nạp
 
 ```sh
-npm run sync:wof -- --include-boundaries
-```
-
-Nếu chỉ cần WOF tên/địa danh hoặc muốn giảm dung lượng, thay lệnh WOF bằng `npm run sync:wof`. Chế độ boundary không bắt buộc.
-
-Khi cả hai kết thúc thành công:
-
-```sh
-ls -lh data/geonames.sqlite data/whosonfirst.sqlite
-```
-
-Các file SQLite được build trên host và mount vào `/app/data` ở chế độ chỉ đọc; đảm bảo user `node` trong container có quyền đọc file/thư mục. Không phải kết nối DB hệ thống bên ngoài. Không cần chạy lại import OSM nếu thiếu một trong hai chỉ mục.
-
-### Bước 5 — Build và khởi động Libpostal
-
-Nếu máy ít tài nguyên, chờ Nominatim hoàn tất trước bước này. Dockerfile pin source/model, tự tải và giải nén dữ liệu Libpostal; lần đầu có thể mất nhiều thời gian và dung lượng.
-
-```sh
-docker compose --progress plain --profile hybrid build address-parser
-docker compose --profile hybrid up -d --no-deps address-parser
-docker compose --profile hybrid ps
-docker compose --profile hybrid logs --tail=100 address-parser
-```
-
-Kiểm tra health của sidecar (chờ service khởi động nếu chưa sẵn sàng):
-
-```sh
-docker compose --profile hybrid exec address-parser python -c "import urllib.request; print(urllib.request.urlopen('http://localhost:8081/health', timeout=3).read().decode())"
-```
-
-Kết quả mong đợi: `{"ready": true}`. Kiểm thử trực tiếp model:
-
-```sh
-docker compose --profile hybrid exec address-parser python -c "from postal_adapter import parse_address; print(parse_address('53/5a Đường Nhiêu Tứ, Phú Nhuận, Hồ Chí Minh'))"
-```
-
-Nếu build lỗi model/transliteration hoặc ARM64, xem [khắc phục lỗi Libpostal](#khắc-phục-lỗi-build-libpostal-trên-arm64). Không cần công bố port 8081 ra host, không cần pip install postal.
-
-### Bước 6 — Build, khởi động và kiểm tra demo
-
-Sau khi Nominatim và parser đã sẵn sàng, các index SQLite được tạo xong:
-
-```sh
-docker compose --profile hybrid up -d --build --no-deps demo
 docker compose --profile hybrid ps -a
-docker compose logs --tail=100 demo
+docker compose logs --tail=100 geonames-init wof-init
+docker compose logs --tail=100 nominatim
+docker compose --profile hybrid logs --tail=100 address-parser
 docker compose exec demo ls -lh /app/data/geonames.sqlite /app/data/whosonfirst.sqlite
 ```
 
-Mở [http://127.0.0.1:3000](http://127.0.0.1:3000). Nếu đã đổi `DEMO_PORT`, dùng cổng tương ứng trong UI và các lệnh API.
+**`geonames-init` và `wof-init` có trạng thái Exited (0) là bình thường** (one-shot job, không phải daemon). Log `existing index ready; reusing` cho biết file đã có và không tải lại. Log `published` cho biết SQLite mới đã được xác nhận và publish. Nếu mode off thì job sẽ skip. Nếu job lỗi, xem log và chạy lại bằng `docker compose up -d geonames-init wof-init`, rồi khởi động demo khi job đã thành công (`docker compose --profile hybrid up -d demo`).
 
-Khi cài trên VM từ xa, dùng SSH tunnel từ máy người dùng, ví dụ:
+Kiểm tra trực tiếp parser:
+
+```sh
+docker compose --profile hybrid exec address-parser python -c "import urllib.request; print(urllib.request.urlopen('http://localhost:8081/health', timeout=3).read().decode())"
+docker compose --profile hybrid exec address-parser python -c "from postal_adapter import parse_address; print(parse_address('53/5a Đường Nhiêu Tứ, Phú Nhuận, Hồ Chí Minh'))"
+```
+
+Health sidecar trả `{"ready": true}`. Nếu build lỗi model/transliteration hoặc ARM64, xem [khắc phục lỗi Libpostal](#khắc-phục-lỗi-build-libpostal-trên-arm64). Không công bố port 8081 hoặc pip install postal trên host.
+
+### Bước 6 — Truy cập demo
+
+Mở [http://127.0.0.1:3000](http://127.0.0.1:3000). Nếu đổi `DEMO_PORT`, dùng cổng tương ứng trong API và UI. Trên VM từ xa, dùng SSH tunnel từ máy người dùng:
 
 ```sh
 ssh -L 3000:127.0.0.1:3000 user@vm
 ```
 
-Docker Compose chỉ publish demo ở loopback. Nominatim, PostgreSQL/PostGIS và Libpostal không có port công bố ra host. Dùng reverse proxy nội bộ có kiểm soát truy cập nếu tích hợp UAT; không công bố API trực tiếp ra Internet.
+Compose chỉ publish demo ở loopback. Nominatim, PostgreSQL/PostGIS và Libpostal không công bố port ra host. Dùng reverse proxy nội bộ có kiểm soát truy cập nếu tích hợp UAT; không công bố API trực tiếp ra Internet.
+
+**Quyền dữ liệu trên Linux:** mặc định job chạy root trong container để ghi bind mount mới. SQLite xuất ra mode 0644, demo đọc read-only. Nếu muốn đồng bộ cả bằng user host, trước lần cài mới tạo `mkdir -p data`, chạy `id -u` và `id -g`, rồi đặt `DATA_INIT_USER=UID:GID` (ví dụ số thực tế `1000:1000`) trong .env. Với thư mục cũ, đảm bảo UID:GID được chọn có quyền ghi thư mục và demo có quyền đọc file; không chmod 777 hoặc thay quyền volume Nominatim. Trên Docker Desktop kiểm tra file sharing của thư mục dự án.
 
 ### Bước 7 — Kiểm tra end-to-end
 
@@ -204,7 +197,7 @@ Checklist nghiệm thu cài đặt:
 
 | Kiểm tra | Kết quả mong đợi |
 |---|---|
-| `docker compose --profile hybrid ps` | nominatim và address-parser chạy/healthy, demo chạy |
+| `docker compose --profile hybrid ps -a` | nominatim/address-parser chạy/healthy, demo chạy, 2 job init Exited (0) |
 | `GET /api/health` | HTTP 200, `ready: true`, `mode: nominatim`, `addressParserMode: hybrid` |
 | Parser health nội bộ | `ready: true`; API demo health không tự kiểm tra sidecar |
 | `POST /api/geocode` → `addressParser` | `mode: hybrid`, `modelStatus: ok` với địa chỉ mẫu; có `model`, `components` |
@@ -224,27 +217,30 @@ git status --short
 git fetch origin
 git switch feature/hybrid-address-parser
 git pull --ff-only
-npm ci
 ```
 
 Nếu chưa có local branch, thay lệnh `git switch` bằng `git switch --track origin/feature/hybrid-address-parser` sau khi fetch. Nếu checkout trước đây dùng `--single-branch` cho nhánh khác, chạy `git fetch origin feature/hybrid-address-parser:refs/remotes/origin/feature/hybrid-address-parser` trước khi switch.
 
-**Không ghi đè .env hiện có:** kiểm tra cấu hình theo bước 2, bổ sung biến mới (đặc biệt `ADDRESS_PARSER_MODE=hybrid`, `WOF_MODE=observe`, `REVERSE_VALIDATION_MODE=off`); giữ nguyên password, image, PBF, volume và cổng đang sử dụng.
+**Không ghi đè .env hiện có:** kiểm tra cấu hình theo bước 2, bổ sung biến mới (đặc biệt `ADDRESS_PARSER_MODE=hybrid`, `WOF_MODE=observe`, `WOF_INCLUDE_BOUNDARIES=true`, `REVERSE_VALIDATION_MODE=off`); giữ nguyên password, image, PBF, volume và cổng đang sử dụng.
 
 ```sh
 docker compose --profile hybrid config --quiet
 docker compose --profile hybrid ps -a
 ```
 
-- Nếu thiếu GeoNames/WOF hoặc cần cập nhật snapshot, chạy bước 4. Nếu WOF đã có index chỉ tên nhưng muốn boundary, chạy lại `npm run sync:wof -- --include-boundaries`.
-- Nếu Nominatim đang chạy và dữ liệu hợp lệ, không cần tạo lại hoặc import OSM. Nếu chỉ dừng container, chạy `docker compose start nominatim`; nếu chưa có container, thực hiện bước 3.
-- Nếu chưa có sidecar, hoặc Dockerfile/model/parser thay đổi, thực hiện bước 5. Nếu sidecar đã build và không thay đổi, chỉ khởi động nếu đang dừng (`docker compose --profile hybrid start address-parser`).
-
-Cuối cùng, cập nhật riêng demo (đọc code mới và cấu hình mới):
+Nếu Nominatim đang chạy và sidecar đã có, chỉ khởi tạo 2 job và cập nhật demo để không đụng đến Nominatim:
 
 ```sh
+docker compose up -d --build geonames-init wof-init
+docker compose logs -f geonames-init wof-init
+docker compose ps -a geonames-init wof-init
+# Sau khi cả hai Exited (0):
 docker compose --profile hybrid up -d --build --no-deps demo
 ```
+
+Nếu Nominatim/sidecar còn dừng hoặc thiếu, dùng lệnh one-command ở bước 3 với đúng Compose project, image và cấu hình .env cũ. Nếu chỉ thiếu sidecar, khởi động bằng `docker compose --profile hybrid up -d --build address-parser` và kiểm tra health trước demo.
+
+SQLite hợp lệ tại ./data sẽ được reuse; WOF name-only được tự nâng cấp nếu `WOF_INCLUDE_BOUNDARIES=true`. Không cần Node.js/npm trên host, không cần build lại parser nếu không đổi sidecar, không cần import lại OSM.
 
 Kiểm tra lại bước 7. Không chạy `docker compose down -v`, `docker volume rm` hoặc dùng project khác nếu muốn giữ dữ liệu đã import. `docker compose down` không có `-v` sẽ giữ named volume, nhưng vẫn gây gián đoạn.
 
@@ -252,7 +248,7 @@ Kiểm tra lại bước 7. Không chạy `docker compose down -v`, `docker volu
 
 ### Bật hoặc tắt Hybrid
 
-Để chuyển từ Rules đang chạy sang Hybrid, đặt `ADDRESS_PARSER_MODE=hybrid` trong `.env`, thực hiện bước 5 và tạo lại demo theo bước 6 (Nominatim phải đang chạy).
+Để chuyển từ Rules đang chạy sang Hybrid, đặt `ADDRESS_PARSER_MODE=hybrid` trong `.env`, chạy `docker compose --profile hybrid up -d --build address-parser`, kiểm tra health rồi tạo lại demo bằng `docker compose --profile hybrid up -d --no-deps demo` (Nominatim và index đã sẵn sàng).
 
 Để quay về Rules, đặt `ADDRESS_PARSER_MODE=rules` trong `.env`:
 
@@ -261,7 +257,7 @@ docker compose up -d --no-deps demo
 docker compose --profile hybrid stop address-parser
 ```
 
-Demo vẫn dùng dữ liệu Nominatim thật, GeoNames và WOF (nếu bật). Không phải import lại OSM. Nếu cài mới Rules, làm các bước 1–4, chọn `ADDRESS_PARSER_MODE=rules`, bỏ qua bước 5 rồi chạy `docker compose up -d --build --no-deps demo` và kiểm tra parser mode là rules.
+Demo vẫn dùng dữ liệu Nominatim thật, GeoNames và WOF (nếu bật). Không phải import lại OSM. Nếu cài mới Rules, làm bước 1–2, chọn `ADDRESS_PARSER_MODE=rules`, chạy `docker compose up -d --build` không bật profile hybrid và kiểm tra parser mode là rules. Hai job SQLite vẫn tự chạy theo cấu hình observe/off.
 
 ### Bật Reverse Validation
 
@@ -284,21 +280,35 @@ Mặc định `npm start` dùng fixture, parser rules và port 3000 khi không �
 
 ## 6. Vận hành và cập nhật dữ liệu
 
-| Dữ liệu | Lệnh cập nhật |
+| Dữ liệu | Lệnh cập nhật bằng Docker |
 |---|---|
-| GeoNames | `npm run sync:geonames` |
-| WOF (tên + boundary) | `npm run sync:wof -- --include-boundaries` |
-| WOF (chỉ tên) | `npm run sync:wof` |
+| GeoNames | `docker compose run --rm --no-deps geonames-init --force` |
+| WOF (tên + boundary) | `docker compose run --rm --no-deps -e WOF_INCLUDE_BOUNDARIES=true wof-init --force` |
+| WOF (chỉ tên) | `docker compose run --rm --no-deps -e WOF_INCLUDE_BOUNDARIES=false wof-init --force` |
 | Liên kết địa giới | Cập nhật code `src/admin-mapping.mjs`, build lại demo |
 | OSM/Nominatim | Snapshot hoặc replication; không thay SQLite để cập nhật OSM |
 
-Sau khi các script SQLite hoàn tất, khởi động lại riêng demo để mở file mới:
+Refresh thủ công bằng `--force` yêu cầu tải/import lại ngay cả khi đã có index hợp lệ hoặc mode off. Nếu cần build image init mới trước refresh, thêm `--build` vào `docker compose run`. Chỉ bật WOF name-only khi thực sự muốn bỏ boundary; giữ .env nhất quán với cấu hình đó, nếu không lần up tiếp theo sẽ lại tự nâng cấp boundary.
+
+Có thể chạy hai refresh khác nguồn song song; chỉ restart demo sau khi **cả hai lệnh đã thành công**:
 
 ```sh
+docker compose run --rm --no-deps geonames-init --force
+docker compose run --rm --no-deps wof-init --force
 docker compose restart demo
 ```
 
-Lệnh WOF không có `--include-boundaries` sẽ tạo index chỉ tên, vì vậy luôn giữ flag khi cập nhật nếu muốn tiếp tục dùng boundary. Import mới thay thế index đích khi thành công; giữ snapshot/checksum nếu cần tái hiện benchmark. Không cần build lại demo nếu chỉ đổi dữ liệu SQLite.
+Một job thất bại không ghi đè DB cũ. Không thực hiện cùng lúc nhiều job/script ghi cùng một DB. Init chỉ kiểm tra reuse, không tự lên lịch làm mới snapshot; cập nhật là thao tác vận hành riêng. Không cần build lại demo nếu chỉ đổi dữ liệu SQLite. Giữ snapshot/checksum nếu cần tái hiện benchmark.
+
+Dùng dữ liệu đã tải sẵn (file/checkout phải nằm trong ./data để container truy cập được):
+
+```sh
+docker compose run --rm --no-deps geonames-init --force --zip /app/data/VN.zip
+docker compose run --rm --no-deps wof-init --force --source /app/data/wof-vn
+docker compose restart demo
+```
+
+Thư mục `./data/wof-vn` phải chứa thư mục con `data/` của bộ export WOF. Các lệnh `npm run sync:geonames` và `npm run sync:wof` vẫn được hỗ trợ cho dev/benchmark chạy trên host, không bắt buộc khi triển khai Docker. Không chạy host import đồng thời với job Docker cho cùng nguồn.
 
 Với OSM, `UPDATE_MODE=none` giữ snapshot PoC; đổi `PBF_URL` không đồng nghĩa tự import lại DB đã tồn tại. Để thử một PBF mới độc lập, dùng Compose project/port khác và volume mới, không xóa DB đang chạy. Sau khi nghiệm thu, có thể đánh giá replication bằng `UPDATE_MODE=continuous` và áp dụng có kiểm soát với backup, kiểm tra `dataUpdated` qua API health. Để benchmark có thể lặp lại, lưu snapshot PBF, checksum, image digest đã kiểm chứng và giữ `UPDATE_MODE=none`.
 
@@ -308,9 +318,10 @@ Với OSM, `UPDATE_MODE=none` giữ snapshot PoC; đổi `PBF_URL` không đồn
 |---|---|
 | HTTP 503 / ready false | `docker compose ps -a`, `docker compose logs --tail=100 nominatim`, API /status trong container |
 | Parser model unavailable | Kiểm tra `.env` và profile, `docker compose --profile hybrid ps`, parser health và log |
-| GeoNames unavailable | Kiểm tra `data/geonames.sqlite`, quyền đọc, mount và restart demo |
-| WOF unavailable | Kiểm tra `data/whosonfirst.sqlite`, quyền đọc, mount và restart demo |
-| WOF boundary unavailable | Import lại WOF với `--include-boundaries`, restart demo |
+| GeoNames unavailable | Kiểm tra log geonames-init, `data/geonames.sqlite`, quyền đọc/mount; chạy job init/refresh rồi restart demo |
+| WOF unavailable | Kiểm tra log wof-init, `data/whosonfirst.sqlite`, quyền đọc/mount; chạy job init/refresh rồi restart demo |
+| WOF boundary unavailable | Đặt `WOF_INCLUDE_BOUNDARIES=true`, chạy wof-init với `--force` và restart demo |
+| Init Exited (1) | Xem `docker compose logs geonames-init wof-init`; kiểm tra network, dung lượng, quyền bind mount. Sau khi sửa, chạy lại job rồi up demo. |
 | Search partial | Kiểm tra `searchStopReason`, `attempts[].error`, tải Nominatim và log; không sử dụng suggested khi tra chưa hoàn tất |
 | Port 3000 đã dùng | Đổi `DEMO_PORT` rồi chạy `docker compose up -d --no-deps demo` và cập nhật URL truy cập |
 | Thiếu RAM / ổ đĩa | Kiểm tra `docker stats --no-stream`, `docker system df`, disk host và tài nguyên Docker Desktop; không xóa volume Nominatim |
@@ -355,7 +366,7 @@ Demo có ba ánh xạ địa giới Bình Định cũ → Gia Lai theo Nghị qu
 
 Chỉ mục `data/geonames.sqlite` được tạo bằng Node.js và được API đọc ở chế độ chỉ đọc.
 
-### Môi trường riêng cho đồng bộ GeoNames
+### Môi trường riêng cho đồng bộ GeoNames ngoài Docker (tùy chọn)
 
 | Thành phần | Cấu hình |
 |---|---|
@@ -369,7 +380,9 @@ Chỉ mục `data/geonames.sqlite` được tạo bằng Node.js và được AP
 
 Chạy tất cả các lệnh từ thư mục gốc của repo. Cấu hình file `.env` từ `.env.example` và đặt mật khẩu Nominatim riêng trước khi chạy Docker Compose lần đầu.
 
-### Import GeoNames
+### Import GeoNames trên host (tùy chọn)
+
+Thông thường Docker job `geonames-init` tự xử lý. Các lệnh dưới dành cho dev/benchmark ngoài Docker.
 
 ```sh
 npm ci
@@ -390,7 +403,7 @@ npm run sync:geonames -- --zip /path/to/VN.zip --output data/geonames-node.sqlit
 
 ### Tích hợp Docker với chỉ mục đã tạo
 
-Lần đầu cài, thực hiện bước 4 và bước 6 trong [quy trình cài mới](#3-cài-mới-hybrid-khuyến-nghị). Nếu demo đang chạy, chỉ cần restart sau khi import:
+Lần đầu cài bằng Docker, job geonames-init tự tạo index theo [quy trình cài mới](#3-cài-mới-hybrid-khuyến-nghị). Nếu tự nhập trên host hoặc refresh job Docker trong khi demo đang chạy, restart sau khi import:
 
 ```sh
 docker compose restart demo
@@ -501,7 +514,7 @@ Nguồn thứ ba của PoC là [Who’s On First administrative Vietnam](https:/
 
 ### Cài và cập nhật dữ liệu
 
-Cần Node.js >=24, Git, outbound HTTPS tới github.com khi đồng bộ. Không cần Python, service hoặc DB server bổ sung. Từ thư mục repo:
+Docker job `wof-init` tự đồng bộ với cấu hình `WOF_INCLUDE_BOUNDARIES`. Xem [lệnh cập nhật bằng Docker](#6-vận-hành-và-cập-nhật-dữ-liệu). Các lệnh bên dưới là tùy chọn ngoài Docker, cần Node.js >=24, Git, outbound HTTPS tới github.com. Không cần Python hoặc DB server bổ sung. Từ thư mục repo:
 
 ```sh
 npm run sync:wof -- --include-boundaries
@@ -540,8 +553,10 @@ Ví dụ `53/5a Đường Nhiêu Tứ, Phú Nhuận, Hồ Chí Minh`: giữ nguy
 
 ### Kiểm tra ranh giới WOF (tùy chọn)
 
+Mặc định Docker init bật boundary. Nếu cần refresh:
+
 ```sh
-npm run sync:wof -- --include-boundaries
+docker compose run --rm --no-deps -e WOF_INCLUDE_BOUNDARIES=true wof-init --force
 docker compose restart demo
 curl -sS http://127.0.0.1:3000/api/health
 ```
