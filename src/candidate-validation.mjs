@@ -1,11 +1,12 @@
+import { hamletPrefix, localityName, normalizeAdminNumber, expandAdminPrefix } from './vietnam-address.mjs';
 import { inferAlley, parseAlleyRoad } from './address-parser.mjs';
 import { adminContextEvidence } from './admin-mapping.mjs';
 
 const adminPrefix = /^(thị xã|thị trấn|thành phố|tỉnh|huyện|quận|phường|xã)\s+/iu;
-const villagePrefix = /^(thôn|ấp|làng|khu phố|xóm|bản)\s+/iu;
+const villagePrefix = /^(thôn|ấp|làng|khu phố|xóm|bản|khóm|tổ(?: dân phố)?)\s+/iu;
 const clean = (value) => String(value ?? '').normalize('NFC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('vi');
 function nameKey(value) {
-  const key = clean(value).replace(adminPrefix, '').replace(villagePrefix, '');
+  const key = clean(expandAdminPrefix(value)).replace(adminPrefix, '').replace(villagePrefix, '');
   return ['hcm', 'tphcm', 'tp hcm', 'ho chi minh', 'ho chi minh city', 'hồ chí minh'].includes(key) ? 'hồ chí minh' : key;
 }
 const roadKey = (value) => clean(value).replace(/^(đường|phố)\s+/iu, '');
@@ -33,9 +34,11 @@ function administrativeEntries(address, object, name) {
 }
 function matchesAdministrativeTier(expected, level, entries) {
   return entries.some(({ field, value }) => {
-    if (!validName(expected, value)) return false;
-    const explicit = namedLevel(value);
-    if (explicit) return explicit === level;
+    if (!validName(normalizeAdminNumber(expandAdminPrefix(expected)),normalizeAdminNumber(expandAdminPrefix(value)))) return false;
+    const wardType=v=>clean(v).match(/^(phường|xã|thị trấn|đặc khu)\s+/u)?.[1];
+    if(level==='ward'&&wardType(expected)&&wardType(value)&&wardType(expected)!==wardType(value))return false;
+    const explicit = namedLevel(expandAdminPrefix(value));
+    if (explicit) return explicit === level || (level==='district'&&/^thành phố\s+/iu.test(value)&&districtFields.includes(field));
     // The new ward and former Phú Nhuận district share the same name.
     // Unqualified suburb or city_district is too ambiguous to establish a ward.
     if (level === 'ward' && nameKey(expected) === 'phú nhuận') return field === 'ward';
@@ -51,6 +54,7 @@ function objectLevel(row) {
     return parseAlleyRoad(row.address?.road ?? row.name) ? 'alley' : 'street';
   }
   if (['hamlet', 'village', 'isolated_dwelling'].includes(type) && !isWard(row.name)) return 'village';
+  if (['neighbourhood','quarter','suburb'].includes(type) && hamletPrefix.test(row.name??'') && row.category!=='boundary')return 'village';
   if (type === 'ward' || isWard(row.name)) return 'ward';
   if (['district', 'county', 'city_district'].includes(type) || isDistrict(row.name)) return 'district';
   if (['municipality', 'town', 'quarter', 'suburb', 'borough'].includes(type)) return 'locality';
@@ -70,6 +74,15 @@ function adminEvidence(row, plan, object) {
     const entries = administrativeEntries(address, object, row.name);
     const matched = chains.find(chain => chain.every((name, index) => matchesAdministrativeTier(
       name, index === chain.length - 1 ? 'city' : index === 0 ? 'ward' : 'district', entries)));
+    if(matched && plan.adminMode==='apply'){
+      // A matching value must not mask another explicit, contradictory
+      // province or ward in the same result. Old/current equivalents are allowed.
+      const expectedProvinces=chains.map(chain=>chain.at(-1));
+      const expectedWards=chains.map(chain=>chain[0]);
+      const provinceConflict=fieldsIn(address,['state','province']).some(value=>!expectedProvinces.some(p=>validName(p,value)));
+      const wardConflict=fieldsIn(address,['ward']).some(value=>!expectedWards.some(w=>matchesAdministrativeTier(w,'ward',[{field:'ward',value}])));
+      if(provinceConflict||wardConflict)return evidence('mismatch',chains,all,'catalog_explicit_administrative_conflict',{context});
+    }
     if (matched) return evidence('match', chains, all, 'verified_administrative_chain', { context });
     // Full legacy mapping is required. A matching province alone cannot verify a village.
     return evidence(all.length ? 'mismatch' : 'unknown', chains, all, 'administrative_chain_not_verified', { context });
@@ -108,6 +121,9 @@ function adminEvidence(row, plan, object) {
     { levels, context });
 }
 
+export function verifiedAdminChain(row,plan) {
+  return adminEvidence(row,plan,objectLevel(row)).status==='match';
+}
 export function candidateFrom(row, kind, plan, variant = {}) {
   if (!row || typeof row !== 'object' || Array.isArray(row) || row.address?.country_code !== 'vn') return null;
   if (![row.lat, row.lon].every(value =>
@@ -153,12 +169,23 @@ export function candidateFrom(row, kind, plan, variant = {}) {
   const administration = adminEvidence(row, plan, object);
   const administrativeMatch = administration.status === 'match' ? true : administration.status === 'mismatch' ? false : null;
   const coarseQuery = ['area_only', 'street_only', 'alley_only', 'observed_alley_only', 'updated_admin_street'].includes(kind)
-    || ['area', 'street', 'alley'].includes(variant.scope);
-  const exactAddress = !coarseQuery && houseMatches && streetMatches && ['address', 'building'].includes(object)
+    || ['area', 'street', 'alley', 'village'].includes(variant.scope);
+  const localities=plan.parsed?.localities??[];
+  const localityFields=['hamlet','village','neighbourhood','quarter','suburb','isolated_dwelling'];
+  const literalLocalities=fieldsIn(row.address??{},localityFields);
+  const isSameLocality=(requested,actual)=>Boolean(localityName(requested.name)&&
+    localityName(requested.name)===localityName(actual)&&
+    (!hamletPrefix.test(actual)||clean(actual).match(hamletPrefix)?.[1]===requested.type));
+  const localityMatches=localities.every(l=>literalLocalities.some(v=>isSameLocality(l,v)));
+  const exactAddress = localityMatches && !coarseQuery && houseMatches && streetMatches && ['address', 'building'].includes(object)
     && alley.status !== 'mismatch' && (expectedAlley?.evidence !== 'explicit' || alleyMatches)
     && administrativeMatch !== false;
-  const detailNameMatch = (plan.detail ?? []).length === 1 && validName(plan.detail[0], row.name);
-  const detailMatches = parsed.house_number ? exactAddress : parsed.road ? streetMatches &&
+  const detailNameMatch = localities.length
+    ? localities.length===1 && !/^tổ(?: dân phố)?$/u.test(localities[0].type) && isSameLocality(localities[0],row.name??'')
+      && !parsed.house_number && !parsed.road && (plan.detail??[]).length===1
+      && !plan.parsed.unclassified?.some(v=>plan.areas?v.index<(plan.parts?.length??plan.normalized.split(', ').length)-plan.areas.former.length:true)
+    : (plan.detail ?? []).length === 1 && validName(plan.detail[0], row.name);
+  const detailMatches = object==='village'&&(parsed.house_number||parsed.road)?false:parsed.house_number ? exactAddress : parsed.road ? streetMatches &&
     (expectedAlley?.evidence !== 'explicit' || alleyMatches) : detailNameMatch;
   let matchLevel = object;
   if (kind === 'area_only' || variant.scope === 'area') matchLevel = 'area';
@@ -181,6 +208,7 @@ export function candidateFrom(row, kind, plan, variant = {}) {
     streetMatches,
     alleyMatches,
     validation,
+    ...(variant.reviewOnly&&{reviewOnly:true}),
     confidence: conflict || matchLevel === 'unknown' ? 'low' : 'review',
     routingEligible: false,
     lat,
@@ -203,5 +231,6 @@ export function compareCandidates(a, b) {
     || (precisionOrder[b.matchLevel] ?? 0) - (precisionOrder[a.matchLevel] ?? 0)
     || conflict(a, 'house') - conflict(b, 'house')
     || Number(b.administrativeMatch === true) - Number(a.administrativeMatch === true)
+    || Number(Boolean(a.reviewOnly))-Number(Boolean(b.reviewOnly))
     || Number(b.validation?.administration?.status === 'partial') - Number(a.validation?.administration?.status === 'partial');
 }

@@ -12,16 +12,16 @@ import { createCache, cachedProvider, createDeduplicator, digest } from './geoco
 import { inputKey } from './address-key.mjs';
 
 const config = readConfig();
-const parser = createAddressParser({ mode:config.parser,url:process.env.LIBPOSTAL_URL });
+const parser = createAddressParser({ mode:config.parser,url:process.env.LIBPOSTAL_URL,enhanced:config.vnNormalization==='apply',rural:config.ruralSearch==='apply' });
 const observer = createObserver(process.env.GEONAMES_DB ?? 'data/geonames.sqlite',config.geonames!=='off');
 const wofObserver = createWofObserver(process.env.WOF_DB ?? 'data/whosonfirst.sqlite',config.wof!=='off');
 const provider = createProvider({ mode:config.provider,baseUrl:process.env.NOMINATIM_URL });
 const boundary = createAdminBoundary({mode:config.admin==='off'||config.admin==='legacy'?'off':config.admin==='observe'&&config.boundary==='apply'?'observe':config.boundary,path:process.env.ADMIN_BOUNDARY_FILE});
-const adminResolver = createAdminResolver({mode:config.admin,path:process.env.ADMIN_DB,boundary});
+const adminResolver = createAdminResolver({mode:config.admin,path:process.env.ADMIN_DB,boundary,enhanced:config.vnNormalization==='apply'});
 const sourceName=config.provider==='fixture'?'fixture':'nominatim';
 const namespace = (sourceName==='fixture'||config.osmVersion) && (config.parser==='rules'||config.parserVersion)
-  ? digest(['drs-cache-v1', sourceName,config.osmVersion,config.parser,config.parserVersion,config.reverse,
-    config.wofPoint,observer.status(),wofObserver.status(),adminResolver.status()]) : null;
+  ? digest(['drs-cache-v2', sourceName,config.osmVersion,config.parser,config.parserVersion,config.reverse,
+    config.wofPoint,config.vnNormalization,config.contextSearch,config.ruralSearch,observer.status(),wofObserver.status(),adminResolver.status()]) : null;
 const cache=createCache({mode:config.cache,path:process.env.GEOCODE_CACHE_DB??'data/cache/geocode.sqlite',
   ttl:config.ttl,negativeTtl:config.negativeTtl,maxEntries:config.maxEntries,namespace});
 const dedup=createDeduplicator(config.dedup==='exact');
@@ -67,7 +67,7 @@ async function execute(address,key){
   if(hit){metrics.responseHits++;return {...hit,cache:{status:'hit'}};}
   if(provider.mode==='off')throw new NominatimError('geocoder_disabled');
   metrics.executions++;
-  const result=await geocode(address,cached,observer,measuredParser,wofObserver,{reverseMode:config.reverse,wofPointMode:config.wofPoint,adminResolver});
+  const result=await geocode(address,cached,observer,measuredParser,wofObserver,{reverseMode:config.reverse,wofPointMode:config.wofPoint,adminResolver,vnNormalization:config.vnNormalization,contextSearch:config.contextSearch,ruralSearch:config.ruralSearch});
   if(cacheable(result))cache.put('response',key,result,result.status!=='candidate');
   return {...result,cache:{status:config.cache==='off'?'disabled':'miss'}};
 }
@@ -84,7 +84,7 @@ const server=createServer(async (request,response)=>{
   }
   if(request.method==='GET'&&path==='/api/health'){
     const health={mode:provider.mode,addressParserMode:parser.mode,reverseValidationMode:config.reverse,
-      wofPointCheckMode:config.wofPoint,geonames:observer.status(),whosonfirst:wofObserver.status(),
+      wofPointCheckMode:config.wofPoint,vnNormalizationMode:config.vnNormalization,contextSearchMode:config.contextSearch,ruralSearchMode:config.ruralSearch,geonames:observer.status(),whosonfirst:wofObserver.status(),
       administrative:adminResolver.status(),cache:cache.status(),dedup:dedup.status(),metrics};
     if(provider.mode==='off')return send(response,200,{ready:true,...health,geocoderStatus:'disabled',reverseValidationStatus:config.reverse==='off'?'disabled':'disabled_dependency'});
     try{return send(response,200,{ready:true,...health,...await provider.status()});}
@@ -103,7 +103,7 @@ const server=createServer(async (request,response)=>{
       if(data.direction!==undefined&&!['auto','old_to_new','new_to_old'].includes(data.direction) ||
         [data.sourceDate,data.targetDate].some(v=>v!==undefined&&(typeof v!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(v))))
         return send(response,400,{error:'invalid_conversion_options'});
-      const {parts}=queryPlan(address,{adminMode:'off'});
+      const {parts}=queryPlan(address,{adminMode:'off',vnNormalization:config.vnNormalization,ruralSearch:config.ruralSearch});
       const result=adminResolver.convert(parts,{direction:data.direction,sourceDate:data.sourceDate,targetDate:data.targetDate,point:data.point});
       const selected=result.selected??(result.status==='exact'?result.candidates[0]:null);
       const convertedAddress=selected?[...parts.slice(0,-result.sourceChain.length),...selected.chain].join(', '):null;

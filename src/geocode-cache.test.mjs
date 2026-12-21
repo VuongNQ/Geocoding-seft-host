@@ -54,3 +54,16 @@ test('invalid modes fail fast, new modes default to compatible', () => {
   assert.equal(readConfig({}).cache,'off');
   assert.throws(()=>readConfig({ADMIN_RESOLVER_MODE:'invalid'}));
 });
+
+test('query cache separates namedetails and viewbox while reusing identical searches', async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'drs-cache-names-'));
+  const cache=createCache({path:join(dir,'cache.sqlite'),namespace:'v2',mode:'read_write'});
+  t.after(()=>{cache.close();rmSync(dir,{recursive:true,force:true});});
+  let calls=0;
+  const provider=cachedProvider({async search(){return [{id:++calls}];}},cache);
+  for(const options of [{},{includeNames:true},{includeNames:true,viewbox:[106,10,106.1,10.1]}]){
+    const first=await provider.search('query',options);
+    assert.deepEqual(await provider.search('query',options),first);
+  }
+  assert.equal(calls,3);
+});
