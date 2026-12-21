@@ -47,6 +47,7 @@ async function status() {
     if (id !== healthRequest) return;
     $('mode').textContent = result.mode === 'fixture' ? 'Dữ liệu giả lập'
       : result.ready ? 'Nominatim nội bộ' : failureText(result, response.status);
+    $('confirmation-controls').hidden = result.addressConfirmation?.status !== 'ready';
     if (!result.ready) healthTimer = setTimeout(status, 10000);
   } catch {
     if (id !== healthRequest) return;
@@ -134,7 +135,29 @@ function renderWof(observation) {
   }
 }
 
-function render(result) {
+function confirmedMessage(saved) {
+  return saved.label+' · '+(levelLabels[saved.matchLevel]??saved.matchLevel)
+    +' · '+saved.lat.toFixed(5)+', '+saved.lon.toFixed(5)+' · Chưa duyệt định tuyến.';
+}
+async function confirmationRequest(path,body) {
+  const token=$('confirmation-token').value.trim();
+  if(!token)throw new Error('Nhập token xác nhận.');
+  const response=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify(body)});
+  const data=await response.json();
+  if(!response.ok)throw new Error(response.status===401?'Token không hợp lệ.':data.status==='invalid_receipt'?'Phiếu đã hết hạn hoặc không hợp lệ. Tra cứu lại địa chỉ.':'Không thể truy cập lựa chọn đã lưu.');
+  return data;
+}
+$('lookup-confirmation').addEventListener('click',async()=>{
+  const address=$('address').value;
+  const button=$('lookup-confirmation');
+  button.disabled=true;
+  try {
+    const data=await confirmationRequest('/api/geocode/confirmed',{address});
+    $('confirmation-status').textContent=data.confirmedAddress?'Đã lưu: '+confirmedMessage(data.confirmedAddress):'Chưa có lựa chọn cho địa chỉ này.';
+  } catch(error){$('confirmation-status').textContent=error.message;}
+  finally{button.disabled=false;}
+});
+function render(result, requestAddress) {
   renderParser(result.addressParser);
   renderGeoNames(result.geonames);
   renderWof(result.whosonfirst);
@@ -168,6 +191,13 @@ function render(result) {
     $('attempts').append(item);
   }
 
+  const selection=result.selection;
+  const selectionLabels={single_verified_candidate:'Một ứng viên đạt điều kiện',score_margin_passed:'Ứng viên tốt nhất có đủ chênh lệch điểm',
+    ambiguous_score_margin:'Các ứng viên còn cạnh tranh, cần xác nhận',below_min_score:'Điểm chưa đạt ngưỡng',no_verified_detail:'Chưa có chi tiết được xác minh',
+    search_incomplete:'Tra cứu chưa hoàn tất',no_candidate:'Không có ứng viên'};
+  $('selection-status').textContent=selection?(selectionLabels[selection.reason]??selection.reason)
+    +(selection.top?' · Điểm đầu: '+selection.top.score+'/100':'')
+    +(selection.margin!==null?' · Chênh lệch: '+selection.margin+' điểm':''):'';
   $('candidates').replaceChildren();
   for (const candidate of result.candidates) {
     const row = $('candidates').insertRow();
@@ -180,9 +210,34 @@ function render(result) {
       comparison.textContent += ' · Đường: ' + (candidate.streetMatches ? 'khớp' : 'chưa khớp');
       if (candidate.alleyMatches) comparison.textContent += ' · Có bằng chứng khớp hẻm';
     }
+    if(typeof candidate.confidenceScore==='number'){
+      comparison.textContent+=' · Điểm: '+candidate.confidenceScore+'/100';
+      comparison.title=candidate.confidenceBreakdown.components.map(p=>p.field+': '+p.earned+'/'+p.weight+' ('+p.status+')').join('\n');
+    }
+    if(result.suggested&&candidate.osmType===result.suggested.osmType&&candidate.osmId===result.suggested.osmId&&
+      candidate.lat===result.suggested.lat&&candidate.lon===result.suggested.lon&&candidate.label===result.suggested.label)row.cells[0].textContent+=' · Đề xuất';
     const coordinates = row.insertCell();
     coordinates.className = 'coordinates';
     coordinates.textContent = candidate.lat.toFixed(5) + ', ' + candidate.lon.toFixed(5);
+    if(candidate.confirmationReceipt){
+      const button=document.createElement('button');
+      button.type='button';
+      button.className='secondary';
+      button.textContent='Xác nhận';
+      const feedback=document.createElement('p');
+      feedback.setAttribute('role','status');
+      button.addEventListener('click',async()=>{
+        if(!window.confirm('Lưu lựa chọn '+(levelLabels[candidate.matchLevel]??candidate.matchLevel)+' cho địa chỉ này? Không xác minh số nhà hay cho phép định tuyến.'))return;
+        button.disabled=true;
+        try{
+          const data=await confirmationRequest('/api/geocode/confirm',{address:requestAddress,receipt:candidate.confirmationReceipt});
+          feedback.textContent='Đã lưu: '+confirmedMessage(data.confirmedAddress);
+          button.textContent='Đã lưu';
+        }catch(error){feedback.textContent=error.message;}
+        finally{button.disabled=false;}
+      });
+      coordinates.append(document.createElement('br'),button,feedback);
+    }
   }
   if (!result.candidates.length) {
     const cell = $('candidates').insertRow().insertCell();
@@ -240,7 +295,7 @@ $('query').addEventListener('submit', async (event) => {
     if (response.status === 400) notice('Nhập địa chỉ có nội dung, tối đa 500 ký tự.', 'error');
     else if (response.status === 429) notice('Dịch vụ đang bận. Hãy thử lại sau.', 'error');
     else if (!response.ok) notice(failureText(result, response.status), 'error');
-    else render(result);
+    else render(result, request.address);
   } catch {
     if ($('json-panel').hidden) {
       showJson({ request, httpStatus: null, response: null, error: 'network_error' });

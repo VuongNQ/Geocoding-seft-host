@@ -619,6 +619,12 @@ Các biến dưới đây nằm trong `.env.example`. Tạo hoặc bổ sung và
 | `VN_NORMALIZATION_MODE` | apply | off / apply: chuẩn hóa phường/quận số, bỏ dấu gạch đứng riêng, nhận diện chuỗi hành chính từ catalog; sai loại xã/phường/thị trấn chỉ là giả thuyết |
 | `CONTEXT_SEARCH_MODE` | apply | off / apply: truy vấn theo các phường đích khi chia tách (tối đa 4), tìm đường trong quận cũ khi thiếu mapping, thử alias OSM và viewbox mềm từ ranh giới phường đã đối chiếu |
 | `RURAL_SEARCH_MODE` | apply | off / apply: phân tích thôn/ấp/khóm/tổ/khu phố, truy vấn locality có/không tiền tố, tách đường và locality; không nâng cấp độ chính xác từ centroid |
+| `CONFIDENCE_SCORING_MODE` | apply | off / apply: xếp hạng, phân tích điểm và kiểm tra chênh lệch ứng viên đủ điều kiện |
+| `CONFIDENCE_MIN_SCORE` | 80 | Ngưỡng điểm đề xuất, số nguyên 1–100 |
+| `CONFIDENCE_MIN_MARGIN` | 10 | Chênh lệch tối thiểu giữa hai ứng viên đủ điều kiện, số nguyên 1–100 |
+| `ADDRESS_CONFIRMATION_MODE` | off | off / apply: lưu và tra lại lựa chọn của người vận hành |
+| `ADDRESS_CONFIRMATION_TOKEN` | rỗng | Secret tối thiểu 24 ký tự khi bật lưu xác nhận; không commit vào Git |
+| `ADDRESS_CONFIRMATION_DB` | /app/cache/address-confirmations.sqlite (Docker) | SQLite dùng volume geocode-cache; host mặc định data/cache/address-confirmations.sqlite |
 | `ADDRESS_DEDUP_MODE` | off | off / exact, gộp request đồng thời trùng chính xác và hỗ trợ batch |
 | `GEOCODE_CACHE_MODE` | off | off / read_only / read_write |
 | `GEOCODE_CACHE_TTL_SECONDS` | 86400 | TTL kết quả dương, 1–31536000 giây |
@@ -750,3 +756,86 @@ ADDRESS_DEDUP_MODE=exact npm run batch -- examples/addresses.csv results.csv
 ```
 
 Health có administrative.snapshot/status, cache.mode/status/hits/misses/writes/errors, dedup.enabled/active/joined và metrics.requests/executions/responseHits/searchCalls/reverseCalls/parserCalls (counter trong vòng đời process). Ghi counter trước và sau cùng tập dữ liệu; chạy cold, warm và cache off làm đối chứng. Ví dụ giả định 100.000 dòng, 80% trùng chính xác, batch dedup giảm còn 20.000 lượt gọi API (80%); số search Nominatim giảm thực tế phụ thuộc số biến thể và cache hit. So sánh tỷ lệ đúng và sai số từ benchmark với ground truth đã kiểm chứng; không coi hit rate hay mapping exact là bằng chứng tọa độ nhà đúng.
+
+
+### Xếp hạng ứng viên theo Confidence Score
+
+Mặc định `CONFIDENCE_SCORING_MODE=apply`, ngưỡng 80 và chênh lệch tối thiểu 10 điểm. Đặt `off` để trở về cơ chế đề xuất duy nhất trước đây. Điểm là **điểm bằng chứng, không phải xác suất đúng tọa độ**.
+
+| Bằng chứng | Trọng số tối đa |
+|---|---:|
+| Số nhà đầy đủ | 30 |
+| Tên đường | 25 |
+| Địa bàn cấp xã/phường (hoặc quận/huyện khi không yêu cầu xã/phường) | 20 |
+| Tỉnh/thành phố | 10 |
+| Hẻm được ghi rõ hoặc thôn/ấp/khóm/tổ | 10 |
+| Điểm nội bộ độc lập đã xác minh | 5 |
+
+Chỉ tính các thành phần được yêu cầu; chuẩn hóa tổng điểm theo tổng trọng số áp dụng (không có thành phần phân tích được thì điểm là 0). Nguồn độc lập luôn dành 5 điểm: chỉ nhận điểm khi `localAddressPoints.status=exact` và ứng viên nằm trong 50 m của điểm nội bộ; không tính điểm từ fixture, bản ghi nội bộ mâu thuẫn, GeoNames/WOF centroid, hoặc reverse của chính OSM. Hẻm suy luận từ dấu / không được coi là hẻm ghi rõ. Nếu có cả hẻm rõ ràng và thôn/ấp, mỗi nhóm nhận 5 điểm. Một phần địa danh nông thôn khớp chỉ nhận điểm một phần; không tự nâng cấp từ thôn/ấp thành số nhà.
+
+- `candidates[].confidenceScore`: điểm 0–100; `confidenceBreakdown`: điểm từng thành phần.
+- `selection`: `top`, `runnerUp`, `margin`, `eligibleCount`, `comparisonScope`, `reason` và các ngưỡng.
+- Chỉ đề xuất nhóm ứng viên đã khớp chuỗi hành chính và chi tiết số nhà/đường hoặc địa danh thôn; không đề xuất đối tượng reviewOnly, khu vực, đường đơn thuần hay truy vấn chưa hoàn tất.
+- Xếp hạng theo cấp bằng chứng trước, điểm sau. Một thôn/ấp có đúng tên và địa bàn nhưng thiếu tổ/nhóm có thể xếp trước vùng rộng, vẫn phải duyệt. Khi nhiều ứng viên đủ điều kiện, so sánh trong nhóm chính xác nhất (số nhà trước thôn), bỏ trùng ứng viên tại cùng điểm. Không chọn nếu điểm thấp hơn ngưỡng hoặc chênh lệch nhỏ hơn ngưỡng.
+- Ngưỡng 10 được chọn thận trọng; trong thử nghiệm đã có nguồn điểm nội bộ đáng tin cậy, có thể thử ngưỡng 5 và đo trên dữ liệu gán nhãn. Không giảm ngưỡng để ép tỷ lệ resolved.
+- Tất cả kết quả, kể cả `status=candidate`, vẫn có `routingEligible=false`. Không tạo thêm truy vấn Nominatim chỉ để chấm điểm. Cache response tự tách namespace theo chế độ/threshold mới.
+
+```dotenv
+CONFIDENCE_SCORING_MODE=apply
+CONFIDENCE_MIN_SCORE=80
+CONFIDENCE_MIN_MARGIN=10
+```
+
+### Lưu lựa chọn địa chỉ của người vận hành (tùy chọn)
+
+Bật khi cần tái sử dụng lựa chọn đã được người vận hành kiểm tra. Tính năng này lưu **lựa chọn** chứ không xác minh chính xác số nhà hoặc tự động cho phép định tuyến. Nó không biến centroid phố/thôn/xã thành tọa độ nhà.
+
+1. Sinh token ngẫu nhiên trên máy tin cậy, ví dụ `openssl rand -hex 32`; cập nhật `.env` (không ghi đè các cấu hình đang dùng):
+
+   ```dotenv
+   ADDRESS_CONFIRMATION_MODE=apply
+   ADDRESS_CONFIRMATION_TOKEN=<token ngẫu nhiên của bạn>
+   ```
+
+2. Tạo lại demo: `docker compose --profile hybrid up -d --build --no-deps demo`. Không cần import lại OSM, GeoNames, WOF hay catalog hành chính.
+3. Kiểm tra `/api/health`: `addressConfirmation.status=ready`. Nếu token thiếu/ngắn hoặc không mở được SQLite, tính năng xác nhận không sẵn sàng; geocoding vẫn hoạt động. Fixture không cấp phiếu và không lưu điểm giả lập.
+4. Trong demo nhập token, chọn nút **Xác nhận** bên cạnh ứng viên đã kiểm tra. Có thể dùng **Tra lựa chọn đã lưu** để tra lại mà không gọi Nominatim.
+
+API:
+- `POST /api/geocode` trả `candidates[].confirmationReceipt` cho ứng viên có tọa độ hợp lệ, không mâu thuẫn hành chính. Phiếu ký số có hạn 20 phút, gắn với địa chỉ đầu vào và đúng ứng viên đã trả về. Không chấp nhận lat/lon do client tự gửi. Nếu có Bearer token hợp lệ, response cũng trả `confirmedAddress` khi đã có lựa chọn.
+- `POST /api/geocode/confirm`: header `Authorization: Bearer <token>`, body `{"address":"...","receipt":"..."}`. Trả `status=saved` và `confirmedAddress`. Lưu lại cùng địa chỉ sẽ thay lựa chọn trước đó.
+- `POST /api/geocode/confirmed`: cùng header, body `{"address":"..."}`. Trả `status=found` hoặc `no_match`. **Không gọi provider/parser**; có thể tra ngay cả khi `GEOCODER_MODE=off`. Đây là đường tra cứu tiết kiệm chi phí cho địa chỉ lặp lại. Nếu no_match, phía gọi tiếp tục API geocode bình thường.
+- Mã trạng thái 401 khi token không hợp lệ, 409 khi dịch vụ xác nhận chưa sẵn sàng, 400 khi phiếu không hợp lệ/hết hạn.
+
+Ví dụ với curl và jq (kiểm tra ứng viên trước khi chọn index; không tự động xác nhận kết quả đầu):
+
+```bash
+ADDRESS='12 Đường Mẫu, Phường Mẫu, Tỉnh Mẫu'
+# Nhập token đã cấu hình, không đưa token vào lịch sử lệnh.
+read -rs TOKEN
+echo
+curl -fsS http://localhost:3000/api/geocode \
+  -H 'Content-Type: application/json' \
+  -d "$(jq -n --arg address "$ADDRESS" '{address:$address}')" > geocode.json
+jq '.candidates | to_entries | map({index:.key,label:.value.label,precision:.value.precision,score:.value.confidenceScore,lat:.value.lat,lon:.value.lon})' geocode.json
+# Sau khi kiểm tra, nhập chỉ số ứng viên thực sự muốn lưu.
+read -r INDEX
+RECEIPT=$(jq -er --argjson i "$INDEX" '.candidates[$i].confirmationReceipt' geocode.json)
+curl -fsS http://localhost:3000/api/geocode/confirm \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d "$(jq -n --arg address "$ADDRESS" --arg receipt "$RECEIPT" '{address:$address,receipt:$receipt}')"
+curl -fsS http://localhost:3000/api/geocode/confirmed \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d "$(jq -n --arg address "$ADDRESS" '{address:$address}')"
+unset TOKEN RECEIPT
+```
+
+SQLite lưu hash của toàn bộ địa chỉ (giữ dấu, chữ hoa/thường, số nhà, hẻm và địa giới; chỉ chuẩn hóa Unicode và khoảng trắng như inputKey), ứng viên, thời điểm lựa chọn và mức precision gốc. Không áp dụng fuzzy match, alias trước/sau sáp nhập hoặc lựa chọn của địa chỉ gần giống. Không đưa lựa chọn xác nhận vào bộ điểm độc lập; không dùng lại phiếu trong cache/dedup. Dữ liệu lưu trên volume `geocode-cache` tồn tại sau restart; bảo vệ và backup file như dữ liệu cá nhân. Dùng API trong mạng nội bộ có kiểm soát hoặc HTTPS, không công khai token. Nếu cần nhiều đơn vị vận hành, phân quyền theo người dùng hoặc lịch sử duyệt, cần một DB và cơ chế xác thực tập trung riêng.
+
+Chạy kiểm thử:
+
+```bash
+npm test
+# Hoặc trong image demo đang chạy:
+docker compose exec demo node --test src/confidence-scoring.test.mjs src/address-confirmations.test.mjs
+```

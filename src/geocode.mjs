@@ -4,6 +4,7 @@ import { getAdministrativeMapping } from './admin-mapping.mjs';
 import { enrichPlan, discoverVariants, MAX_QUERY_VARIANTS } from './query-planner.mjs';
 import { candidateFrom, compareCandidates } from './candidate-validation.mjs';
 import { NominatimError } from './provider.mjs';
+import { scoreCandidate, chooseCandidate } from './confidence-scoring.mjs';
 
 const adminPrefix = /^(thị xã|thị trấn|thành phố|tỉnh|huyện|quận|phường|xã)\s+/iu;
 const villagePrefix = /^(thôn|ấp|làng|khu phố|xóm|bản)\s+/iu;
@@ -158,12 +159,12 @@ export async function geocode(address, provider, observer, parser = rulesParser,
     plan.variants.splice(i + 1, 0, ...discovered.slice(0, Math.max(0, MAX_QUERY_VARIANTS - plan.variants.length)));
   }
 
-  const results = [...candidates.values()].sort(compareCandidates);
-  const matching = results.filter(isMatchingAddress);
-  const villages = results.filter(isMatchingVillage);
-  const suggested = searchStatus === 'complete'
-    ? matching.length === 1 ? matching[0] : matching.length === 0 && villages.length === 1 ? villages[0] : null
-    : null;
+  const localAddressPoints=options.localPoints?.lookup(address);
+  const scoring=options.confidenceScoring??'apply';
+  const results = [...candidates.values()].map(c=>scoring==='apply'
+    ? scoreCandidate(c,plan,provider.mode==='fixture'?null:localAddressPoints) : c).sort(compareCandidates);
+  const {suggested,selection}=chooseCandidate(results,{searchStatus,mode:scoring,
+    minScore:options.confidenceMinScore,minMargin:options.confidenceMinMargin});
   // The point-in-polygon and reverse evidence is observational. It cannot
   // upgrade a result or silently select a different candidate.
   if (options.wofPointMode !== 'off' && whosonfirst && typeof wofObserver.checkPoint === 'function' && provider.mode !== 'fixture') {
@@ -180,7 +181,8 @@ export async function geocode(address, provider, observer, parser = rulesParser,
     mode: provider.mode,
     normalizedAddress: plan.normalized,
     addressParser: parsed,
-    ...(options.localPoints&&{localAddressPoints:options.localPoints.lookup(address)}),
+    ...(options.localPoints&&{localAddressPoints}),
+    ...(selection&&{selection}),
     queryFeatures:{vnNormalization,contextSearch,ruralSearch},
     administrativeMapping: plan.areas,
     ...(conversion && { administrativeConversion: conversion }),
@@ -192,7 +194,7 @@ export async function geocode(address, provider, observer, parser = rulesParser,
     reason: searchStatus === 'partial' ? 'search_incomplete'
       : suggested ? (suggested.matchLevel === 'address'
         ? 'administrative_chain_and_address_match' : 'administrative_chain_and_village_match')
-        : results.length ? 'verify_candidate' : 'no_candidate',
+        : results.length ? (selection?.reason==='ambiguous_score_margin'||selection?.reason==='below_min_score'?selection.reason:'verify_candidate') : 'no_candidate',
     coordinateKind: provider.mode === 'fixture' ? 'synthetic' : 'osm_representative',
     routingEligible: false,
     suggested,

@@ -11,8 +11,11 @@ import { createAdminBoundary } from './admin-boundary.mjs';
 import { createCache, cachedProvider, createDeduplicator, digest } from './geocode-cache.mjs';
 import { createLocalAddressPoints } from './local-address-points.mjs';
 import { inputKey } from './address-key.mjs';
+import { createAddressConfirmations } from './address-confirmations.mjs';
 
 const config = readConfig();
+const confirmations=createAddressConfirmations({mode:config.addressConfirmation,providerMode:config.provider,
+  token:process.env.ADDRESS_CONFIRMATION_TOKEN,path:process.env.ADDRESS_CONFIRMATION_DB??'data/cache/address-confirmations.sqlite'});
 const localPoints=createLocalAddressPoints({mode:config.localPoints,path:process.env.LOCAL_ADDRESS_POINTS_FILE??'data/address-points.jsonl'});
 const parser = createAddressParser({ mode:config.parser,url:process.env.LIBPOSTAL_URL,enhanced:config.vnNormalization==='apply',rural:config.ruralSearch==='apply' });
 const observer = createObserver(process.env.GEONAMES_DB ?? 'data/geonames.sqlite',config.geonames!=='off');
@@ -22,8 +25,8 @@ const boundary = createAdminBoundary({mode:config.admin==='off'||config.admin===
 const adminResolver = createAdminResolver({mode:config.admin,path:process.env.ADMIN_DB,boundary,enhanced:config.vnNormalization==='apply'});
 const sourceName=config.provider==='fixture'?'fixture':'nominatim';
 const namespace = (sourceName==='fixture'||config.osmVersion) && (config.parser==='rules'||config.parserVersion)
-  ? digest(['drs-cache-v3', sourceName,config.osmVersion,config.parser,config.parserVersion,config.reverse,
-    localPoints.status(),config.wofPoint,config.adaptiveSearch,config.vnNormalization,config.contextSearch,config.ruralSearch,observer.status(),wofObserver.status(),adminResolver.status()]) : null;
+  ? digest(['drs-cache-v4', sourceName,config.osmVersion,config.parser,config.parserVersion,config.reverse,
+    localPoints.status(),config.confidenceScoring,config.confidenceMinScore,config.confidenceMinMargin,config.wofPoint,config.adaptiveSearch,config.vnNormalization,config.contextSearch,config.ruralSearch,observer.status(),wofObserver.status(),adminResolver.status()]) : null;
 const cache=createCache({mode:config.cache,path:process.env.GEOCODE_CACHE_DB??'data/cache/geocode.sqlite',
   ttl:config.ttl,negativeTtl:config.negativeTtl,maxEntries:config.maxEntries,namespace});
 const dedup=createDeduplicator(config.dedup==='exact');
@@ -69,7 +72,8 @@ async function execute(address,key){
   if(hit){metrics.responseHits++;return {...hit,cache:{status:'hit'}};}
   if(provider.mode==='off')throw new NominatimError('geocoder_disabled');
   metrics.executions++;
-  const result=await geocode(address,cached,observer,measuredParser,wofObserver,{reverseMode:config.reverse,wofPointMode:config.wofPoint,adminResolver,localPoints,adaptiveSearch:config.adaptiveSearch,vnNormalization:config.vnNormalization,contextSearch:config.contextSearch,ruralSearch:config.ruralSearch});
+  const result=await geocode(address,cached,observer,measuredParser,wofObserver,{reverseMode:config.reverse,wofPointMode:config.wofPoint,adminResolver,localPoints,adaptiveSearch:config.adaptiveSearch,vnNormalization:config.vnNormalization,contextSearch:config.contextSearch,ruralSearch:config.ruralSearch,confidenceScoring:config.confidenceScoring,
+    confidenceMinScore:config.confidenceMinScore,confidenceMinMargin:config.confidenceMinMargin});
   if(cacheable(result))cache.put('response',key,result,result.status!=='candidate');
   return {...result,cache:{status:config.cache==='off'?'disabled':'miss'}};
 }
@@ -86,13 +90,14 @@ const server=createServer(async (request,response)=>{
   }
   if(request.method==='GET'&&path==='/api/health'){
     const health={mode:provider.mode,addressParserMode:parser.mode,reverseValidationMode:config.reverse,
-      wofPointCheckMode:config.wofPoint,localAddressPoints:localPoints.status(),adaptiveSearchMode:config.adaptiveSearch,vnNormalizationMode:config.vnNormalization,contextSearchMode:config.contextSearch,ruralSearchMode:config.ruralSearch,geonames:observer.status(),whosonfirst:wofObserver.status(),
+      wofPointCheckMode:config.wofPoint,confidenceScoringMode:config.confidenceScoring,confidenceMinScore:config.confidenceMinScore,
+      confidenceMinMargin:config.confidenceMinMargin,addressConfirmation:confirmations.status(),localAddressPoints:localPoints.status(),adaptiveSearchMode:config.adaptiveSearch,vnNormalizationMode:config.vnNormalization,contextSearchMode:config.contextSearch,ruralSearchMode:config.ruralSearch,geonames:observer.status(),whosonfirst:wofObserver.status(),
       administrative:adminResolver.status(),cache:cache.status(),dedup:dedup.status(),metrics};
     if(provider.mode==='off')return send(response,200,{ready:true,...health,geocoderStatus:'disabled',reverseValidationStatus:config.reverse==='off'?'disabled':'disabled_dependency'});
     try{return send(response,200,{ready:true,...health,...await provider.status()});}
     catch(error){return sendFailure(response,error,{ready:false,...health});}
   }
-  if(request.method!=='POST'||!['/api/geocode','/api/address/convert'].includes(path))return send(response,404,{error:'not_found'});
+  if(request.method!=='POST'||!['/api/geocode','/api/address/convert','/api/geocode/confirm','/api/geocode/confirmed'].includes(path))return send(response,404,{error:'not_found'});
   if(request.headers['content-type']?.split(';')[0].trim().toLowerCase()!=='application/json')return send(response,415,{error:'expected_json'});
   if(active>=32)return send(response,429,{error:'busy'});
   active++;
@@ -101,6 +106,13 @@ const server=createServer(async (request,response)=>{
     if(error)return send(response,error,{error:error===413?'request_too_large':'invalid_json'});
     const address=data?.address;
     if(typeof address!=='string'||!/[\p{L}\p{N}]/u.test(address)||address.length>500)return send(response,400,{error:'invalid_address'});
+    if(['/api/geocode/confirm','/api/geocode/confirmed'].includes(path)){
+      if(confirmations.status().status!=='ready')return send(response,409,{error:'confirmation_unavailable'});
+      if(!confirmations.authorized(request.headers.authorization))return send(response,401,{error:'unauthorized'});
+      if(path==='/api/geocode/confirmed')return send(response,200,confirmations.lookup(address));
+      const saved=confirmations.confirm(address,data.receipt);
+      return send(response,saved.status==='saved'?200:400,saved);
+    }
     if(path==='/api/address/convert'){
       if(data.direction!==undefined&&!['auto','old_to_new','new_to_old'].includes(data.direction) ||
         [data.sourceDate,data.targetDate].some(v=>v!==undefined&&(typeof v!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(v))))
@@ -116,7 +128,16 @@ const server=createServer(async (request,response)=>{
     const key=inputKey(address);
     const result=await dedup.run(key,()=>execute(address,key));
     if(result===null)return send(response,429,{error:'busy'});
-    return send(response,200,result);
+    // Receipts and confirmations are request-time metadata; never persist them
+    // in the response cache or share them through the deduplicator.
+    const confirmationReady=confirmations.status().status==='ready';
+    const reviewCandidates=confirmationReady?result.candidates.map(c=>{
+      const receipt=confirmations.issue(address,c);
+      return receipt?{...c,confirmationReceipt:receipt}:c;
+    }):result.candidates;
+    const saved=confirmations.authorized(request.headers.authorization)?confirmations.lookup(address):null;
+    return send(response,200,{...result,candidates:reviewCandidates,
+      ...(saved?.status==='found'&&{confirmedAddress:saved.confirmedAddress})});
   }catch(error){return sendFailure(response,error);}
   finally{active--;}
 });

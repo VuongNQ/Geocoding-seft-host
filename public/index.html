@@ -22,6 +22,12 @@
           <textarea id="address" rows="3" maxlength="500" required placeholder="Nhập thôn, xã, huyện, tỉnh…"></textarea>
           <button class="primary" id="submit">Tìm tọa độ</button>
         </form>
+        <div id="confirmation-controls" hidden>
+          <label for="confirmation-token">Token xác nhận địa chỉ</label>
+          <input type="password" id="confirmation-token" autocomplete="off" spellcheck="false">
+          <button type="button" class="secondary" id="lookup-confirmation">Tra lựa chọn đã lưu</button>
+          <p id="confirmation-status" role="status"></p>
+        </div>
         <div class="samples">
           <h2>Địa chỉ mẫu</h2>
           <div id="samples"></div>
@@ -52,6 +58,7 @@
           <p id="reverse-status"></p>
           <p id="boundary-status"></p>
           <h3>Ứng viên</h3>
+          <p id="selection-status"></p>
           <div class="table-wrap">
             <table>
               <thead><tr><th>Địa danh / cấp đối tượng</th><th>Đối chiếu địa bàn</th><th>Tọa độ</th></tr></thead>

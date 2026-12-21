@@ -176,10 +176,13 @@ export function candidateFrom(row, kind, plan, variant = {}) {
   const isSameLocality=(requested,actual)=>Boolean(localityName(requested.name)&&
     localityName(requested.name)===localityName(actual)&&
     (!hamletPrefix.test(actual)||clean(actual).match(hamletPrefix)?.[1]===requested.type));
-  const localityMatches=localities.every(l=>[...literalLocalities,row.name??''].some(v=>isSameLocality(l,v)));
-  const localityEvidence=localities.length?evidence(localityMatches?'match':'unknown',
+  const matchedLocalities=localities.filter(l=>[...literalLocalities,row.name??''].some(v=>isSameLocality(l,v)));
+  const localityMatches=matchedLocalities.length===localities.length;
+  const localityEvidence=localities.length?evidence(localityMatches?'match':matchedLocalities.length?'partial':'unknown',
     localities.map(l=>l.value),[...literalLocalities,row.name].filter(Boolean),
-    localityMatches?'locality_name_and_type_match':'locality_name_or_type_unverified'):null;
+    localityMatches?'locality_name_and_type_match':matchedLocalities.length?'partial_locality_match':'locality_name_or_type_unverified',
+    {matchedCount:matchedLocalities.length,requestedCount:localities.length,
+      namedObjectMatch:object==='village'&&localities.some(l=>!/^tổ(?: dân phố)?$/u.test(l.type)&&isSameLocality(l,row.name??''))}):null;
   const exactAddress = localityMatches && !coarseQuery && houseMatches && streetMatches && ['address', 'building'].includes(object)
     && alley.status !== 'mismatch' && (expectedAlley?.evidence !== 'explicit' || alleyMatches)
     && administrativeMatch !== false;
@@ -238,6 +241,7 @@ function evidenceTier(c) {
   if(c.matchLevel==='street'&&c.streetMatches&&admin)return 5;
   if(c.matchLevel==='street'&&c.streetMatches)return 4;
   if(c.detailMatches&&admin)return 3;
+  if(c.confidenceScore!==undefined&&admin&&c.matchLevel==='village'&&c.validation?.locality?.namedObjectMatch)return 3;
   if(['ward','locality','district','area'].includes(c.matchLevel))return 2;
   return 1;
 }
@@ -245,6 +249,7 @@ export function compareCandidates(a, b) {
   return evidenceTier(b)-evidenceTier(a)
     || Number(Boolean(a.reviewOnly))-Number(Boolean(b.reviewOnly))
     || Number(a.administrativeMatch===false)-Number(b.administrativeMatch===false)
+    || (a.confidenceScore!==undefined&&b.confidenceScore!==undefined?b.confidenceScore-a.confidenceScore:0)
     || Number(b.detailMatches)-Number(a.detailMatches)
     || conflict(a,'road')-conflict(b,'road')
     || conflict(a,'alley')-conflict(b,'alley')
