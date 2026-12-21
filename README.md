@@ -79,6 +79,9 @@ GEOCODER_MODE=nominatim
 WOF_POINT_CHECK_MODE=observe
 ADMIN_RESOLVER_MODE=observe
 ADMIN_BOUNDARY_MODE=off
+VN_NORMALIZATION_MODE=off
+CONTEXT_SEARCH_MODE=off
+RURAL_SEARCH_MODE=off
 ADDRESS_DEDUP_MODE=exact
 GEOCODE_CACHE_MODE=off
 ```
@@ -595,7 +598,7 @@ Xem [quy trình nâng cấp](#4-nâng-cấp-từ-bản-đang-chạy). Giữ volu
 
 ## Cấu hình toàn bộ dịch vụ, cache và chuyển đổi địa chỉ
 
-Các biến dưới đây nằm trong `.env.example`. Tạo hoặc bổ sung vào `.env`, không ghi đè mật khẩu và cấu hình DB hiện tại. Giá trị mặc định giữ tương thích với phiên bản cũ. Chạy `bash scripts/start-stack.sh` sau mỗi lần đổi cấu hình. Script chọn đúng container Nominatim/Libpostal, dừng container không dùng (không xóa volume), và để các job init bỏ qua nguồn đã tắt. Không dùng lệnh Compose up toàn stack không chỉ định service khi muốn tắt Nominatim. Khi chỉ cần chuyển đổi địa chỉ, có thể chạy demo với geocoder off và parser rules.
+Các biến dưới đây nằm trong `.env.example`. Tạo hoặc bổ sung vào `.env`, không ghi đè mật khẩu và cấu hình DB hiện tại. Các mode nguồn dữ liệu/cache giữ mặc định cũ; ba mode cải thiện truy vấn mới mặc định apply và có thể tắt độc lập. Chạy `bash scripts/start-stack.sh` sau mỗi lần đổi cấu hình. Script chọn đúng container Nominatim/Libpostal, dừng container không dùng (không xóa volume), và để các job init bỏ qua nguồn đã tắt. Không dùng lệnh Compose up toàn stack không chỉ định service khi muốn tắt Nominatim. Khi chỉ cần chuyển đổi địa chỉ, có thể chạy demo với geocoder off và parser rules.
 
 | Biến | Mặc định | Giá trị / tác dụng |
 |---|---|---|
@@ -606,10 +609,13 @@ Các biến dưới đây nằm trong `.env.example`. Tạo hoặc bổ sung và
 | `WOF_INCLUDE_BOUNDARIES` | true | true / false, điều khiển import geometry WOF |
 | `WOF_POINT_CHECK_MODE` | observe | off / observe, điều khiển kiểm tra điểm với boundary WOF; cần WOF đang bật |
 | `REVERSE_VALIDATION_MODE` | off | off / observe, cần Nominatim để reverse thật |
-| `ADMIN_RESOLVER_MODE` | legacy | off = bỏ mapping; legacy = mapping hardcode cũ; observe = trả đối chiếu catalog nhưng giữ query cũ; apply = dùng mapping catalog chính xác |
+| `ADMIN_RESOLVER_MODE` | legacy | off = bỏ mapping; legacy = mapping hardcode cũ; observe = trả đối chiếu catalog nhưng giữ query cũ; apply = dùng mapping chính xác và mở rộng truy vấn có kiểm soát cho quan hệ chưa chắc chắn (không tự chọn mapping) |
 | `ADMIN_BOUNDARY_MODE` | off | off / observe / apply, chỉ áp dụng kết quả GIS khi resolver apply |
 | `ADMIN_BOUNDARY_FILE` | /app/data/admin-boundaries.geojson | file boundary tùy chọn do đơn vị vận hành cung cấp |
 | `ADMIN_SOURCE_DIR` | trống | thư mục offline trong container, chứa đúng hai CSV của revision đã pin |
+| `VN_NORMALIZATION_MODE` | apply | off / apply: chuẩn hóa phường/quận số, bỏ dấu gạch đứng riêng, nhận diện chuỗi hành chính từ catalog; sai loại xã/phường/thị trấn chỉ là giả thuyết |
+| `CONTEXT_SEARCH_MODE` | apply | off / apply: truy vấn theo các phường đích khi chia tách (tối đa 4), tìm đường trong quận cũ khi thiếu mapping, thử alias OSM và viewbox mềm từ ranh giới phường đã đối chiếu |
+| `RURAL_SEARCH_MODE` | apply | off / apply: phân tích thôn/ấp/khóm/tổ/khu phố, truy vấn locality có/không tiền tố, tách đường và locality; không nâng cấp độ chính xác từ centroid |
 | `ADDRESS_DEDUP_MODE` | off | off / exact, gộp request đồng thời trùng chính xác và hỗ trợ batch |
 | `GEOCODE_CACHE_MODE` | off | off / read_only / read_write |
 | `GEOCODE_CACHE_TTL_SECONDS` | 86400 | TTL kết quả dương, 1–31536000 giây |
@@ -628,11 +634,14 @@ Biến runtime được Compose đặt sẵn: `NOMINATIM_URL=http://nominatim:80
 
 ### Cấu hình PoC khuyến nghị
 
-Giai đoạn đo chất lượng, chưa thay đổi query theo catalog:
+Giai đoạn đo chất lượng đối chứng, chưa áp dụng ba nâng cấp mới và chưa thay đổi query theo catalog:
 
 ```dotenv
 ADMIN_RESOLVER_MODE=observe
 ADMIN_BOUNDARY_MODE=off
+VN_NORMALIZATION_MODE=off
+CONTEXT_SEARCH_MODE=off
+RURAL_SEARCH_MODE=off
 ADDRESS_DEDUP_MODE=exact
 GEOCODE_CACHE_MODE=off
 ```
@@ -642,6 +651,9 @@ Giai đoạn tối ưu sau khi nghiệm thu, đổi version minh họa thành sn
 ```dotenv
 ADMIN_RESOLVER_MODE=apply
 ADMIN_BOUNDARY_MODE=off
+VN_NORMALIZATION_MODE=apply
+CONTEXT_SEARCH_MODE=apply
+RURAL_SEARCH_MODE=apply
 ADDRESS_DEDUP_MODE=exact
 GEOCODE_CACHE_MODE=read_write
 GEOCODE_SOURCE_VERSION=your-osm-snapshot-id
@@ -651,7 +663,7 @@ GEOCODE_CACHE_NEGATIVE_TTL_SECONDS=900
 GEOCODE_CACHE_MAX_ENTRIES=20000
 ```
 
-Cache SQLite tách riêng khỏi DB nguồn, không mất khi restart container. Cache có hai tầng: response địa chỉ đầy đủ (tránh parser và geocoder) và search query (tái sử dụng truy vấn giống nhau giữa các biến thể, kể cả cũ/mới). Không merge số nhà, hẻm, tên đường hay địa bàn khác nhau bằng fuzzy matching. Không cache lỗi kết nối hoặc toàn bộ response chưa hoàn chỉnh. Namespace phụ thuộc provider/snapshot/parser, modes và metadata nguồn; thay version khi OSM/model thay đổi. Nếu dùng replication liên tục mà chưa có quy trình đổi version theo snapshot thì giữ cache off. Cache off không đọc/ghi DB; read_only không tạo mới DB; cache miss ở geocoder off trả HTTP 503, API chuyển địa chỉ vẫn hoạt động.
+Cache SQLite tách riêng khỏi DB nguồn, không mất khi restart container. Cache có hai tầng: response địa chỉ đầy đủ (tránh parser và geocoder) và search query (tái sử dụng truy vấn giống nhau giữa các biến thể, kể cả cũ/mới). Không merge số nhà, hẻm, tên đường hay địa bàn khác nhau bằng fuzzy matching. Không cache lỗi kết nối hoặc toàn bộ response chưa hoàn chỉnh. Namespace phụ thuộc provider/snapshot/parser, modes (bao gồm ba mode nâng cấp), phiên bản thuật toán và metadata nguồn; bản nâng cấp này đổi namespace v2 nên không tái sử dụng kết quả v1; thay version khi OSM/model thay đổi. Nếu dùng replication liên tục mà chưa có quy trình đổi version theo snapshot thì giữ cache off. Cache off không đọc/ghi DB; read_only không tạo mới DB; cache miss ở geocoder off trả HTTP 503, API chuyển địa chỉ vẫn hoạt động.
 
 Cache có địa chỉ dân sự và kết quả địa lý: chỉ dùng nội bộ, phân quyền volume, TTL phù hợp, backup được kiểm soát và không đưa cache vào Git. Khi cần xóa, dừng demo trước và xác minh đúng volume cache của Compose project; không xóa volume Nominatim. TTL được kiểm tra khi đọc; bản ghi hết hạn được dọn khi ghi mới, không phải cơ chế xóa vật lý đúng thời điểm TTL.
 
@@ -680,6 +692,38 @@ curl -fsS http://127.0.0.1:3000/api/address/convert \
 ```
 
 Hỗ trợ direction auto / old_to_new / new_to_old; ngày là nhãn hai snapshot (2025-06-30 và 2026-09-20), không phải API lịch sử theo ngày tùy ý. Chuỗi hành chính cần đầy đủ cấp và tách bằng dấu phẩy. exact trả convertedAddress; ambiguous trả danh sách candidates (mã, tên, phạm vi, nghị quyết) cùng convertedAddress null; unresolved khi không đủ dữ liệu. Chuyển ngược từ phường mới về phường cũ rất thường là một-nhiều. Không tự xác định điểm nhà hoặc chọn ngẫu nhiên khi chia tách. GIS tùy chọn cần bộ polygon được kiểm định theo mã và snapshot, cùng điểm xác minh độc lập; không sử dụng centroid WOF hay tọa độ geocoding chưa duyệt để chọn. Repo chưa kèm bộ polygon pháp lý. `routingEligible: false` vẫn giữ nguyên trong API geocode ở tất cả chế độ.
+
+### Kiểm thử ba nâng cấp geocoding Việt Nam (P1–P3)
+
+Giữ file `.env` hiện tại (đặc biệt mật khẩu và volume Nominatim). Để đo chất lượng thật, dùng cấu hình sau rồi chạy `bash scripts/start-stack.sh`:
+
+```dotenv
+GEOCODER_MODE=nominatim
+ADDRESS_PARSER_MODE=hybrid
+ADMIN_RESOLVER_MODE=apply
+ADMIN_BOUNDARY_MODE=off
+GEONAMES_MODE=observe
+WOF_MODE=observe
+VN_NORMALIZATION_MODE=apply
+CONTEXT_SEARCH_MODE=apply
+RURAL_SEARCH_MODE=apply
+ADDRESS_DEDUP_MODE=exact
+GEOCODE_CACHE_MODE=off
+```
+
+- **P1:** chuẩn hóa `P.05` → `phường 5`, `Q.08` → `quận 8`, giữ nguyên số nhà/hẻm và bỏ dấu gạch đứng riêng. Catalog xác nhận tên cấp tỉnh, huyện và xã/phường nếu đủ chuỗi. Sai loại xã/phường/thị trấn nhưng trùng tên và cha hành chính là `ambiguous` với reason `historical_ward_type_mismatch`, không có convertedAddress. Không tự bịa mapping cho phường đã biến mất trước snapshot 2025-06-30; cần nguồn lịch sử bổ sung cho các trường hợp này.
+- **P2:** `possible_admin_address` và `possible_admin_street` thử cả các đích chia tách khi có không quá 4 đích; `legacy_district_address/street` chỉ thử quận/huyện cũ đã được catalog nhận diện khi thiếu mapping phường. Mọi truy vấn mở rộng do quan hệ chưa chắc chắn đều gắn `reviewOnly: true`. Với catalog exact, dùng tên đường/alias do OSM trả (chỉ alias từ đối tượng đường và đủ chuỗi hành chính), hoặc `ward_biased_address/street` dùng viewbox mềm từ đối tượng boundary có tên phường và tỉnh khớp. Viewbox **không** phải kiểm tra polygon và không chứng minh vị trí nhà. GeoNames/WOF vẫn chỉ cung cấp quan sát, không chọn tọa độ.
+- **P3:** `addressParser.localities` giữ tên và loại thôn/ấp/khóm/tổ/khu phố; thử `rural_locality`, `rural_locality_name`, `rural_street` và giả thuyết `rural_unlabeled_locality` có ngữ cảnh hành chính. Không dùng số tổ/khóm do model nhận nhầm làm số nhà. Một điểm thôn phù hợp chỉ có thể là candidate cấp village nếu input thực sự chỉ yêu cầu thôn đó và đủ chuỗi hành chính; địa chỉ nhà, đường hoặc tổ nhỏ hơn vẫn cần review nếu chỉ tìm được điểm thôn.
+
+Các mode độc lập: tắt P1 không tắt catalog gốc, tắt P2 không tắt các biến thể địa chỉ/hẻm/đường vốn có, tắt P3 không tắt parsing thôn/ấp cơ bản cũ. `ADMIN_RESOLVER_MODE=observe` không áp dụng mapping/giả thuyết catalog vào query; những cải thiện cú pháp và nông thôn độc lập vẫn có thể chạy nếu mode tương ứng bật. Ba mode mới xuất hiện trong `/api/health` và `queryFeatures` của geocode response. Giới hạn giữ nguyên tối đa 12 biến thể / 22 giây mỗi địa chỉ (8 giây mỗi search); ứng viên và các biến thể có thể bị bỏ qua do giới hạn hoặc sớm tìm đủ bằng chứng. `reviewOnly` và `routingEligible: false` bắt buộc giữ khi phía gọi xử lý kết quả.
+
+```bash
+curl -fsS http://127.0.0.1:3000/api/health
+ADDRESS_DEDUP_MODE=exact npm run batch -- addresses-input.csv results-p123.csv
+npm test
+```
+
+Chạy lại cùng bộ input, tắt cache khi so sánh chất lượng cold giữa các cấu hình. So sánh candidate, needs_review, unresolved, precision, attempts/resultCount, chi phí và thời gian. Mapping exact chỉ xác nhận quan hệ hành chính trong catalog tham khảo, không phản ánh độ chính xác số nhà. Không gửi địa chỉ dân sự / kết quả thực lên Git; dùng fixture giả lập cho unit test.
 
 ### Kiểm tra hiệu quả cache/dedup
 

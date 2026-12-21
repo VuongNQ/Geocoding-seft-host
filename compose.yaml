@@ -75,6 +75,9 @@ services:
       ADMIN_DB: /app/data/admin.sqlite
       ADMIN_BOUNDARY_MODE: "${ADMIN_BOUNDARY_MODE:-off}"
       ADMIN_BOUNDARY_FILE: "${ADMIN_BOUNDARY_FILE:-/app/data/admin-boundaries.geojson}"
+      VN_NORMALIZATION_MODE: "${VN_NORMALIZATION_MODE:-apply}"
+      CONTEXT_SEARCH_MODE: "${CONTEXT_SEARCH_MODE:-apply}"
+      RURAL_SEARCH_MODE: "${RURAL_SEARCH_MODE:-apply}"
       ADDRESS_DEDUP_MODE: "${ADDRESS_DEDUP_MODE:-off}"
       GEOCODE_CACHE_MODE: "${GEOCODE_CACHE_MODE:-off}"
       GEOCODE_CACHE_DB: /app/cache/geocode.sqlite

@@ -60,8 +60,8 @@ export function cachedProvider(provider, cache) {
     ...provider,
     async search(query, options = {}) {
       const key = options.structured
-        ? ['structured', Object.entries(options.structured).sort(), options.viewbox ?? null]
-        : ['free', inputKey(query), options.viewbox ?? null];
+        ? ['structured', Object.entries(options.structured).sort(), options.viewbox ?? null, options.includeNames === true]
+        : ['free', inputKey(query), options.viewbox ?? null, options.includeNames === true];
       const cached = cache.get('search', key);
       if (cached !== undefined) return cached;
       const result = await provider.search(query, options);

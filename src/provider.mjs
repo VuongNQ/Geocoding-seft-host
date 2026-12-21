@@ -60,11 +60,12 @@ function validateViewbox(viewbox) {
   return [west, south, east, north].join(',');
 }
 
-function searchParameters(query, { structured, viewbox } = {}) {
+function searchParameters(query, { structured, viewbox, includeNames } = {}) {
   const parameters = {
     format: 'jsonv2', countrycodes: 'vn', addressdetails: '1',
     limit: '5', 'accept-language': 'vi',
   };
+  if (includeNames === true) parameters.namedetails = '1';
   if (structured !== undefined) {
     if (!structured || typeof structured !== 'object' || Array.isArray(structured)) throw invalid('structured');
     let count = 0;

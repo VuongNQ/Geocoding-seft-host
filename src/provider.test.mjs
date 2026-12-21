@@ -128,3 +128,16 @@ test('fixture remains deterministic and does not invent structured or nearby mat
   assert.deepEqual(await provider.reverse(rows[0].lat, rows[0].lon), rows[0]);
   assert.equal(await provider.reverse(rows[0].lat + 0.0001, rows[0].lon), null);
 });
+
+test('optional OSM name details and geographic bias preserve country filter without hard bounding', async t=>{
+  const provider=await mockProvider(t,(req,res)=>{
+    const params=urlOf(req).searchParams;
+    assert.equal(params.get('namedetails'),'1');
+    assert.equal(params.get('viewbox'),'106.1,10,106.2,10.1');
+    assert.equal(params.get('countrycodes'),'vn');
+    assert.equal(params.has('bounded'),false);
+    json(res,[{name:'Đường mẫu',namedetails:{old_name:'Tên cũ'}}]);
+  });
+  const rows=await provider.search('Đường mẫu',{includeNames:true,viewbox:[106.1,10,106.2,10.1]});
+  assert.equal(rows[0].namedetails.old_name,'Tên cũ');
+});
