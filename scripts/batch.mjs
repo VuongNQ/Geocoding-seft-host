@@ -1,5 +1,10 @@
 import { createReadStream } from 'node:fs';
-import { open } from 'node:fs/promises';
+import { open, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { inputKey } from '../src/address-key.mjs';
+import { mode } from '../src/config.mjs';
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
 
@@ -90,6 +95,8 @@ async function geocode(endpoint, address) {
 }
 
 export async function runBatch(input, output, endpoint = 'http://127.0.0.1:3000') {
+  const dedup = mode(process.env, 'ADDRESS_DEDUP_MODE', ['off','exact'], 'off') === 'exact';
+  let jobDir, db;
   const source = createReadStream(input, { encoding: 'utf8' });
   const rows = readCsv(source);
   let destination;
@@ -100,13 +107,25 @@ export async function runBatch(input, output, endpoint = 'http://127.0.0.1:3000'
     const addressIndex = header?.lastIndexOf('address') ?? -1;
     if (idIndex < 0 || addressIndex < 0) throw new Error('CSV must contain id and address columns');
     destination = await open(output, 'wx');
+    if (dedup) {
+      jobDir = await mkdtemp(join(tmpdir(), 'drs-batch-'));
+      db = new DatabaseSync(join(jobDir, 'dedup.sqlite'));
+      db.exec('CREATE TABLE result (key TEXT PRIMARY KEY, payload TEXT NOT NULL)');
+    }
     await destination.writeFile('\uFEFF' + csvRow(FIELDS));
     for await (const row of rows) {
       const id = spreadsheetText(row[idIndex]);
       const address = (row[addressIndex] ?? '').trim();
-      const result = !id || !address
-        ? { status: 'error', reason: 'missing_id_or_address' }
-        : await geocode(endpoint, address);
+      const key = inputKey(address);
+      let result;
+      if (!id || !address) result = { status: 'error', reason: 'missing_id_or_address' };
+      else {
+        const hit = db?.prepare('SELECT payload FROM result WHERE key=?').get(key);
+        result = hit ? JSON.parse(hit.payload) : await geocode(endpoint, address);
+        if (db && !hit && result.status !== 'error' && result.reason !== 'search_incomplete') {
+          db.prepare('INSERT INTO result VALUES (?,?)').run(key, JSON.stringify(result));
+        }
+      }
       await destination.writeFile(csvRow(FIELDS.map(field => field === 'id' ? id : result[field])));
       if (result.status === 'error') errors++;
     }
@@ -114,6 +133,8 @@ export async function runBatch(input, output, endpoint = 'http://127.0.0.1:3000'
     await rows.return();
     source.destroy();
     await destination?.close();
+    db?.close();
+    if (jobDir) await rm(jobDir,{recursive:true,force:true});
   }
   return errors;
 }

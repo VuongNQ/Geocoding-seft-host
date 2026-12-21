@@ -11,6 +11,7 @@
     "test": "node --test",
     "sync:geonames": "node scripts/import-geonames.mjs",
     "batch": "node scripts/batch.mjs",
+    "sync:admin": "node scripts/import-admin.mjs --force",
     "sync:wof": "node scripts/import-whosonfirst.mjs",
     "benchmark:parser": "node scripts/benchmark-parser.mjs",
     "benchmark:geocode": "node scripts/benchmark-geocode.mjs"

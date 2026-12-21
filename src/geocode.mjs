@@ -12,7 +12,7 @@ function nameKey(value) {
   return value.replace(adminPrefix, '').replace(villagePrefix, '').trim().toLocaleLowerCase('vi');
 }
 
-export function queryPlan(address) {
+export function queryPlan(address, { adminMode = 'legacy', mapping } = {}) {
   const parts = address.normalize('NFC').replace(/[;\n\r]+/g, ',').split(',')
     .map((part) => part.trim().replace(/\s+/g, ' '))
     .filter(Boolean)
@@ -20,7 +20,7 @@ export function queryPlan(address) {
       (match, prefix) => expansions[prefix.toLowerCase()] + ' '));
   if (nameKey(parts.at(-1) ?? '') === 'việt nam') parts.pop();
   const normalized = parts.join(', ');
-  const alias = getAdministrativeMapping(parts);
+  const alias = adminMode === 'off' ? null : mapping ?? (adminMode === 'apply' ? null : getAdministrativeMapping(parts));
   const detail = alias ? parts.slice(0, -alias.former.length) : parts.slice(0, 1);
   const variants = [{ kind: 'normalized', query: normalized }];
   if (alias) {
@@ -30,6 +30,7 @@ export function queryPlan(address) {
   const areas = alias ?? null;
   return {
     normalized,
+    ...(adminMode !== 'legacy' && { adminMode }),
     parts,
     detail,
     areas,
@@ -70,9 +71,14 @@ async function observeReverse(provider, candidate, plan, mode, remainingMs) {
 export async function geocode(address, provider, observer, parser = rulesParser, wofObserver, options = {}) {
   const start = performance.now();
   const remaining = () => Math.max(0, Math.floor(REQUEST_BUDGET_MS - (performance.now() - start)));
-  const initial = queryPlan(address);
+  const adminMode = options.adminResolver?.mode ?? 'legacy';
+  const initial = queryPlan(address, { adminMode });
   const parsed = await parser.parse(initial.normalized);
-  const plan = enrichPlan(initial, parsed);
+  let conversion = ['observe','apply'].includes(adminMode)
+    ? options.adminResolver.convert(initial.parts, { direction: 'old_to_new' }) : null;
+  if(conversion?.reason==='legacy_chain_not_found') conversion=options.adminResolver.current(initial.parts)??conversion;
+  const mapped = adminMode === 'apply' && ['exact','current'].includes(conversion?.status) ? conversion.mapping : null;
+  const plan = enrichPlan(mapped ? queryPlan(address, { adminMode, mapping: mapped }) : initial, parsed);
   const geonames = observer?.observe(plan);
   const whosonfirst = wofObserver?.observe(plan);
   const candidates = new Map();
@@ -125,7 +131,7 @@ export async function geocode(address, provider, observer, parser = rulesParser,
     : null;
   // The point-in-polygon and reverse evidence is observational. It cannot
   // upgrade a result or silently select a different candidate.
-  if (whosonfirst && typeof wofObserver.checkPoint === 'function' && provider.mode !== 'fixture') {
+  if (options.wofPointMode !== 'off' && whosonfirst && typeof wofObserver.checkPoint === 'function' && provider.mode !== 'fixture') {
     whosonfirst.pointChecks = results.slice(0, 3).map(c => ({
       candidateRef: { osmType: c.osmType, osmId: c.osmId, lat: c.lat, lon: c.lon },
       ...wofObserver.checkPoint(whosonfirst, c.lat, c.lon),
@@ -140,6 +146,7 @@ export async function geocode(address, provider, observer, parser = rulesParser,
     normalizedAddress: plan.normalized,
     addressParser: parsed,
     administrativeMapping: plan.areas,
+    ...(conversion && { administrativeConversion: conversion }),
     searchStatus,
     searchStopReason,
     reverseValidation,

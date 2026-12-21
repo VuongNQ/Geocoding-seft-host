@@ -1,3 +1,4 @@
+import { inputKey } from '../src/address-key.mjs';
 import { readFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
@@ -196,6 +197,8 @@ export async function runBenchmark(rows, {
   const expectedStatus = { labeledRows: 0, correctRows: 0 };
   const expectedRouting = { labeledRows: 0, correctRows: 0 };
   let successes = 0, routingEligible = 0;
+  const cache = {hit:0,miss:0,disabled:0,other:0};
+  const uniqueAddresses = new Set(dataset.map(row=>inputKey(row.address))).size;
   const addError = key => { errors[key] = (errors[key] ?? 0) + 1; };
 
   // Sequential on purpose: exercise service capacity without flooding it or retrying a failing row.
@@ -225,6 +228,7 @@ export async function runBenchmark(rows, {
         else {
           outcome = result;
           successes++;
+          cache[['hit','miss','disabled'].includes(result.cache?.status)?result.cache.status:'other']++;
           counts[result.status]++;
           searchCompletion[['complete', 'partial'].includes(result.searchStatus) ? result.searchStatus : 'other']++;
           modes[result.mode === 'fixture' || result.mode === 'nominatim' ? result.mode : 'other']++;
@@ -257,6 +261,7 @@ export async function runBenchmark(rows, {
 
   return {
     rows: dataset.length,
+    uniqueAddresses, duplicateRows: dataset.length-uniqueAddresses, responseCache:cache,
     successfulRows: successes,
     failedRows: dataset.length - successes,
     statuses: counts,

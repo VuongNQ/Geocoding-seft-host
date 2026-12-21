@@ -82,7 +82,13 @@ function phuNhuanContext(parts) {
   return null; // Explicit current "phường Phú Nhuận" is not old district context.
 }
 
-export function adminContextEvidence(parts, address) {
+export function adminContextEvidence(parts, address, plan) {
+  if (plan?.adminMode === 'off') return { status: 'unknown', relationship: null };
+  if (plan?.adminMode === 'apply') {
+    // Catalog mappings are validated by candidate-validation against the full chain.
+    // Do not use legacy Phú Nhuận-specific guesses for catalog or split areas.
+    return { status: 'unknown', relationship: plan.areas ? 'catalog_mapping' : null };
+  }
   if (!Array.isArray(parts)) return { status: 'unknown', relationship: null };
   const candidates = valuesFor(address, ADMIN_FIELDS);
   const candidateKeys = candidates.map(key);

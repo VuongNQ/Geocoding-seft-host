@@ -1,21 +1,35 @@
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { createProvider, NominatimError } from './provider.mjs';
-import { geocode } from './geocode.mjs';
+import { geocode, queryPlan } from './geocode.mjs';
 import { createAddressParser } from './address-parser.mjs';
-
 import { createObserver } from './geonames.mjs';
 import { createWofObserver } from './whosonfirst.mjs';
+import { readConfig } from './config.mjs';
+import { createAdminResolver } from './admin-resolver.mjs';
+import { createAdminBoundary } from './admin-boundary.mjs';
+import { createCache, cachedProvider, createDeduplicator, digest } from './geocode-cache.mjs';
+import { inputKey } from './address-key.mjs';
 
-const reverseMode = process.env.REVERSE_VALIDATION_MODE ?? 'off';
-if (!['off', 'observe'].includes(reverseMode)) throw new Error('Invalid REVERSE_VALIDATION_MODE');
-const parser = createAddressParser({ mode: process.env.ADDRESS_PARSER_MODE ?? 'rules', url: process.env.LIBPOSTAL_URL });
-const observer = createObserver(process.env.GEONAMES_DB ?? 'data/geonames.sqlite', process.env.GEONAMES_MODE !== 'off');
-const wofObserver = createWofObserver(process.env.WOF_DB ?? 'data/whosonfirst.sqlite', process.env.WOF_MODE !== 'off');
-const provider = createProvider({
-  mode: process.env.GEOCODER_MODE,
-  baseUrl: process.env.NOMINATIM_URL,
-});
+const config = readConfig();
+const parser = createAddressParser({ mode:config.parser,url:process.env.LIBPOSTAL_URL });
+const observer = createObserver(process.env.GEONAMES_DB ?? 'data/geonames.sqlite',config.geonames!=='off');
+const wofObserver = createWofObserver(process.env.WOF_DB ?? 'data/whosonfirst.sqlite',config.wof!=='off');
+const provider = createProvider({ mode:config.provider,baseUrl:process.env.NOMINATIM_URL });
+const boundary = createAdminBoundary({mode:config.admin==='off'||config.admin==='legacy'?'off':config.admin==='observe'&&config.boundary==='apply'?'observe':config.boundary,path:process.env.ADMIN_BOUNDARY_FILE});
+const adminResolver = createAdminResolver({mode:config.admin,path:process.env.ADMIN_DB,boundary});
+const sourceName=config.provider==='fixture'?'fixture':'nominatim';
+const namespace = (sourceName==='fixture'||config.osmVersion) && (config.parser==='rules'||config.parserVersion)
+  ? digest(['drs-cache-v1', sourceName,config.osmVersion,config.parser,config.parserVersion,config.reverse,
+    config.wofPoint,observer.status(),wofObserver.status(),adminResolver.status()]) : null;
+const cache=createCache({mode:config.cache,path:process.env.GEOCODE_CACHE_DB??'data/cache/geocode.sqlite',
+  ttl:config.ttl,negativeTtl:config.negativeTtl,maxEntries:config.maxEntries,namespace});
+const dedup=createDeduplicator(config.dedup==='exact');
+const metrics={requests:0,executions:0,responseHits:0,searchCalls:0,reverseCalls:0,parserCalls:0};
+const measured={...provider,async search(...args){metrics.searchCalls++;return provider.search(...args);}};
+if(provider.reverse)measured.reverse=async (...args)=>{metrics.reverseCalls++;return provider.reverse(...args);};
+const measuredParser={...parser,async parse(...args){metrics.parserCalls++;return parser.parse(...args);}};
+const cached=cachedProvider(measured,cache);
 const assets = new Map(await Promise.all([
   ['/', 'index.html', 'text/html'],
   ['/app.js', 'app.js', 'text/javascript'],
@@ -23,81 +37,88 @@ const assets = new Map(await Promise.all([
 ].map(async ([path, file, type]) =>
   [path, { type: type + '; charset=utf-8', data: await readFile(new URL('../public/' + file, import.meta.url)) }])));
 
-function sendFailure(response, error, extra = {}) {
-  if (error instanceof NominatimError) {
-    return send(response, 503, { ...extra, error: 'geocoder_unavailable', ...error.details });
-  }
-  return send(response, 500, { ...extra, error: 'internal_error' });
-}
-
 function send(response, status, data) {
   response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
   response.end(JSON.stringify(data));
 }
-
+function sendFailure(response, error, extra = {}) {
+  if (error instanceof NominatimError) return send(response,503,{...extra,error:error.details.reason==='geocoder_disabled'?'geocoder_disabled':'geocoder_unavailable',...error.details});
+  return send(response,500,{...extra,error:'internal_error'});
+}
 async function readJson(request) {
-  let bytes = 0;
-  const chunks = [];
-  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
-    bytes += chunk.length;
-    if (bytes > 8192) {
-      request.resume();
-      return { error: 413 };
-    }
+  let bytes=0;
+  const chunks=[];
+  for await(const chunk of request.iterator({destroyOnReturn:false})){
+    bytes+=chunk.length;
+    if(bytes>8192){request.resume();return {error:413};}
     chunks.push(chunk);
   }
-  try {
-    return { data: JSON.parse(Buffer.concat(chunks).toString('utf8')) };
-  } catch {
-    return { error: 400 };
-  }
+  try{return {data:JSON.parse(Buffer.concat(chunks).toString('utf8'))};}
+  catch{return {error:400};}
 }
-
-let active = 0;
-const server = createServer(async (request, response) => {
-  response.setHeader('Cache-Control', 'no-store');
-  response.setHeader('X-Content-Type-Options', 'nosniff');
-  response.setHeader('Content-Security-Policy', "default-src 'self'; frame-ancestors 'none'; base-uri 'none'");
-  const path = request.url.split('?', 1)[0];
-
-  if (request.method === 'GET' && assets.has(path)) {
-    const asset = assets.get(path);
-    response.writeHead(200, { 'Content-Type': asset.type });
+function cacheable(result){
+  return result.searchStatus==='complete' && result.addressParser.modelStatus!=='unavailable'
+    && result.geonames?.status!=='unavailable' && result.whosonfirst?.status!=='unavailable'
+    && result.reverseValidation?.status!=='unavailable'
+    && result.administrativeConversion?.reason!=='catalog_unavailable';
+}
+async function execute(address,key){
+  const hit=cache.get('response',key);
+  if(hit){metrics.responseHits++;return {...hit,cache:{status:'hit'}};}
+  if(provider.mode==='off')throw new NominatimError('geocoder_disabled');
+  metrics.executions++;
+  const result=await geocode(address,cached,observer,measuredParser,wofObserver,{reverseMode:config.reverse,wofPointMode:config.wofPoint,adminResolver});
+  if(cacheable(result))cache.put('response',key,result,result.status!=='candidate');
+  return {...result,cache:{status:config.cache==='off'?'disabled':'miss'}};
+}
+let active=0;
+const server=createServer(async (request,response)=>{
+  response.setHeader('Cache-Control','no-store');
+  response.setHeader('X-Content-Type-Options','nosniff');
+  response.setHeader('Content-Security-Policy',"default-src 'self'; frame-ancestors 'none'; base-uri 'none'");
+  const path=request.url.split('?',1)[0];
+  if(request.method==='GET'&&assets.has(path)){
+    const asset=assets.get(path);
+    response.writeHead(200,{'Content-Type':asset.type});
     return response.end(asset.data);
   }
-
-  if (request.method === 'GET' && path === '/api/health') {
-    const health = { mode: provider.mode, addressParserMode: parser.mode, reverseValidationMode: reverseMode, whosonfirst: wofObserver.status() };
-    try {
-      return send(response, 200, { ready: true, ...health, ...await provider.status() });
-    } catch (error) {
-      return sendFailure(response, error, { ready: false, ...health });
+  if(request.method==='GET'&&path==='/api/health'){
+    const health={mode:provider.mode,addressParserMode:parser.mode,reverseValidationMode:config.reverse,
+      wofPointCheckMode:config.wofPoint,geonames:observer.status(),whosonfirst:wofObserver.status(),
+      administrative:adminResolver.status(),cache:cache.status(),dedup:dedup.status(),metrics};
+    if(provider.mode==='off')return send(response,200,{ready:true,...health,geocoderStatus:'disabled',reverseValidationStatus:config.reverse==='off'?'disabled':'disabled_dependency'});
+    try{return send(response,200,{ready:true,...health,...await provider.status()});}
+    catch(error){return sendFailure(response,error,{ready:false,...health});}
+  }
+  if(request.method!=='POST'||!['/api/geocode','/api/address/convert'].includes(path))return send(response,404,{error:'not_found'});
+  if(request.headers['content-type']?.split(';')[0].trim().toLowerCase()!=='application/json')return send(response,415,{error:'expected_json'});
+  if(active>=32)return send(response,429,{error:'busy'});
+  active++;
+  try{
+    const {data,error}=await readJson(request);
+    if(error)return send(response,error,{error:error===413?'request_too_large':'invalid_json'});
+    const address=data?.address;
+    if(typeof address!=='string'||!/[\p{L}\p{N}]/u.test(address)||address.length>500)return send(response,400,{error:'invalid_address'});
+    if(path==='/api/address/convert'){
+      if(data.direction!==undefined&&!['auto','old_to_new','new_to_old'].includes(data.direction) ||
+        [data.sourceDate,data.targetDate].some(v=>v!==undefined&&(typeof v!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(v))))
+        return send(response,400,{error:'invalid_conversion_options'});
+      const {parts}=queryPlan(address,{adminMode:'off'});
+      const result=adminResolver.convert(parts,{direction:data.direction,sourceDate:data.sourceDate,targetDate:data.targetDate,point:data.point});
+      const selected=result.selected??(result.status==='exact'?result.candidates[0]:null);
+      const convertedAddress=selected?[...parts.slice(0,-result.sourceChain.length),...selected.chain].join(', '):null;
+      // Observe mode exposes the reference result but does not change geocode plans.
+      return send(response,200,{address,...result,convertedAddress});
     }
-  }
-
-  if (request.method !== 'POST' || path !== '/api/geocode') {
-    return send(response, 404, { error: 'not_found' });
-  }
-  if (request.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json') {
-    return send(response, 415, { error: 'expected_json' });
-  }
-  if (active >= 4) return send(response, 429, { error: 'busy' });
-  active += 1;
-  try {
-    const { data, error } = await readJson(request);
-    if (error) return send(response, error, { error: error === 413 ? 'request_too_large' : 'invalid_json' });
-    const address = data?.address;
-    if (typeof address !== 'string' || !/[\p{L}\p{N}]/u.test(address) || address.length > 500) {
-      return send(response, 400, { error: 'invalid_address' });
-    }
-    return send(response, 200, await geocode(address, provider, observer, parser, wofObserver, { reverseMode }));
-  } catch (error) {
-    return sendFailure(response, error);
-  } finally {
-    active -= 1;
-  }
+    metrics.requests++;
+    const key=inputKey(address);
+    const result=await dedup.run(key,()=>execute(address,key));
+    if(result===null)return send(response,429,{error:'busy'});
+    return send(response,200,result);
+  }catch(error){return sendFailure(response,error);}
+  finally{active--;}
 });
-server.requestTimeout = 15000;
-server.listen(Number(process.env.PORT ?? 3000), process.env.HOST ?? '127.0.0.1', () => {
-  console.log('DRS geocoding (' + provider.mode + ') listening on port ' + server.address().port);
+server.requestTimeout=15000;
+server.listen(Number(process.env.PORT??3000),process.env.HOST??'127.0.0.1',()=>{
+  console.log('DRS geocoding ('+provider.mode+') listening on port '+server.address().port);
 });

@@ -15,7 +15,7 @@ services:
     shm_size: 1g
     environment:
       PBF_URL: "${PBF_URL:-https://download.geofabrik.de/asia/vietnam-latest.osm.pbf}"
-      NOMINATIM_PASSWORD: "${NOMINATIM_PASSWORD:?Set NOMINATIM_PASSWORD in .env}"
+      NOMINATIM_PASSWORD: "${NOMINATIM_PASSWORD:-}"
       REPLICATION_URL: https://download.geofabrik.de/asia/vietnam/updates/
       UPDATE_MODE: "${UPDATE_MODE:-none}"
       REPLICATION_UPDATE_INTERVAL: "86400"
@@ -51,6 +51,14 @@ services:
       WOF_MODE: "${WOF_MODE:-observe}"
       WOF_INCLUDE_BOUNDARIES: "${WOF_INCLUDE_BOUNDARIES:-true}"
 
+  admin-init:
+    <<: *data-init
+    entrypoint: ["node", "scripts/import-admin.mjs"]
+    command: []
+    environment:
+      ADMIN_RESOLVER_MODE: "${ADMIN_RESOLVER_MODE:-legacy}"
+      ADMIN_SOURCE_DIR: "${ADMIN_SOURCE_DIR:-}"
+
   demo:
     build: .
     environment:
@@ -61,19 +69,32 @@ services:
       REVERSE_VALIDATION_MODE: "${REVERSE_VALIDATION_MODE:-off}"
       WOF_MODE: "${WOF_MODE:-observe}"
       WOF_DB: /app/data/whosonfirst.sqlite
-      GEOCODER_MODE: nominatim
+      GEOCODER_MODE: "${GEOCODER_MODE:-nominatim}"
+      WOF_POINT_CHECK_MODE: "${WOF_POINT_CHECK_MODE:-observe}"
+      ADMIN_RESOLVER_MODE: "${ADMIN_RESOLVER_MODE:-legacy}"
+      ADMIN_DB: /app/data/admin.sqlite
+      ADMIN_BOUNDARY_MODE: "${ADMIN_BOUNDARY_MODE:-off}"
+      ADMIN_BOUNDARY_FILE: "${ADMIN_BOUNDARY_FILE:-/app/data/admin-boundaries.geojson}"
+      ADDRESS_DEDUP_MODE: "${ADDRESS_DEDUP_MODE:-off}"
+      GEOCODE_CACHE_MODE: "${GEOCODE_CACHE_MODE:-off}"
+      GEOCODE_CACHE_DB: /app/cache/geocode.sqlite
+      GEOCODE_CACHE_TTL_SECONDS: "${GEOCODE_CACHE_TTL_SECONDS:-86400}"
+      GEOCODE_CACHE_NEGATIVE_TTL_SECONDS: "${GEOCODE_CACHE_NEGATIVE_TTL_SECONDS:-900}"
+      GEOCODE_CACHE_MAX_ENTRIES: "${GEOCODE_CACHE_MAX_ENTRIES:-20000}"
+      GEOCODE_SOURCE_VERSION: "${GEOCODE_SOURCE_VERSION:-}"
+      ADDRESS_PARSER_VERSION: "${ADDRESS_PARSER_VERSION:-}"
       NOMINATIM_URL: http://nominatim:8080
     volumes:
       - ./data:/app/data:ro
+      - geocode-cache:/app/cache
     ports:
       - "127.0.0.1:${DEMO_PORT:-3000}:3000"
     depends_on:
-      # The UI can report not-ready while a long initial OSM import progresses.
-      nominatim:
-        condition: service_started
       geonames-init:
         condition: service_completed_successfully
       wof-init:
+        condition: service_completed_successfully
+      admin-init:
         condition: service_completed_successfully
       address-parser:
         condition: service_healthy
@@ -92,4 +113,5 @@ services:
 
 volumes:
   nominatim-data:
+  geocode-cache:
 

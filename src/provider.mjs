@@ -95,6 +95,7 @@ function reverseParameters(lat, lon, { zoom = 18 } = {}) {
 }
 
 export function createProvider({ mode = 'fixture', baseUrl }) {
+  if (mode === 'off') return { mode, async search() { throw new NominatimError('geocoder_disabled'); }, async status() { return { status: 'disabled' }; } };
   if (mode === 'fixture') {
     return {
       mode,

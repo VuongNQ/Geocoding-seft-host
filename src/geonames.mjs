@@ -63,5 +63,5 @@ export function createObserver(path, enabled = true) {
     }
   }
 
-  return { observe, close: () => db?.close() };
+  return { observe, status: () => ({ mode: enabled ? 'observe' : 'off', status: !enabled ? 'disabled' : db ? 'ready' : 'unavailable', snapshot: snapshot ?? null }), close: () => db?.close() };
 }

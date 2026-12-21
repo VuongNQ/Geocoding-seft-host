@@ -61,7 +61,7 @@ function objectLevel(row) {
 function adminEvidence(row, plan, object) {
   const address = row.address ?? {};
   const parts = (plan.normalized ?? '').split(/,\s*/u).filter(Boolean);
-  const context = adminContextEvidence(parts, address);
+  const context = adminContextEvidence(parts, address, plan);
   // Never match a road, building, postcode or house number as an administrative name.
   const all = fieldsIn(address, adminFields);
   if (['area', 'ward', 'district', 'locality'].includes(object) && row.name) all.push(row.name);

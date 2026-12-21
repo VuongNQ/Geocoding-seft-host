@@ -96,7 +96,7 @@ export function discoverVariants(plan, rawRows) {
   for (const row of rawRows) {
     const address = row?.address;
     if (address?.country_code !== 'vn') continue;
-    const ward = adminContextEvidence(parts, address);
+    const ward = adminContextEvidence(parts, address, plan);
     if (ward.status !== 'compatible') continue;
     // No ward guesses from display names, unrelated streets, or nearby roads.
     const observed = address.road || address.street ||
