@@ -176,7 +176,10 @@ export function candidateFrom(row, kind, plan, variant = {}) {
   const isSameLocality=(requested,actual)=>Boolean(localityName(requested.name)&&
     localityName(requested.name)===localityName(actual)&&
     (!hamletPrefix.test(actual)||clean(actual).match(hamletPrefix)?.[1]===requested.type));
-  const localityMatches=localities.every(l=>literalLocalities.some(v=>isSameLocality(l,v)));
+  const localityMatches=localities.every(l=>[...literalLocalities,row.name??''].some(v=>isSameLocality(l,v)));
+  const localityEvidence=localities.length?evidence(localityMatches?'match':'unknown',
+    localities.map(l=>l.value),[...literalLocalities,row.name].filter(Boolean),
+    localityMatches?'locality_name_and_type_match':'locality_name_or_type_unverified'):null;
   const exactAddress = localityMatches && !coarseQuery && houseMatches && streetMatches && ['address', 'building'].includes(object)
     && alley.status !== 'mismatch' && (expectedAlley?.evidence !== 'explicit' || alleyMatches)
     && administrativeMatch !== false;
@@ -195,7 +198,7 @@ export function candidateFrom(row, kind, plan, variant = {}) {
   else if (['address', 'building', 'alley', 'street'].includes(object) && !detailNameMatch) matchLevel = 'unknown';
   else if (object === 'address') matchLevel = 'building'; // never label a mere object type as an exact input address
 
-  const validation = { house, road, alley, administration };
+  const validation = { house, road, alley, administration, ...(localityEvidence&&{locality:localityEvidence}) };
   const conflict = Object.values(validation).some(item => item.status === 'mismatch');
   return {
     label: row.display_name,
@@ -223,14 +226,30 @@ const precisionOrder = { address: 8, building: 7, alley: 6, street: 5, village: 
 function conflict(candidate, field) {
   return Number(candidate.validation?.[field]?.status === 'mismatch');
 }
+// Rank evidence for the requested detail ahead of broad administrative
+// objects. Review-only hypotheses never outrank independently verified detail.
+function evidenceTier(c) {
+  const admin=c.administrativeMatch===true;
+  if(c.administrativeMatch===false)return 0;
+  if(c.matchLevel==='address'&&c.detailMatches&&admin)return 8;
+  if(c.matchLevel==='village'&&c.detailMatches&&admin)return 7;
+  if(c.matchLevel==='alley'&&c.detailMatches&&admin)return 6;
+  if(c.matchLevel==='address'&&c.detailMatches)return 4;
+  if(c.matchLevel==='street'&&c.streetMatches&&admin)return 5;
+  if(c.matchLevel==='street'&&c.streetMatches)return 4;
+  if(c.detailMatches&&admin)return 3;
+  if(['ward','locality','district','area'].includes(c.matchLevel))return 2;
+  return 1;
+}
 export function compareCandidates(a, b) {
-  return Number(a.administrativeMatch === false) - Number(b.administrativeMatch === false)
-    || conflict(a, 'road') - conflict(b, 'road')
-    || conflict(a, 'alley') - conflict(b, 'alley')
-    || Number(b.detailMatches) - Number(a.detailMatches)
-    || (precisionOrder[b.matchLevel] ?? 0) - (precisionOrder[a.matchLevel] ?? 0)
-    || conflict(a, 'house') - conflict(b, 'house')
-    || Number(b.administrativeMatch === true) - Number(a.administrativeMatch === true)
+  return evidenceTier(b)-evidenceTier(a)
     || Number(Boolean(a.reviewOnly))-Number(Boolean(b.reviewOnly))
-    || Number(b.validation?.administration?.status === 'partial') - Number(a.validation?.administration?.status === 'partial');
+    || Number(a.administrativeMatch===false)-Number(b.administrativeMatch===false)
+    || Number(b.detailMatches)-Number(a.detailMatches)
+    || conflict(a,'road')-conflict(b,'road')
+    || conflict(a,'alley')-conflict(b,'alley')
+    || (precisionOrder[b.matchLevel]??0)-(precisionOrder[a.matchLevel]??0)
+    || conflict(a,'house')-conflict(b,'house')
+    || Number(b.administrativeMatch===true)-Number(a.administrativeMatch===true)
+    || Number(b.validation?.administration?.status==='partial')-Number(a.validation?.administration?.status==='partial');
 }

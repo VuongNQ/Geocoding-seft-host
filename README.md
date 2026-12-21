@@ -613,6 +613,9 @@ Các biến dưới đây nằm trong `.env.example`. Tạo hoặc bổ sung và
 | `ADMIN_BOUNDARY_MODE` | off | off / observe / apply, chỉ áp dụng kết quả GIS khi resolver apply |
 | `ADMIN_BOUNDARY_FILE` | /app/data/admin-boundaries.geojson | file boundary tùy chọn do đơn vị vận hành cung cấp |
 | `ADMIN_SOURCE_DIR` | trống | thư mục offline trong container, chứa đúng hai CSV của revision đã pin |
+| `ADAPTIVE_SEARCH_MODE` | apply | off / apply: bỏ truy vấn cấp đường hoặc khu vực còn lại khi đã có đường khớp địa bàn |
+| `LOCAL_ADDRESS_POINTS_MODE` | off | off / observe: đối chiếu điểm số nhà từ JSONL nội bộ |
+| `LOCAL_ADDRESS_POINTS_FILE` | data/address-points.jsonl | đường dẫn file JSONL; Docker dùng /app/data/address-points.jsonl |
 | `VN_NORMALIZATION_MODE` | apply | off / apply: chuẩn hóa phường/quận số, bỏ dấu gạch đứng riêng, nhận diện chuỗi hành chính từ catalog; sai loại xã/phường/thị trấn chỉ là giả thuyết |
 | `CONTEXT_SEARCH_MODE` | apply | off / apply: truy vấn theo các phường đích khi chia tách (tối đa 4), tìm đường trong quận cũ khi thiếu mapping, thử alias OSM và viewbox mềm từ ranh giới phường đã đối chiếu |
 | `RURAL_SEARCH_MODE` | apply | off / apply: phân tích thôn/ấp/khóm/tổ/khu phố, truy vấn locality có/không tiền tố, tách đường và locality; không nâng cấp độ chính xác từ centroid |
@@ -724,6 +727,20 @@ npm test
 ```
 
 Chạy lại cùng bộ input, tắt cache khi so sánh chất lượng cold giữa các cấu hình. So sánh candidate, needs_review, unresolved, precision, attempts/resultCount, chi phí và thời gian. Mapping exact chỉ xác nhận quan hệ hành chính trong catalog tham khảo, không phản ánh độ chính xác số nhà. Không gửi địa chỉ dân sự / kết quả thực lên Git; dùng fixture giả lập cho unit test.
+
+### Tối ưu sau kiểm thử 36 địa chỉ
+
+Ứng viên được xếp theo bằng chứng khớp số nhà, địa danh, đường và địa bàn. Khi đã có đường khớp địa bàn, chế độ adaptive bỏ các truy vấn cấp rộng còn lại và vẫn thực hiện các truy vấn số nhà. Có thể tắt bằng `ADAPTIVE_SEARCH_MODE=off`. Kết quả API có `searchMetrics` ghi số lần thử và các biến thể đã bỏ. Việc dừng sớm có thể giảm số ứng viên fallback, nên hãy so sánh cả chất lượng lẫn số lượt gọi trên bộ chuẩn.
+
+Tùy chọn đối chiếu điểm số nhà nội bộ dùng file JSONL UTF-8, mỗi dòng là một đối tượng. Ví dụ minh họa cấu trúc
+
+```json
+{"address":"12/5 Đường Mẫu, Phường 1, HCM","lat":10.7,"lon":106.7,"source":"survey-internal","verified":true,"verifiedAt":"2026-12-01"}
+```
+
+Đặt file ở `./data/address-points.jsonl` và bật `LOCAL_ADDRESS_POINTS_MODE=observe`, `LOCAL_ADDRESS_POINTS_FILE=/app/data/address-points.jsonl` trong .env, sau đó chạy `bash scripts/start-stack.sh`. File được đọc khi khởi động demo. Giới hạn 100 MiB, phù hợp tập nhỏ. Bảo vệ file như dữ liệu cá nhân. Chỉ nhập tọa độ đã xác minh và có quyền sử dụng. Trường verified do đơn vị vận hành xác nhận. Tra cứu giữ nguyên dấu, số nhà, dấu gạch chéo và các thành phần địa bàn, chỉ chuẩn hóa chữ hoa và khoảng trắng. Các tọa độ xung đột được trả về với trạng thái ambiguous. `localAddressPoints` là bằng chứng độc lập để duyệt, luôn reviewOnly và routingEligible=false. Để sử dụng cho định tuyến cần quy trình xác minh riêng.
+
+Đo lại cùng bộ địa chỉ với cache off và so sánh adaptive off/apply. Kiểm tra số truy vấn, latency, độ chính xác theo nhãn chuẩn và tỷ lệ tìm được số nhà. Không dùng số lượng candidate làm thước đo độ chính xác.
 
 ### Kiểm tra hiệu quả cache/dedup
 

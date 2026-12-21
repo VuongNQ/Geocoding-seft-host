@@ -9,9 +9,11 @@ import { readConfig } from './config.mjs';
 import { createAdminResolver } from './admin-resolver.mjs';
 import { createAdminBoundary } from './admin-boundary.mjs';
 import { createCache, cachedProvider, createDeduplicator, digest } from './geocode-cache.mjs';
+import { createLocalAddressPoints } from './local-address-points.mjs';
 import { inputKey } from './address-key.mjs';
 
 const config = readConfig();
+const localPoints=createLocalAddressPoints({mode:config.localPoints,path:process.env.LOCAL_ADDRESS_POINTS_FILE??'data/address-points.jsonl'});
 const parser = createAddressParser({ mode:config.parser,url:process.env.LIBPOSTAL_URL,enhanced:config.vnNormalization==='apply',rural:config.ruralSearch==='apply' });
 const observer = createObserver(process.env.GEONAMES_DB ?? 'data/geonames.sqlite',config.geonames!=='off');
 const wofObserver = createWofObserver(process.env.WOF_DB ?? 'data/whosonfirst.sqlite',config.wof!=='off');
@@ -20,8 +22,8 @@ const boundary = createAdminBoundary({mode:config.admin==='off'||config.admin===
 const adminResolver = createAdminResolver({mode:config.admin,path:process.env.ADMIN_DB,boundary,enhanced:config.vnNormalization==='apply'});
 const sourceName=config.provider==='fixture'?'fixture':'nominatim';
 const namespace = (sourceName==='fixture'||config.osmVersion) && (config.parser==='rules'||config.parserVersion)
-  ? digest(['drs-cache-v2', sourceName,config.osmVersion,config.parser,config.parserVersion,config.reverse,
-    config.wofPoint,config.vnNormalization,config.contextSearch,config.ruralSearch,observer.status(),wofObserver.status(),adminResolver.status()]) : null;
+  ? digest(['drs-cache-v3', sourceName,config.osmVersion,config.parser,config.parserVersion,config.reverse,
+    localPoints.status(),config.wofPoint,config.adaptiveSearch,config.vnNormalization,config.contextSearch,config.ruralSearch,observer.status(),wofObserver.status(),adminResolver.status()]) : null;
 const cache=createCache({mode:config.cache,path:process.env.GEOCODE_CACHE_DB??'data/cache/geocode.sqlite',
   ttl:config.ttl,negativeTtl:config.negativeTtl,maxEntries:config.maxEntries,namespace});
 const dedup=createDeduplicator(config.dedup==='exact');
@@ -67,7 +69,7 @@ async function execute(address,key){
   if(hit){metrics.responseHits++;return {...hit,cache:{status:'hit'}};}
   if(provider.mode==='off')throw new NominatimError('geocoder_disabled');
   metrics.executions++;
-  const result=await geocode(address,cached,observer,measuredParser,wofObserver,{reverseMode:config.reverse,wofPointMode:config.wofPoint,adminResolver,vnNormalization:config.vnNormalization,contextSearch:config.contextSearch,ruralSearch:config.ruralSearch});
+  const result=await geocode(address,cached,observer,measuredParser,wofObserver,{reverseMode:config.reverse,wofPointMode:config.wofPoint,adminResolver,localPoints,adaptiveSearch:config.adaptiveSearch,vnNormalization:config.vnNormalization,contextSearch:config.contextSearch,ruralSearch:config.ruralSearch});
   if(cacheable(result))cache.put('response',key,result,result.status!=='candidate');
   return {...result,cache:{status:config.cache==='off'?'disabled':'miss'}};
 }
@@ -84,7 +86,7 @@ const server=createServer(async (request,response)=>{
   }
   if(request.method==='GET'&&path==='/api/health'){
     const health={mode:provider.mode,addressParserMode:parser.mode,reverseValidationMode:config.reverse,
-      wofPointCheckMode:config.wofPoint,vnNormalizationMode:config.vnNormalization,contextSearchMode:config.contextSearch,ruralSearchMode:config.ruralSearch,geonames:observer.status(),whosonfirst:wofObserver.status(),
+      wofPointCheckMode:config.wofPoint,localAddressPoints:localPoints.status(),adaptiveSearchMode:config.adaptiveSearch,vnNormalizationMode:config.vnNormalization,contextSearchMode:config.contextSearch,ruralSearchMode:config.ruralSearch,geonames:observer.status(),whosonfirst:wofObserver.status(),
       administrative:adminResolver.status(),cache:cache.status(),dedup:dedup.status(),metrics};
     if(provider.mode==='off')return send(response,200,{ready:true,...health,geocoderStatus:'disabled',reverseValidationStatus:config.reverse==='off'?'disabled':'disabled_dependency'});
     try{return send(response,200,{ready:true,...health,...await provider.status()});}

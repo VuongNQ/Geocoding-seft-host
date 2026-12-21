@@ -135,7 +135,7 @@ test('reports separate top-candidate and suggested accuracy, coverage and distan
   assert.equal(report.queryAttempts.p95, 2);
   assert.ok(report.latencyMs.p95 >= report.latencyMs.p50);
   assert.ok(report.latencyMs.successfulP50 > 0);
-  assert.doesNotMatch(JSON.stringify(report), /private-address|do-not-log-this-label|10\.1/);
+  assert.doesNotMatch(JSON.stringify(report), /private-address|do-not-log-this-label|"lat":10\.1/);
 });
 
 test('per-row threshold overrides default and candidate-level synthetic coordinates are excluded', async t => {

@@ -18,6 +18,8 @@ export function readConfig(env = process.env) {
     reverse: mode(env, 'REVERSE_VALIDATION_MODE', ['off', 'observe'], 'off'),
     admin: mode(env, 'ADMIN_RESOLVER_MODE', ['off', 'legacy', 'observe', 'apply'], 'legacy'),
     boundary: mode(env, 'ADMIN_BOUNDARY_MODE', ['off', 'observe', 'apply'], 'off'),
+    localPoints: mode(env, 'LOCAL_ADDRESS_POINTS_MODE', ['off', 'observe'], 'off'),
+    adaptiveSearch: mode(env, 'ADAPTIVE_SEARCH_MODE', ['off', 'apply'], 'apply'),
     vnNormalization: mode(env, 'VN_NORMALIZATION_MODE', ['off', 'apply'], 'apply'),
     contextSearch: mode(env, 'CONTEXT_SEARCH_MODE', ['off', 'apply'], 'apply'),
     ruralSearch: mode(env, 'RURAL_SEARCH_MODE', ['off', 'apply'], 'apply'),

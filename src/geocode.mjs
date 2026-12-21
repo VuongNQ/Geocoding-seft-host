@@ -106,12 +106,24 @@ export async function geocode(address, provider, observer, parser = rulesParser,
   const whosonfirst = wofObserver?.observe(plan);
   const candidates = new Map();
   const attempts = [];
+  const skipped = [];
+  const adaptiveSearch=options.adaptiveSearch??'apply';
   let searchStatus = 'complete';
   let searchStopReason = 'variants_exhausted';
 
   for (let i = 0; i < plan.variants.length && i < MAX_QUERY_VARIANTS; i++) {
     const variant = plan.variants[i];
     const current = [...candidates.values()];
+    // Finish all address-level attempts before suppressing coarse retries.
+    // A verified road is useful for review, and never creates a house suggestion.
+    const verifiedStreet=current.some(c=>!c.reviewOnly&&c.administrativeMatch===true&&
+      c.streetMatches&&['street','address','alley'].includes(c.matchLevel));
+    if(adaptiveSearch==='apply'&&verifiedStreet&&['street','alley','area'].includes(variant.scope)&&
+      !['possible_admin_street'].includes(variant.kind)) {
+      skipped.push({kind:variant.kind,reason:'verified_street'});
+      searchStopReason='verified_street';
+      continue;
+    }
     if (variant.kind === 'area_only' && current.some(isMatchingVillage)) {
       searchStopReason = 'matching_village'; continue;
     }
@@ -168,11 +180,13 @@ export async function geocode(address, provider, observer, parser = rulesParser,
     mode: provider.mode,
     normalizedAddress: plan.normalized,
     addressParser: parsed,
+    ...(options.localPoints&&{localAddressPoints:options.localPoints.lookup(address)}),
     queryFeatures:{vnNormalization,contextSearch,ruralSearch},
     administrativeMapping: plan.areas,
     ...(conversion && { administrativeConversion: conversion }),
     searchStatus,
     searchStopReason,
+    searchMetrics:{attempted:attempts.length,skipped:skipped.length,skippedVariants:skipped},
     reverseValidation,
     status: suggested ? 'candidate' : results.length ? 'needs_review' : 'unresolved',
     reason: searchStatus === 'partial' ? 'search_incomplete'
