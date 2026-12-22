@@ -95,3 +95,11 @@ test('WOF observation is independent of Nominatim candidates, including unavaila
       { ...baseline, addressParser: { ...baseline.addressParser, durationMs: 0 } });
   }
 });
+
+test('WOF ignores street details with place-like names but keeps locality evidence',async t=>{
+  const {observer}=await fixture(t);
+  const plan=queryPlan('Tân Phú, Hồ Chí Minh');
+  const parsed={detailIndexes:[0]};
+  assert.equal(observer.observe({...plan,parsed}).term,'Hồ Chí Minh');
+  assert.equal(observer.observe({...plan,parsed:{...parsed,localities:[{index:0}]}}).term,'Tân Phú');
+});

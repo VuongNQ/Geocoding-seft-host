@@ -11,6 +11,7 @@ export function positiveInt(env, name, fallback, max) {
 export function readConfig(env = process.env) {
   return {
     provider: mode(env, 'GEOCODER_MODE', ['fixture', 'nominatim', 'off'], 'fixture'),
+    libpostalPolicy: mode(env, 'LIBPOSTAL_POLICY', ['conditional', 'always'], 'conditional'),
     parser: mode(env, 'ADDRESS_PARSER_MODE', ['rules', 'hybrid'], 'rules'),
     geonames: mode(env, 'GEONAMES_MODE', ['off', 'observe'], 'observe'),
     wof: mode(env, 'WOF_MODE', ['off', 'observe'], 'observe'),

@@ -61,7 +61,22 @@ export function createAdminResolver({mode='legacy',path='data/admin.sqlite',boun
   }
   const status=()=>({mode,status:mode==='off'?'disabled':mode==='legacy'?'ready':db?'ready':'unavailable',snapshot:snapshot??null,
     ...(db&&{wards:wards.length,mappings:rows.length}),boundary:boundary?.status()??{mode:'off',status:'disabled'}});
-  function convert(parts,{direction='auto',sourceDate,targetDate,point}={}){
+  function lookup(parts) {
+    const provinceKey = folded(name(parts.at(-1)));
+    const oldRows = oldByProvince.get(provinceKey) ?? [];
+    const modernRows = wardByProvince.get(provinceKey) ?? [];
+    const provinceRows=oldRows.filter(r=>r.old_code&&r.old_district&&r.old_province);
+    const matchesOld=(r,relaxedWard=false)=>matchChain(parts,[r.old_ward,r.old_district,r.old_province],{enhanced,relaxedWard}) ||
+      (r.old_alias&&matchChain(parts,[r.old_alias,r.old_district,r.old_province],{enhanced,relaxedWard}));
+    const strictMatches=provinceRows.filter(r=>matchesOld(r));
+    const relaxed=enhanced&&!strictMatches.length ? provinceRows.filter(r=>matchesOld(r,true)) : [];
+    const oldMatches=strictMatches.length?strictMatches:relaxed;
+    // Explicit old-district context must not be silently interpreted as detail.
+    const currentMatches=modernRows.filter(w=>matchChain(parts,[w.name,w.province],{enhanced}) &&
+      !/^(quận|huyện|thị xã|thành phố|phường|xã|thị trấn|đặc khu)\s+/iu.test(parts.at(-3)??''));
+    return {oldRows, modernRows, strictMatches, relaxed, oldMatches, currentMatches};
+  }
+  function convert(parts,{direction='auto',sourceDate,targetDate,point}={}, matches){
     if(mode==='off')return {status:'disabled',candidates:[]};
     if(mode==='legacy'){
       if(direction==='new_to_old'||sourceDate||targetDate)return {status:'unresolved',reason:'legacy_snapshot_only',candidates:[]};
@@ -69,15 +84,7 @@ export function createAdminResolver({mode='legacy',path='data/admin.sqlite',boun
     }
     if(!db)return {status:'unresolved',reason:'catalog_unavailable',candidates:[]};
     const legacyDate='2025-06-30', currentDate=snapshot.date;
-    const provinceRows=(oldByProvince.get(folded(name(parts.at(-1))))??[]).filter(r=>r.old_code&&r.old_district&&r.old_province);
-    const matchesOld=(r,relaxedWard=false)=>matchChain(parts,[r.old_ward,r.old_district,r.old_province],{enhanced,relaxedWard}) ||
-      (r.old_alias&&matchChain(parts,[r.old_alias,r.old_district,r.old_province],{enhanced,relaxedWard}));
-    const strictMatches=provinceRows.filter(r=>matchesOld(r));
-    const relaxed=enhanced&&!strictMatches.length ? provinceRows.filter(r=>matchesOld(r,true)) : [];
-    const oldMatches=strictMatches.length?strictMatches:relaxed;
-    // Explicit old-district context must not be silently interpreted as detail.
-    const currentMatches=(wardByProvince.get(folded(name(parts.at(-1))))??[]).filter(w=>matchChain(parts,[w.name,w.province],{enhanced}) &&
-      !/^(quận|huyện|thị xã|thành phố|phường|xã|thị trấn|đặc khu)\s+/iu.test(parts.at(-3)??''));
+    const {strictMatches, relaxed, oldMatches, currentMatches} = matches ?? lookup(parts);
     const oldCodes=[...new Set(oldMatches.map(r=>r.old_code))];
     const inferred=sourceDate===legacyDate?'old_to_new':sourceDate===currentDate?'new_to_old':oldCodes.length?'old_to_new':currentMatches.length?'new_to_old':null;
     const dir=direction==='auto'?inferred:direction;
@@ -115,34 +122,38 @@ export function createAdminResolver({mode='legacy',path='data/admin.sqlite',boun
     if(!candidates.length)return {...result,status:'unresolved',reason:'legacy_relation_not_found'};
     return resolveBoundary({...result,status:'ambiguous',reason:'multiple_or_partial_relations'},point,boundary);
   }
-  function current(parts) {
-    if(!db||parts.length<2||! /^(phường|xã|đặc khu)\s+/iu.test(parts.at(-2)))return null;
-    if(/^(quận|huyện|thị xã|thành phố|phường|xã|thị trấn|đặc khu)\s+/iu.test(parts.at(-3)??''))return null;
-    const matches=(wardByProvince.get(folded(name(parts.at(-1))))??[]).filter(w=>matchChain(parts,[w.name,w.province],{enhanced}));
+  function current(parts, found) {
+    if (!db || parts.length < 2 || !/^(phường|xã|đặc khu)\s+/iu.test(parts.at(-2))) return null;
+    const matches = (found ?? lookup(parts)).currentMatches;
     if(matches.length!==1)return null;
     const w=matches[0],chain=[w.name,w.province];
     return {status:'current',sourceDate:snapshot.date,snapshot,candidates:[{code:w.code,chain,resolution:w.resolution}],
       mapping:{former:parts.slice(-2),current:chain,source:{catalog:snapshot.sha256,reference:true}}};
   }
-  function recognizeContext(parts) {
+  function recognizeContext(parts, found) {
     if(!db||!enhanced||parts.length<2)return null;
     const province=parts.at(-1);
-    const old=(oldByProvince.get(folded(name(province)))??[]).filter(r=>sameName(province,r.old_province,{enhanced}));
-    const modern=(wardByProvince.get(folded(name(province)))??[]).filter(w=>sameName(province,w.province,{enhanced}));
-    const matching=old.filter(r=>r.old_code&&r.old_district&&
-      (matchChain(parts,[r.old_ward,r.old_district,r.old_province],{enhanced})||
-       (r.old_alias&&matchChain(parts,[r.old_alias,r.old_district,r.old_province],{enhanced}))));
-    const districts=unique(old.filter(r=>r.old_district&&sameName(parts.at(-2),r.old_district,{enhanced})),r=>lower(r.old_district));
-    const current=modern.filter(w=>matchChain(parts,[w.name,w.province],{enhanced}));
+    const {oldRows, modernRows, strictMatches: matching, currentMatches: current} = found ?? lookup(parts);
     // Exact full chain with a unique source code; splitting the target does not change the source.
     if(new Set(matching.map(r=>r.old_code)).size===1)return {chain:[matching[0].old_ward,matching[0].old_district,matching[0].old_province],levels:['ward','district','city']};
+    const old=oldRows.filter(r=>sameName(province,r.old_province,{enhanced}));
+    const modern=modernRows.filter(w=>sameName(province,w.province,{enhanced}));
+    const districts=unique(old.filter(r=>r.old_district&&sameName(parts.at(-2),r.old_district,{enhanced})),r=>lower(r.old_district));
     if(districts.length===1)return {chain:[districts[0].old_district,districts[0].old_province],levels:['district','city']};
-    if(current.length===1&&!/^(quận|huyện|thị xã|thành phố|phường|xã|thị trấn|đặc khu)\s+/iu.test(parts.at(-3)??''))return {chain:[current[0].name,current[0].province],levels:['ward','city']};
+    if(current.length===1)return {chain:[current[0].name,current[0].province],levels:['ward','city']};
     const provinces=unique([...old.map(r=>r.old_province),...modern.map(w=>w.province)],v=>folded(name(v)));
     if(provinces.length===1)return {chain:provinces,levels:['city']};
     return null;
   }
-  return {mode,status,convert,current,recognizeContext,close:()=>db?.close()};
+  // Keep matched rows local to this request. No cache of customer addresses.
+  function resolve(parts, {includeContext = true} = {}) {
+    const matches = db ? lookup(parts) : null;
+    const context = mode === 'apply' && includeContext ? recognizeContext(parts, matches) : null;
+    let conversion = convert(parts, {direction: 'old_to_new'}, matches);
+    if (conversion.reason === 'legacy_chain_not_found') conversion = current(parts, matches) ?? conversion;
+    return {context, conversion};
+  }
+  return {mode,status,convert,current,recognizeContext,resolve,close:()=>db?.close()};
 }
 function resolveBoundary(result,point,boundary){
   if(!boundary||!point||result.sourceCodes.length!==1||result.candidates.some(c=>!c.code||c.chain.length!==(result.direction==='old_to_new'?2:3)))return result;

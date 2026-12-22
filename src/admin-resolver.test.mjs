@@ -26,6 +26,19 @@ test('catalog resolves whole relations conservatively and never guesses splits o
   try {
     assert.equal(resolver.status().status,'ready');
     const old=['Phường 1','Quận mẫu','Hồ Chí Minh'];
+    for (const parts of [old, ['Phường 2', 'Quận mẫu', 'Hồ Chí Minh'],
+      ['12 đường mẫu', 'Phường A', 'Hồ Chí Minh'], ['Quận mẫu', 'Hồ Chí Minh'],
+      ['Xã 1', 'Quận mẫu', 'Hồ Chí Minh'], ['Huyện khác', 'Phường A', 'Hồ Chí Minh']]) {
+      const resolved = resolver.resolve(parts);
+      const converted = resolver.convert(parts, {direction: 'old_to_new'});
+      const expected = converted.reason === 'legacy_chain_not_found' ? resolver.current(parts) ?? converted : converted;
+      assert.deepEqual(resolved.conversion, expected);
+      assert.deepEqual(resolved.context, resolver.recognizeContext(parts));
+    }
+    assert.equal(resolver.resolve(old, {includeContext:false}).context, null);
+    assert.equal(resolver.resolve(old).conversion.status, 'exact');
+    assert.equal(resolver.resolve(['Phường A', 'Hồ Chí Minh']).conversion.status, 'current');
+    assert.equal(resolver.resolve(['Phường 2', 'Quận mẫu', 'Hồ Chí Minh']).conversion.status, 'ambiguous');
     assert.equal(resolver.convert(old).status,'exact');
     assert.equal(resolver.convert(old,{sourceDate:'2020-01-01'}).status,'unresolved');
     const split=resolver.convert(['Phường 2','Quận mẫu','Hồ Chí Minh']);

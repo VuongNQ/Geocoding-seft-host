@@ -1,8 +1,8 @@
 import { hamletPrefix, localityName, normalizeAdminNumber, expandAdminPrefix } from './vietnam-address.mjs';
-import { inferAlley, parseAlleyRoad } from './address-parser.mjs';
+import { parsedAlley, parseAlleyRoad } from './address-parser.mjs';
 import { adminContextEvidence } from './admin-mapping.mjs';
 
-const adminPrefix = /^(thị xã|thị trấn|thành phố|tỉnh|huyện|quận|phường|xã)\s+/iu;
+const adminPrefix = /^(thị xã|thị trấn|thành phố|tỉnh|huyện|quận|phường|xã|đặc khu)\s+/iu;
 const villagePrefix = /^(thôn|ấp|làng|khu phố|xóm|bản|khóm|tổ(?: dân phố)?)\s+/iu;
 const clean = (value) => String(value ?? '').normalize('NFC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('vi');
 function nameKey(value) {
@@ -17,7 +17,7 @@ const cityFields = ['city', 'state', 'province', 'region'];
 const districtFields = ['district', 'county', 'city_district'];
 const wardFields = ['ward', 'suburb', 'quarter', 'borough', 'municipality', 'town', 'village'];
 const adminFields = [...cityFields, ...districtFields, ...wardFields, 'neighbourhood'];
-const isWard = (value) => /^(phường|xã|thị trấn)\s+/iu.test(clean(value));
+const isWard = (value) => /^(phường|xã|thị trấn|đặc khu)\s+/iu.test(clean(value));
 const isDistrict = (value) => /^(quận|huyện|thị xã)\s+/iu.test(clean(value));
 const isCity = (value) => /^(tỉnh|thành phố)\s+/iu.test(clean(value));
 const fieldsIn = (address, fields) => [...new Set(fields.map(key => address?.[key]).filter(value => typeof value === 'string' && value.trim()))];
@@ -64,7 +64,7 @@ function objectLevel(row) {
 
 function adminEvidence(row, plan, object) {
   const address = row.address ?? {};
-  const parts = (plan.normalized ?? '').split(/,\s*/u).filter(Boolean);
+  const parts = plan.parts ?? (plan.normalized ?? '').split(/,\s*/u).filter(Boolean);
   const context = adminContextEvidence(parts, address, plan);
   // Never match a road, building, postcode or house number as an administrative name.
   const all = fieldsIn(address, adminFields);
@@ -134,7 +134,7 @@ export function candidateFrom(row, kind, plan, variant = {}) {
 
   const object = objectLevel(row);
   const parsed = plan.parsed?.components ?? {};
-  const expectedAlley = plan.parsed?.alley ?? inferAlley(parsed);
+  const expectedAlley = parsedAlley(plan.parsed);
   // Only a road object may use its own name as street evidence. A building
   // named after a street is not evidence that it actually sits on that road.
   const actualRoad = row.address?.road ?? (['street', 'alley'].includes(object) ? row.name : null);

@@ -2,9 +2,9 @@ import { DatabaseSync } from 'node:sqlite';
 
 export function key(value) {
   const exact = value.normalize('NFC').toLowerCase().trim().replace(/\s+/gu, ' ')
-    .replace(/^(thành phố|thị xã|thị trấn|khu phố|phường|huyện|quận|tỉnh|xã|thôn|ấp|làng|bản|xóm)\s+/u, '');
+    .replace(/^(thành phố|thị xã|thị trấn|đặc khu|khu phố|phường|huyện|quận|tỉnh|xã|thôn|ấp|làng|bản|xóm)\s+/u, '');
   const folded = exact.normalize('NFD').replace(/\p{Mn}/gu, '').replaceAll('đ', 'd')
-    .replace(/^(thanh pho|thi xa|thi tran|khu pho|phuong|huyen|quan|tinh|xa|thon|ap|lang|ban|xom)\s+/u, '');
+    .replace(/^(thanh pho|thi xa|thi tran|dac khu|khu pho|phuong|huyen|quan|tinh|xa|thon|ap|lang|ban|xom)\s+/u, '');
   return { exact, folded };
 }
 
@@ -32,7 +32,7 @@ export function createObserver(path, enabled = true) {
     if (!enabled) return { ...empty, mode: 'off', status: 'disabled' };
     if (!db) return { ...empty, status: 'unavailable' };
     try {
-      const parts = plan.normalized.split(', ').filter(Boolean);
+      const parts = plan.parts ?? plan.normalized.split(', ').filter(Boolean);
       for (const [index, term] of parts.entries()) {
         if (plan.parsed?.detailIndexes.includes(index)) continue;
         const search = key(term);

@@ -63,6 +63,7 @@ services:
     build: .
     environment:
       ADDRESS_PARSER_MODE: "${ADDRESS_PARSER_MODE:-rules}"
+      LIBPOSTAL_POLICY: "${LIBPOSTAL_POLICY:-conditional}"
       LIBPOSTAL_URL: http://address-parser:8081
       GEONAMES_MODE: "${GEONAMES_MODE:-observe}"
       GEONAMES_DB: /app/data/geonames.sqlite

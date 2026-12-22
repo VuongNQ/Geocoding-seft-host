@@ -48,8 +48,11 @@ export function createWofObserver(path, enabled = true) {
     if (base.status !== 'ready') return base;
     const empty = { ...base, status: 'no_match' };
     try {
-      const parts = plan.normalized.split(', ').filter(Boolean);
+      const parts = plan.parts ?? plan.normalized.split(', ').filter(Boolean);
       for (const [index, term] of parts.entries()) {
+        // WOF indexes places, not house/street details. Keep embedded hamlets.
+        if (plan.parsed?.detailIndexes?.includes(index) &&
+            !plan.parsed.localities?.some(l => l.index === index)) continue;
         const search = key(term);
         const rows = lookup.all(search.exact, search.folded);
         if (!rows.length) continue;

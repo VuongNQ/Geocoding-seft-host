@@ -1,7 +1,7 @@
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { createProvider, NominatimError } from './provider.mjs';
-import { geocode, queryPlan } from './geocode.mjs';
+import { geocode, normalizeAddress } from './geocode.mjs';
 import { createAddressParser } from './address-parser.mjs';
 import { createObserver } from './geonames.mjs';
 import { createWofObserver } from './whosonfirst.mjs';
@@ -18,7 +18,10 @@ const config = readConfig();
 const confirmations=createAddressConfirmations({mode:config.addressConfirmation,providerMode:config.provider,
   token:process.env.ADDRESS_CONFIRMATION_TOKEN,path:process.env.ADDRESS_CONFIRMATION_DB??'data/cache/address-confirmations.sqlite'});
 const localPoints=createLocalAddressPoints({mode:config.localPoints,path:process.env.LOCAL_ADDRESS_POINTS_FILE??'data/address-points.jsonl'});
-const parser = createAddressParser({ mode:config.parser,url:process.env.LIBPOSTAL_URL,enhanced:config.vnNormalization==='apply',rural:config.ruralSearch==='apply' });
+const metrics={requests:0,executions:0,responseHits:0,searchCalls:0,reverseCalls:0,parserCalls:0,libpostalCalls:0,libpostalSkipped:0};
+const parser = createAddressParser({ mode:config.parser,policy:config.libpostalPolicy,
+  fetcher: (...args) => { metrics.libpostalCalls++; return fetch(...args); },
+  url:process.env.LIBPOSTAL_URL,enhanced:config.vnNormalization==='apply',rural:config.ruralSearch==='apply' });
 const observer = createObserver(process.env.GEONAMES_DB ?? 'data/geonames.sqlite',config.geonames!=='off');
 const wofObserver = createWofObserver(process.env.WOF_DB ?? 'data/whosonfirst.sqlite',config.wof!=='off');
 const provider = createProvider({ mode:config.provider,baseUrl:process.env.NOMINATIM_URL });
@@ -26,15 +29,19 @@ const boundary = createAdminBoundary({mode:config.admin==='off'||config.admin===
 const adminResolver = createAdminResolver({mode:config.admin,path:process.env.ADMIN_DB,boundary,enhanced:config.vnNormalization==='apply'});
 const sourceName=config.provider==='fixture'?'fixture':'nominatim';
 const namespace = (sourceName==='fixture'||config.osmVersion) && (config.parser==='rules'||config.parserVersion)
-  ? digest(['drs-cache-v4', sourceName,config.osmVersion,config.parser,config.parserVersion,config.reverse,
+  ? digest(['drs-cache-v5', config.libpostalPolicy,sourceName,config.osmVersion,config.parser,config.parserVersion,config.reverse,
     localPoints.status(),config.confidenceScoring,config.confidenceMinScore,config.confidenceMinMargin,config.wofPoint,config.adaptiveSearch,config.vnNormalization,config.contextSearch,config.ruralSearch,observer.status(),wofObserver.status(),adminResolver.status()]) : null;
 const cache=createCache({mode:config.cache,path:process.env.GEOCODE_CACHE_DB??'data/cache/geocode.sqlite',
   ttl:config.ttl,negativeTtl:config.negativeTtl,maxEntries:config.maxEntries,namespace});
 const dedup=createDeduplicator(config.dedup==='exact');
-const metrics={requests:0,executions:0,responseHits:0,searchCalls:0,reverseCalls:0,parserCalls:0};
 const measured={...provider,async search(...args){metrics.searchCalls++;return provider.search(...args);}};
 if(provider.reverse)measured.reverse=async (...args)=>{metrics.reverseCalls++;return provider.reverse(...args);};
-const measuredParser={...parser,async parse(...args){metrics.parserCalls++;return parser.parse(...args);}};
+const measuredParser = {...parser, async parse(...args) {
+  metrics.parserCalls++;
+  const parsed = await parser.parse(...args);
+  if (parsed.modelStatus === 'skipped') metrics.libpostalSkipped++;
+  return parsed;
+}};
 const cached=cachedProvider(measured,cache);
 const assets = new Map(await Promise.all([
   ['/', 'index.html', 'text/html'],
@@ -90,7 +97,7 @@ const server=createServer(async (request,response)=>{
     return response.end(asset.data);
   }
   if(request.method==='GET'&&path==='/api/health'){
-    const health={mode:provider.mode,addressParserMode:parser.mode,reverseValidationMode:config.reverse,
+    const health={mode:provider.mode,addressParserMode:parser.mode,libpostalPolicy:config.libpostalPolicy,reverseValidationMode:config.reverse,
       wofPointCheckMode:config.wofPoint,confidenceScoringMode:config.confidenceScoring,confidenceMinScore:config.confidenceMinScore,
       confidenceMinMargin:config.confidenceMinMargin,addressConfirmation:confirmations.status(),localAddressPoints:localPoints.status(),adaptiveSearchMode:config.adaptiveSearch,vnNormalizationMode:config.vnNormalization,contextSearchMode:config.contextSearch,ruralSearchMode:config.ruralSearch,geonames:observer.status(),whosonfirst:wofObserver.status(),
       administrative:adminResolver.status(),cache:cache.status(),dedup:dedup.status(),metrics};
@@ -118,7 +125,7 @@ const server=createServer(async (request,response)=>{
       if(data.direction!==undefined&&!['auto','old_to_new','new_to_old'].includes(data.direction) ||
         [data.sourceDate,data.targetDate].some(v=>v!==undefined&&(typeof v!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(v))))
         return send(response,400,{error:'invalid_conversion_options'});
-      const {parts}=queryPlan(address,{adminMode:'off',vnNormalization:config.vnNormalization,ruralSearch:config.ruralSearch});
+      const {parts}=normalizeAddress(address,{vnNormalization:config.vnNormalization,ruralSearch:config.ruralSearch});
       const result=adminResolver.convert(parts,{direction:data.direction,sourceDate:data.sourceDate,targetDate:data.targetDate,point:data.point});
       const selected=result.selected??(result.status==='exact'?result.candidates[0]:null);
       const convertedAddress=selected?[...parts.slice(0,-result.sourceChain.length),...selected.chain].join(', '):null;
