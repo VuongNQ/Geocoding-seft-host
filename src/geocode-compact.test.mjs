@@ -37,6 +37,7 @@ test('compact output keeps raw input, full detail, updated suffix, and only the 
     matchLevel: 'address',
     coordinateKind: 'osm_representative',
     status: 'candidate',
+    reviewCandidate: null,
     reason: 'single_verified_candidate',
     routingEligible: false,
   });
@@ -66,7 +67,7 @@ test('current, legacy, ambiguous, unresolved, observe and disabled administrativ
   assert.equal(compactGeocodeResponse(raw, { ...full, administrativeMapping: null }, { adminMode: 'apply' }).updatedAddress, null);
 });
 
-test('does not choose top score or emit coordinates when scoring did not select', () => {
+test('does not promote review coordinates to selected coordinates when scoring did not select', () => {
   for (const reason of ['ambiguous_score_margin', 'below_min_score', 'no_verified_detail']) {
     const response = compactGeocodeResponse(raw, { ...full, status: 'needs_review', suggested: null,
       selection: { mode: 'apply', reason } });
@@ -91,6 +92,37 @@ test('does not choose top score or emit coordinates when scoring did not select'
     selection: { mode: 'apply', reason: 'no_candidate' } });
   assert.equal(unresolved.status, 'unresolved');
   assert.equal(unresolved.lat, null);
+});
+
+test('needs_review exposes the scoring top reference without selecting it', () => {
+  const top = { label: 'Đường Mẫu, Phường Mẫu', lat: 10.3, lon: 106.3, score: 78, matchLevel: 'street' };
+  const response = compactGeocodeResponse(raw, {
+    ...full, status: 'needs_review', suggested: null,
+    selection: { mode: 'apply', reason: 'below_min_score', top },
+  });
+  assert.deepEqual(response.reviewCandidate, {
+    address: top.label, lat: top.lat, lon: top.lon, confidenceScore: 78,
+    matchLevel: 'street', coordinateKind: 'osm_representative', routingEligible: false,
+  });
+  assert.equal(response.status, 'needs_review');
+  assert.equal(response.lat, null);
+  assert.equal(response.lon, null);
+  assert.equal(response.confidenceScore, null);
+  assert.equal(response.routingEligible, false);
+});
+
+test('review fallback respects existing ranking, missing scores and valid coordinates', () => {
+  const first = { label: 'Phường Mẫu', lat: 10.4, lon: 106.4, matchLevel: 'ward' };
+  const result = { ...full, status: 'needs_review', suggested: null, selection: undefined,
+    searchStatus: 'partial', candidates: [{ ...first, lat: 95 }, first, selected] };
+  const response = compactGeocodeResponse(raw, result);
+  assert.equal(response.reviewCandidate.address, first.label);
+  assert.equal(response.reviewCandidate.lat, first.lat);
+  assert.equal(response.reviewCandidate.confidenceScore, null);
+  assert.equal(response.lat, null);
+  assert.equal(response.routingEligible, false);
+  assert.equal(compactGeocodeResponse(raw, { ...result, candidates: [] }).reviewCandidate, null);
+  assert.equal(compactGeocodeResponse(raw, { ...result, status: 'unresolved' }).reviewCandidate, null);
 });
 
 test('HTTP compact endpoint shares the full endpoint cache and returns the original request string', { timeout: 10000 }, async t => {
@@ -175,8 +207,24 @@ test('HTTP compact endpoint shares the full endpoint cache and returns the origi
   assert.equal(ambiguous.administrativeStatus, 'ambiguous');
   assert.equal(ambiguous.updatedAddress, null);
   assert.equal(ambiguous.lat, null);
+  const reviewAddress = 'Phường Bồng Sơn, Gia Lai';
+  const reviewFull = await (await post('/api/geocode', reviewAddress)).json();
+  assert.equal(reviewFull.status, 'needs_review');
+  const reviewBefore = await getHealth();
+  const review = await (await post('/api/geocode/compact', reviewAddress)).json();
+  assert.equal(review.status, 'needs_review');
+  assert.equal(review.lat, null);
+  assert.equal(review.lon, null);
+  assert.equal(review.reviewCandidate.address, reviewFull.selection.top.label);
+  assert.equal(review.reviewCandidate.lat, reviewFull.selection.top.lat);
+  assert.equal(review.reviewCandidate.lon, reviewFull.selection.top.lon);
+  assert.equal(review.reviewCandidate.confidenceScore, reviewFull.selection.top.score);
+  assert.equal(review.reviewCandidate.coordinateKind, 'synthetic');
+  assert.equal(review.reviewCandidate.routingEligible, false);
+  assert.equal((await getHealth()).metrics.searchCalls, reviewBefore.metrics.searchCalls);
   const noMatch = await (await post('/api/geocode/compact', 'Địa danh thử nghiệm chưa có, Việt Nam')).json();
   assert.equal(noMatch.status, 'unresolved');
   assert.equal(noMatch.lat, null);
+  assert.equal(noMatch.reviewCandidate, null);
   assert.equal((await post('/api/geocode/compact', '')).status, 400);
 });
