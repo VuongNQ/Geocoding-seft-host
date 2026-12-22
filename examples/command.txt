@@ -1,0 +1,20 @@
+API_URL="http://127.0.0.1:3000"                                                              
+INPUT="addresses-input.csv"                
+OUTPUT="geocoding-results.json"              
+
+tail -n +2 "$INPUT" | while IFS=, read -r id address; do
+  address=$(printf '%s' "$address" | tr -d '\r')                       
+  address="${address#\"}"
+  address="${address%\"}"
+
+  echo "Processing ID: $id" >&2                                      
+
+  jq -n --arg address "$address" '{address: $address}' |
+    curl -sS --max-time 120 \            
+      -X POST "$API_URL/api/geocode" \           
+      -H 'Content-Type: application/json' \                       
+      --data-binary @- |
+    jq -c --arg id "$id" --arg address "$address" \            
+      '{id: $id, input: $address, result: .}'                          
+      
+done | jq -s '.' > "$OUTPUT"                                           

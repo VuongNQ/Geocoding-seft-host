@@ -1,0 +1,38 @@
+export function mode(env, name, values, fallback) {
+  const value = env[name] ?? fallback;
+  if (!values.includes(value)) throw new Error('Invalid ' + name + ': ' + value);
+  return value;
+}
+export function positiveInt(env, name, fallback, max) {
+  const value = Number(env[name] ?? fallback);
+  if (!Number.isSafeInteger(value) || value < 1 || value > max) throw new Error('Invalid ' + name);
+  return value;
+}
+export function readConfig(env = process.env) {
+  return {
+    provider: mode(env, 'GEOCODER_MODE', ['fixture', 'nominatim', 'off'], 'fixture'),
+    parser: mode(env, 'ADDRESS_PARSER_MODE', ['rules', 'hybrid'], 'rules'),
+    geonames: mode(env, 'GEONAMES_MODE', ['off', 'observe'], 'observe'),
+    wof: mode(env, 'WOF_MODE', ['off', 'observe'], 'observe'),
+    wofPoint: mode(env, 'WOF_POINT_CHECK_MODE', ['off', 'observe'], env.WOF_INCLUDE_BOUNDARIES === 'false' ? 'off' : 'observe'),
+    reverse: mode(env, 'REVERSE_VALIDATION_MODE', ['off', 'observe'], 'off'),
+    admin: mode(env, 'ADMIN_RESOLVER_MODE', ['off', 'legacy', 'observe', 'apply'], 'legacy'),
+    boundary: mode(env, 'ADMIN_BOUNDARY_MODE', ['off', 'observe', 'apply'], 'off'),
+    confidenceScoring: mode(env, 'CONFIDENCE_SCORING_MODE', ['off', 'apply'], 'apply'),
+    confidenceMinScore: positiveInt(env, 'CONFIDENCE_MIN_SCORE', 80, 100),
+    confidenceMinMargin: positiveInt(env, 'CONFIDENCE_MIN_MARGIN', 10, 100),
+    addressConfirmation: mode(env, 'ADDRESS_CONFIRMATION_MODE', ['off', 'apply'], 'off'),
+    localPoints: mode(env, 'LOCAL_ADDRESS_POINTS_MODE', ['off', 'observe'], 'off'),
+    adaptiveSearch: mode(env, 'ADAPTIVE_SEARCH_MODE', ['off', 'apply'], 'apply'),
+    vnNormalization: mode(env, 'VN_NORMALIZATION_MODE', ['off', 'apply'], 'apply'),
+    contextSearch: mode(env, 'CONTEXT_SEARCH_MODE', ['off', 'apply'], 'apply'),
+    ruralSearch: mode(env, 'RURAL_SEARCH_MODE', ['off', 'apply'], 'apply'),
+    dedup: mode(env, 'ADDRESS_DEDUP_MODE', ['off', 'exact'], 'off'),
+    cache: mode(env, 'GEOCODE_CACHE_MODE', ['off', 'read_only', 'read_write'], 'off'),
+    ttl: positiveInt(env, 'GEOCODE_CACHE_TTL_SECONDS', 86400, 31536000),
+    negativeTtl: positiveInt(env, 'GEOCODE_CACHE_NEGATIVE_TTL_SECONDS', 900, 86400),
+    maxEntries: positiveInt(env, 'GEOCODE_CACHE_MAX_ENTRIES', 20000, 200000),
+    osmVersion: env.GEOCODE_SOURCE_VERSION?.trim() || '',
+    parserVersion: env.ADDRESS_PARSER_VERSION?.trim() || '',
+  };
+}

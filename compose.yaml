@@ -1,10 +1,21 @@
+# Shared image for independent, one-shot SQLite initialization jobs.
+x-data-init: &data-init
+  build:
+    context: .
+    dockerfile: Dockerfile.data
+  user: "${DATA_INIT_USER:-0:0}"
+  init: true
+  restart: "no"
+  volumes:
+    - ./data:/app/data
+
 services:
   nominatim:
     image: "${NOMINATIM_IMAGE:-mediagis/nominatim:5.3}"
     shm_size: 1g
     environment:
       PBF_URL: "${PBF_URL:-https://download.geofabrik.de/asia/vietnam-latest.osm.pbf}"
-      NOMINATIM_PASSWORD: "${NOMINATIM_PASSWORD:?Set NOMINATIM_PASSWORD in .env}"
+      NOMINATIM_PASSWORD: "${NOMINATIM_PASSWORD:-}"
       REPLICATION_URL: https://download.geofabrik.de/asia/vietnam/updates/
       UPDATE_MODE: "${UPDATE_MODE:-none}"
       REPLICATION_UPDATE_INTERVAL: "86400"
@@ -25,21 +36,94 @@ services:
       retries: 3
       start_period: 30m
 
+  geonames-init:
+    <<: *data-init
+    entrypoint: ["node", "scripts/init-data.mjs", "geonames"]
+    command: []
+    environment:
+      GEONAMES_MODE: "${GEONAMES_MODE:-observe}"
+
+  wof-init:
+    <<: *data-init
+    entrypoint: ["node", "scripts/init-data.mjs", "wof"]
+    command: []
+    environment:
+      WOF_MODE: "${WOF_MODE:-observe}"
+      WOF_INCLUDE_BOUNDARIES: "${WOF_INCLUDE_BOUNDARIES:-true}"
+
+  admin-init:
+    <<: *data-init
+    entrypoint: ["node", "scripts/import-admin.mjs"]
+    command: []
+    environment:
+      ADMIN_RESOLVER_MODE: "${ADMIN_RESOLVER_MODE:-legacy}"
+      ADMIN_SOURCE_DIR: "${ADMIN_SOURCE_DIR:-}"
+
   demo:
     build: .
     environment:
+      ADDRESS_PARSER_MODE: "${ADDRESS_PARSER_MODE:-rules}"
+      LIBPOSTAL_URL: http://address-parser:8081
       GEONAMES_MODE: "${GEONAMES_MODE:-observe}"
       GEONAMES_DB: /app/data/geonames.sqlite
+      REVERSE_VALIDATION_MODE: "${REVERSE_VALIDATION_MODE:-off}"
       WOF_MODE: "${WOF_MODE:-observe}"
       WOF_DB: /app/data/whosonfirst.sqlite
-      GEOCODER_MODE: nominatim
+      GEOCODER_MODE: "${GEOCODER_MODE:-nominatim}"
+      WOF_POINT_CHECK_MODE: "${WOF_POINT_CHECK_MODE:-observe}"
+      ADMIN_RESOLVER_MODE: "${ADMIN_RESOLVER_MODE:-legacy}"
+      ADMIN_DB: /app/data/admin.sqlite
+      ADMIN_BOUNDARY_MODE: "${ADMIN_BOUNDARY_MODE:-off}"
+      ADMIN_BOUNDARY_FILE: "${ADMIN_BOUNDARY_FILE:-/app/data/admin-boundaries.geojson}"
+      LOCAL_ADDRESS_POINTS_MODE: "${LOCAL_ADDRESS_POINTS_MODE:-off}"
+      LOCAL_ADDRESS_POINTS_FILE: "${LOCAL_ADDRESS_POINTS_FILE:-/app/data/address-points.jsonl}"
+      ADAPTIVE_SEARCH_MODE: "${ADAPTIVE_SEARCH_MODE:-apply}"
+      VN_NORMALIZATION_MODE: "${VN_NORMALIZATION_MODE:-apply}"
+      CONTEXT_SEARCH_MODE: "${CONTEXT_SEARCH_MODE:-apply}"
+      RURAL_SEARCH_MODE: "${RURAL_SEARCH_MODE:-apply}"
+      CONFIDENCE_SCORING_MODE: "${CONFIDENCE_SCORING_MODE:-apply}"
+      CONFIDENCE_MIN_SCORE: "${CONFIDENCE_MIN_SCORE:-80}"
+      CONFIDENCE_MIN_MARGIN: "${CONFIDENCE_MIN_MARGIN:-10}"
+      ADDRESS_CONFIRMATION_MODE: "${ADDRESS_CONFIRMATION_MODE:-off}"
+      ADDRESS_CONFIRMATION_TOKEN: "${ADDRESS_CONFIRMATION_TOKEN:-}"
+      ADDRESS_CONFIRMATION_DB: "${ADDRESS_CONFIRMATION_DB:-/app/cache/address-confirmations.sqlite}"
+      ADDRESS_DEDUP_MODE: "${ADDRESS_DEDUP_MODE:-off}"
+      GEOCODE_CACHE_MODE: "${GEOCODE_CACHE_MODE:-off}"
+      GEOCODE_CACHE_DB: /app/cache/geocode.sqlite
+      GEOCODE_CACHE_TTL_SECONDS: "${GEOCODE_CACHE_TTL_SECONDS:-86400}"
+      GEOCODE_CACHE_NEGATIVE_TTL_SECONDS: "${GEOCODE_CACHE_NEGATIVE_TTL_SECONDS:-900}"
+      GEOCODE_CACHE_MAX_ENTRIES: "${GEOCODE_CACHE_MAX_ENTRIES:-20000}"
+      GEOCODE_SOURCE_VERSION: "${GEOCODE_SOURCE_VERSION:-}"
+      ADDRESS_PARSER_VERSION: "${ADDRESS_PARSER_VERSION:-}"
       NOMINATIM_URL: http://nominatim:8080
     volumes:
       - ./data:/app/data:ro
+      - geocode-cache:/app/cache
     ports:
       - "127.0.0.1:${DEMO_PORT:-3000}:3000"
     depends_on:
-      - nominatim
+      geonames-init:
+        condition: service_completed_successfully
+      wof-init:
+        condition: service_completed_successfully
+      admin-init:
+        condition: service_completed_successfully
+      address-parser:
+        condition: service_healthy
+        required: false
+
+  address-parser:
+    profiles: [hybrid]
+    build: ./parser
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8081/health', timeout=2).close()"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 60s
 
 volumes:
   nominatim-data:
+  geocode-cache:
+

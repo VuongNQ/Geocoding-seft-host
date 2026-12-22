@@ -1,12 +1,11 @@
-// Nghị quyết 1664/NQ-UBTVQH15, các khoản 112, 25 và 15.
-// Require the full legacy parent chain before applying an alias.
-const aliases = [
-  { former: ['Hoài Đức', 'Hoài Nhơn', 'Bình Định'], current: ['phường Bồng Sơn', 'Gia Lai'] },
-  { former: ['Ân Tường Đông', 'Hoài Ân', 'Bình Định'], current: ['xã Hoài Ân', 'Gia Lai'] },
-  { former: ['Mỹ Đức', 'Phù Mỹ', 'Bình Định'], current: ['xã Phù Mỹ Bắc', 'Gia Lai'] },
-];
+import { normalizeVietnamParts, adminTypes, expandAdminPrefix } from './vietnam-address.mjs';
+import { createAddressParser } from './address-parser.mjs';
+import { getAdministrativeMapping } from './admin-mapping.mjs';
+import { enrichPlan, discoverVariants, MAX_QUERY_VARIANTS } from './query-planner.mjs';
+import { candidateFrom, compareCandidates } from './candidate-validation.mjs';
+import { NominatimError } from './provider.mjs';
+import { scoreCandidate, chooseCandidate } from './confidence-scoring.mjs';
 
-const expansions = { 'tx.': 'thị xã', 'tt.': 'thị trấn', 'tp.': 'thành phố', 'x.': 'xã', 'p.': 'phường', 'h.': 'huyện', 't.': 'tỉnh' };
 const adminPrefix = /^(thị xã|thị trấn|thành phố|tỉnh|huyện|quận|phường|xã)\s+/iu;
 const villagePrefix = /^(thôn|ấp|làng|khu phố|xóm|bản)\s+/iu;
 
@@ -14,25 +13,26 @@ function nameKey(value) {
   return value.replace(adminPrefix, '').replace(villagePrefix, '').trim().toLocaleLowerCase('vi');
 }
 
-export function queryPlan(address) {
-  const parts = address.normalize('NFC').replace(/[;\n\r]+/g, ',').split(',')
+export function queryPlan(address, { adminMode = 'legacy', mapping, vnNormalization='apply', ruralSearch='apply' } = {}) {
+  let parts = address.normalize('NFC').replace(/[;\n\r]+/g, ',').split(',')
     .map((part) => part.trim().replace(/\s+/g, ' '))
     .filter(Boolean)
-    .map((part) => part.replace(/^(tx\.|tt\.|tp\.|x\.|p\.|h\.|t\.)\s*/iu,
-      (match, prefix) => expansions[prefix.toLowerCase()] + ' '));
+    .map(expandAdminPrefix);
+  parts=normalizeVietnamParts(parts,{admin:vnNormalization==='apply',rural:ruralSearch==='apply'});
   if (nameKey(parts.at(-1) ?? '') === 'việt nam') parts.pop();
   const normalized = parts.join(', ');
-  const alias = aliases.find(({ former }) =>
-    parts.length >= 3 && former.every((name, index) => nameKey(parts.at(index - 3)) === nameKey(name)));
-  const detail = alias ? parts.slice(0, -3) : parts.slice(0, 1);
+  const alias = adminMode === 'off' ? null : mapping ?? (adminMode === 'apply' ? null : getAdministrativeMapping(parts));
+  const detail = alias ? parts.slice(0, -alias.former.length) : parts.slice(0, 1);
   const variants = [{ kind: 'normalized', query: normalized }];
   if (alias) {
     variants.push({ kind: 'updated_admin', query: [...detail, ...alias.current].join(', ') });
     if (detail.length) variants.push({ kind: 'area_only', query: alias.current.join(', ') });
   }
-  const areas = alias ? { former: alias.former, current: alias.current } : null;
+  const areas = alias ?? null;
   return {
     normalized,
+    ...(adminMode !== 'legacy' && { adminMode }),
+    parts,
     detail,
     areas,
     variants: variants.filter(({ query }, index) =>
@@ -40,86 +40,161 @@ export function queryPlan(address) {
   };
 }
 
-function objectLevel(row) {
-  const type = row.addresstype;
-  if (['house', 'building'].includes(type) && row.address?.house_number) return 'address';
-  if (['road', 'street'].includes(type)) return 'street';
-  if (['hamlet', 'village', 'isolated_dwelling'].includes(type)) return 'village';
-  if (['municipality', 'town', 'quarter', 'suburb', 'city_district'].includes(type)) return 'locality';
-  if (['city', 'county', 'state', 'province', 'region'].includes(type)) return 'area';
-  if (row.category === 'boundary') return 'area';
-  return 'unknown';
+function integrateCatalogContext(parsed, parts, context) {
+  if(!context)return parsed;
+  const offset=parts.length-context.chain.length;
+  const components={...parsed.components},sources={...parsed.sources};
+  const known=new Set();
+  for(const [i,level] of context.levels.entries()){
+    const index=offset+i;
+    const value=expandAdminPrefix(context.chain[i]).replace(adminTypes,'');
+    // Do not steal a token already identified as an address detail.
+    if(parsed.detailIndexes.includes(index)||parsed.localities?.some(l=>l.index===index))continue;
+    components[level]=value;
+    sources[level]='catalog';
+    known.add(index);
+  }
+  return {...parsed,components,sources,unclassified:parsed.unclassified.filter(v=>!known.has(v.index))};
+}
+const rulesParser = createAddressParser();
+const REQUEST_BUDGET_MS = 22000;
+const SEARCH_TIMEOUT_MS = 8000;
+const isMatchingVillage = (c) => !c.reviewOnly && c.administrativeMatch === true && c.detailMatches && c.matchLevel === 'village';
+const isMatchingAddress = (c) => !c.reviewOnly && c.administrativeMatch === true && c.detailMatches && c.matchLevel === 'address';
+
+async function observeReverse(provider, candidate, plan, mode, remainingMs) {
+  if (mode !== 'observe') return { status: 'disabled' };
+  if (provider.mode === 'fixture') return { status: 'synthetic' };
+  if (!candidate) return { status: 'no_candidate' };
+  if (typeof provider.reverse !== 'function' || remainingMs < 1) return { status: 'unavailable' };
+  try {
+    const raw = await provider.reverse(candidate.lat, candidate.lon, {
+      zoom: 18, timeoutMs: Math.min(SEARCH_TIMEOUT_MS, remainingMs),
+    });
+    const evidence = raw && candidateFrom(raw, 'reverse', plan, { scope: 'address' });
+    return {
+      status: raw ? 'observed' : 'no_match',
+      candidateRef: { osmType: candidate.osmType, osmId: candidate.osmId, lat: candidate.lat, lon: candidate.lon },
+      raw,
+      evidence: evidence ?? null,
+      routingEligible: false,
+    };
+  } catch (error) {
+    if (!(error instanceof NominatimError)) throw error;
+    return { status: 'unavailable', error: error.details };
+  }
 }
 
-function areaMatch(row, areas) {
-  if (!areas) return null;
-  const locationNames = [row.name, ...Object.values(row.address ?? {})]
-    .filter((value) => typeof value === 'string').map(nameKey);
-  return [areas.former, areas.current].some((chain) =>
-    chain.every((name) => locationNames.includes(nameKey(name))));
-}
-
-function candidateFrom(row, kind, plan) {
-  if (row.address?.country_code !== 'vn') return null;
-  if (![row.lat, row.lon].every((value) =>
-    (typeof value === 'string' && value.trim()) || typeof value === 'number')) return null;
-  const lat = Number(row.lat);
-  const lon = Number(row.lon);
-  if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) return null;
-  const object = objectLevel(row);
-  const detailMatches = plan.detail.length === 1 && nameKey(plan.detail[0]) === nameKey(row.name ?? '');
-  const matchLevel = kind === 'area_only' ? 'area' : object;
-
-  return {
-    label: row.display_name,
-    matchLevel,
-    administrativeMatch: areaMatch(row, plan.areas),
-    detailMatches,
-    lat,
-    lon,
-    osmType: row.osm_type ?? null,
-    osmId: row.osm_id ?? null,
-    queryKind: kind,
-  };
-}
-
-export async function geocode(address, provider, observer, wofObserver) {
-  const plan = queryPlan(address);
+export async function geocode(address, provider, observer, parser = rulesParser, wofObserver, options = {}) {
+  const start = performance.now();
+  const remaining = () => Math.max(0, Math.floor(REQUEST_BUDGET_MS - (performance.now() - start)));
+  const adminMode = options.adminResolver?.mode ?? 'legacy';
+  const vnNormalization=options.vnNormalization??'apply';
+  const contextSearch=options.contextSearch??'apply';
+  const ruralSearch=options.ruralSearch??'apply';
+  const initial = queryPlan(address, { adminMode,vnNormalization,ruralSearch });
+  if(parser===rulesParser&&(vnNormalization==='off'||ruralSearch==='off'))parser=createAddressParser({enhanced:vnNormalization==='apply',rural:ruralSearch==='apply'});
+  let parsed = await parser.parse(initial.normalized);
+  const catalogContext=adminMode==='apply'&&vnNormalization==='apply'?options.adminResolver.recognizeContext?.(initial.parts):null;
+  if(catalogContext)parsed=integrateCatalogContext(parsed,initial.parts,catalogContext);
+  let conversion = ['observe','apply'].includes(adminMode)
+    ? options.adminResolver.convert(initial.parts, { direction: 'old_to_new' }) : null;
+  if(conversion?.reason==='legacy_chain_not_found') conversion=options.adminResolver.current(initial.parts)??conversion;
+  const mapped = adminMode === 'apply' && ['exact','current'].includes(conversion?.status) ? conversion.mapping : null;
+  const plan = enrichPlan({...(mapped ? queryPlan(address, { adminMode, mapping: mapped,vnNormalization,ruralSearch }) : initial),
+    conversion,catalogContext,contextSearch,ruralSearch}, parsed);
   const geonames = observer?.observe(plan);
   const whosonfirst = wofObserver?.observe(plan);
   const candidates = new Map();
   const attempts = [];
+  const skipped = [];
+  const adaptiveSearch=options.adaptiveSearch??'apply';
+  let searchStatus = 'complete';
+  let searchStopReason = 'variants_exhausted';
 
-  const isMatchingVillage = (candidate) =>
-    candidate.administrativeMatch === true && candidate.detailMatches && candidate.matchLevel === 'village';
-
-  for (const variant of plan.variants) {
-    if (variant.kind === 'area_only' && [...candidates.values()].some(isMatchingVillage)) break;
-    const rows = await provider.search(variant.query);
+  for (let i = 0; i < plan.variants.length && i < MAX_QUERY_VARIANTS; i++) {
+    const variant = plan.variants[i];
+    const current = [...candidates.values()];
+    // Finish all address-level attempts before suppressing coarse retries.
+    // A verified road is useful for review, and never creates a house suggestion.
+    const verifiedStreet=current.some(c=>!c.reviewOnly&&c.administrativeMatch===true&&
+      c.streetMatches&&['street','address','alley'].includes(c.matchLevel));
+    if(adaptiveSearch==='apply'&&verifiedStreet&&['street','alley','area'].includes(variant.scope)&&
+      !['possible_admin_street'].includes(variant.kind)) {
+      skipped.push({kind:variant.kind,reason:'verified_street'});
+      searchStopReason='verified_street';
+      continue;
+    }
+    if (variant.kind === 'area_only' && current.some(isMatchingVillage)) {
+      searchStopReason = 'matching_village'; continue;
+    }
+    if (current.filter(isMatchingAddress).length === 1 && variant.scope !== 'address') {
+      searchStopReason = 'matching_address'; continue;
+    }
+    const timeoutMs = Math.min(SEARCH_TIMEOUT_MS, remaining());
+    if (!timeoutMs) {
+      searchStatus = 'partial'; searchStopReason = 'budget_exhausted'; break;
+    }
+    let rows;
+    try {
+      rows = await provider.search(variant.query, { structured: variant.structured, viewbox: variant.viewbox, includeNames: contextSearch==='apply', timeoutMs });
+    } catch (error) {
+      if (!(error instanceof NominatimError) || error.details.reason === 'invalid_request' || !attempts.length) throw error;
+      attempts.push({ ...variant, resultCount: 0, results: [], error: error.details });
+      searchStatus = 'partial'; searchStopReason = error.details.reason; break;
+    }
     attempts.push({ ...variant, resultCount: rows.length, results: rows });
+    const validRows = [];
     for (const row of rows) {
-      const candidate = candidateFrom(row, variant.kind, plan);
+      const candidate = candidateFrom(row, variant.kind, plan, adminMode==='apply'&&conversion?.reason==='historical_ward_type_mismatch'?{...variant,reviewOnly:true}:variant);
       if (!candidate) continue;
+      validRows.push(row);
       const key = candidate.osmType && candidate.osmId
         ? candidate.osmType + ':' + candidate.osmId + ':' + (row.category ?? '')
         : candidate.label + ':' + candidate.lat + ':' + candidate.lon;
-      if (!candidates.has(key)) candidates.set(key, candidate);
+      const previous = candidates.get(key);
+      if (!previous || compareCandidates(candidate, previous) < 0) candidates.set(key, candidate);
     }
+    const discovered = discoverVariants(plan, validRows);
+    plan.variants.splice(i + 1, 0, ...discovered.slice(0, Math.max(0, MAX_QUERY_VARIANTS - plan.variants.length)));
   }
 
-  const results = [...candidates.values()].sort((a, b) =>
-    Number(b.administrativeMatch === true) - Number(a.administrativeMatch === true)
-    || Number(b.detailMatches) - Number(a.detailMatches));
-  const matching = results.filter(isMatchingVillage);
-  const suggested = matching.length === 1 ? matching[0] : null;
+  const localAddressPoints=options.localPoints?.lookup(address);
+  const scoring=options.confidenceScoring??'apply';
+  const results = [...candidates.values()].map(c=>scoring==='apply'
+    ? scoreCandidate(c,plan,provider.mode==='fixture'?null:localAddressPoints) : c).sort(compareCandidates);
+  const {suggested,selection}=chooseCandidate(results,{searchStatus,mode:scoring,
+    minScore:options.confidenceMinScore,minMargin:options.confidenceMinMargin});
+  // The point-in-polygon and reverse evidence is observational. It cannot
+  // upgrade a result or silently select a different candidate.
+  if (options.wofPointMode !== 'off' && whosonfirst && typeof wofObserver.checkPoint === 'function' && provider.mode !== 'fixture') {
+    whosonfirst.pointChecks = results.slice(0, 3).map(c => ({
+      candidateRef: { osmType: c.osmType, osmId: c.osmId, lat: c.lat, lon: c.lon },
+      ...wofObserver.checkPoint(whosonfirst, c.lat, c.lon),
+    }));
+  }
+  const reverseValidation = await observeReverse(provider, results[0], plan, options.reverseMode, remaining());
 
   return {
     ...(geonames && { geonames }),
     ...(whosonfirst && { whosonfirst }),
     mode: provider.mode,
     normalizedAddress: plan.normalized,
+    addressParser: parsed,
+    ...(options.localPoints&&{localAddressPoints}),
+    ...(selection&&{selection}),
+    queryFeatures:{vnNormalization,contextSearch,ruralSearch},
+    administrativeMapping: plan.areas,
+    ...(conversion && { administrativeConversion: conversion }),
+    searchStatus,
+    searchStopReason,
+    searchMetrics:{attempted:attempts.length,skipped:skipped.length,skippedVariants:skipped},
+    reverseValidation,
     status: suggested ? 'candidate' : results.length ? 'needs_review' : 'unresolved',
-    reason: suggested ? 'administrative_chain_and_village_match' : results.length ? 'verify_candidate' : 'no_candidate',
+    reason: searchStatus === 'partial' ? 'search_incomplete'
+      : suggested ? (suggested.matchLevel === 'address'
+        ? 'administrative_chain_and_address_match' : 'administrative_chain_and_village_match')
+        : results.length ? (selection?.reason==='ambiguous_score_margin'||selection?.reason==='below_min_score'?selection.reason:'verify_candidate') : 'no_candidate',
     coordinateKind: provider.mode === 'fixture' ? 'synthetic' : 'osm_representative',
     routingEligible: false,
     suggested,

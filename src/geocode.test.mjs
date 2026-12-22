@@ -98,3 +98,83 @@ test('keeps complete provider rows in each query attempt, including rejected can
   assert.equal(result.candidates.length, 1);
   assert.equal(result.suggested.osmId, 123);
 });
+
+const urban = '53/5a Đường Nhiêu Tứ, Phú Nhuận, Hồ Chí Minh';
+// Regression extracted from the reported Nominatim result, not ground truth
+// for the requested house number or an independently verified location.
+const reportedBuilding = {
+  place_id: 2059501, osm_type: 'way', osm_id: 1216840356,
+  lat: '10.7996883', lon: '106.6893471', category: 'building', type: 'apartments',
+  place_rank: 30, importance: 0.00001, addresstype: 'building',
+  name: 'Chung cư Nhiêu Tứ 1',
+  display_name: 'Chung cư Nhiêu Tứ 1, Hẻm 53 Nhiêu Tứ, Khu phố 5, Phường Cầu Kiệu, Thành phố Hồ Chí Minh, Việt Nam',
+  address: { building: 'Chung cư Nhiêu Tứ 1', road: 'Hẻm 53 Nhiêu Tứ', neighbourhood: 'Khu phố 5',
+    suburb: 'Phường Cầu Kiệu', city: 'Thành phố Hồ Chí Minh', country_code: 'vn' },
+};
+
+test('reported building starts bounded new-ward retries, without upgrading to an exact address', async () => {
+  const searches = [];
+  const result = await geocode(urban, {
+    mode: 'nominatim',
+    async search(query, options) {
+      searches.push({ query, ...options });
+      return query === 'Nhiêu Tứ, Phú Nhuận, Hồ Chí Minh' ? [reportedBuilding] : [];
+    },
+  });
+  assert.equal(searches[0].query, urban);
+  assert.ok(searches.some(s => s.structured?.street === '53/5A Nhiêu Tứ'));
+  assert.ok(searches.some(s => s.query.includes('5A Hẻm 53 Nhiêu Tứ, phường Cầu Kiệu')));
+  assert.ok(searches.length <= 12);
+  assert.equal(result.addressParser.alley.evidence, 'hypothesis');
+  assert.equal(result.candidates[0].objectLevel, 'building');
+  assert.equal(result.candidates[0].matchLevel, 'alley');
+  assert.equal(result.candidates[0].houseMatches, false);
+  assert.equal(result.candidates[0].alleyMatches, true);
+  assert.equal(result.candidates[0].streetMatches, true);
+  assert.equal(result.candidates[0].administrativeMatch, null);
+  assert.equal(result.suggested, null);
+  assert.equal(result.routingEligible, false);
+  assert.equal(result.searchStatus, 'complete');
+  assert.equal(result.status, 'needs_review');
+});
+
+test('partial upstream failure is distinguished from a completed search and blocks suggestions', async () => {
+  const { NominatimError } = await import('./provider.mjs');
+  let attempts = 0;
+  const provider = { mode: 'nominatim', async search() {
+    if (++attempts === 1) return [reportedBuilding];
+    throw new NominatimError('upstream_timeout');
+  } };
+  const result = await geocode(urban, provider);
+  assert.equal(result.searchStatus, 'partial');
+  assert.equal(result.reason, 'search_incomplete');
+  assert.equal(result.attempts.at(-1).error.reason, 'upstream_timeout');
+  assert.equal(result.suggested, null);
+  assert.equal(result.candidates.length, 1);
+  await assert.rejects(geocode(urban, provider), { details: { reason: 'upstream_timeout' } });
+});
+
+test('reverse and WOF point checks are observational and never promote the reported building', async () => {
+  let calls = 0;
+  const provider = { mode: 'nominatim',
+    async search(query) { return query === urban ? [reportedBuilding] : []; },
+    async reverse(lat, lon, options) {
+      calls++;
+      assert.equal(lat, Number(reportedBuilding.lat));
+      assert.equal(lon, Number(reportedBuilding.lon));
+      assert.equal(options.zoom, 18);
+      return { ...reportedBuilding, address: { ...reportedBuilding.address, house_number: '53/5A' } };
+    },
+  };
+  const wof = { observe() { return { status: 'found' }; },
+    checkPoint() { return { status: 'inside', routingEligible: false }; } };
+  const result = await geocode(urban, provider, undefined, undefined, wof, { reverseMode: 'observe' });
+  assert.equal(calls, 1);
+  assert.equal(result.reverseValidation.status, 'observed');
+  assert.equal(result.whosonfirst.pointChecks[0].status, 'inside');
+  assert.equal(result.suggested, null);
+  assert.equal(result.routingEligible, false);
+  assert.equal(result.candidates[0].houseMatches, false);
+  const fixtureResult = await geocode(locGiang, fixture, undefined, undefined, undefined, { reverseMode: 'observe' });
+  assert.equal(fixtureResult.reverseValidation.status, 'synthetic');
+});

@@ -1,5 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import { key } from './geonames.mjs';
+import { pointRelation, validPoint } from './wof-boundary.mjs';
 
 export const WOF_SOURCE = 'https://github.com/whosonfirst-data/whosonfirst-data-admin-vn';
 export const WOF_LICENSE = WOF_SOURCE + '/blob/master/LICENSE.md';
@@ -11,7 +12,8 @@ function contextKey(name) {
 }
 
 export function createWofObserver(path, enabled = true) {
-  let db, snapshot, lookup;
+  let db, snapshot, lookup, boundaryLookup;
+  let boundaryRecords = 0;
   if (enabled) {
     try {
       db = new DatabaseSync(path, { readOnly: true });
@@ -22,10 +24,24 @@ export function createWofObserver(path, enabled = true) {
     } catch {
       db?.close(); db = null; snapshot = null;
     }
+    // Older indexes remain usable; boundaries are opt-in and separate from
+    // the name/hierarchy observer. Avoid loading geometry for bbox misses.
+    if (db) {
+      try {
+        boundaryRecords = db.prepare('SELECT count(*) AS n FROM boundary').get().n;
+        if (boundaryRecords > 0) boundaryLookup = db.prepare(`SELECT p.name, p.placetype, p.lifecycle, p.geometry_source,
+          b.place_id AS boundary_id, CASE WHEN
+            ? BETWEEN b.min_lon - 0.0000000001 AND b.max_lon + 0.0000000001 AND
+            ? BETWEEN b.min_lat - 0.0000000001 AND b.max_lat + 0.0000000001
+            THEN b.geometry ELSE NULL END AS geometry
+          FROM place p LEFT JOIN boundary b ON b.place_id = p.id WHERE p.id = ?`);
+      } catch { boundaryRecords = 0; boundaryLookup = null; }
+    }
   }
   function status() {
     return { mode: enabled ? 'observe' : 'off', status: !enabled ? 'disabled' : db ? 'ready' : 'unavailable',
-      snapshot: snapshot ?? null, source: WOF_SOURCE, license: WOF_LICENSE };
+      snapshot: snapshot ?? null, source: WOF_SOURCE, license: WOF_LICENSE,
+      boundaries: { status: !enabled ? 'disabled' : boundaryLookup ? 'ready' : 'unavailable', records: boundaryRecords } };
   }
   function observe(plan) {
     const base = { ...status(), candidates: [], total: 0 };
@@ -72,5 +88,47 @@ export function createWofObserver(path, enabled = true) {
       return { ...empty, status: 'unavailable' };
     }
   }
-  return { status, observe, close: () => db?.close() };
+  /**
+   * Compare an existing candidate coordinate against the stored source
+   * shapes of only context-matched WOF candidates. This is independent
+   * evidence, not proof of Vietnam's current official administrative area;
+   * never promote a WOF centroid or containment result to a routing point.
+   */
+  function checkPoint(observation, lat, lon) {
+    const observed = Array.isArray(observation?.candidates) ? observation.candidates : [];
+    const base = { scope: 'contextual_wof_candidates', candidates: [],
+      observationTruncated: observation?.total > observed.length || observed.length > 5,
+      routingEligible: false };
+    if (!enabled) return { ...base, status: 'disabled' };
+    if (!boundaryLookup) return { ...base, status: 'unavailable', reason: 'boundary_index_unavailable' };
+    if (!validPoint(lat, lon)) return { ...base, status: 'unavailable', reason: 'invalid_coordinate' };
+    if (!observation || !['found', 'ambiguous'].includes(observation.status) ||
+        observation.snapshot?.sha256 !== snapshot.sha256) return { ...base, status: 'no_context' };
+    const seen = new Set();
+    const contextual = observed.slice(0,5).filter(c => {
+      if (!Number.isSafeInteger(c?.id) || c.id <= 0 || seen.has(c.id) ||
+          !Array.isArray(c.matchedParents) || !c.matchedParents.length) return false;
+      seen.add(c.id);
+      return true;
+    });
+    if (!contextual.length) return { ...base, status: 'no_context' };
+    for (const candidate of contextual) {
+      const { id } = candidate;
+      let row, relation = 'unavailable';
+      try {
+        row = boundaryLookup.get(lon, lat, id);
+        if (row?.boundary_id != null) relation = row.geometry == null ?
+          'outside' : pointRelation(JSON.parse(row.geometry), lat, lon);
+      } catch { /* corrupt or unavailable geometry is not a negative match */ }
+      base.candidates.push({ id, name: row?.name ?? candidate.name, placetype: row?.placetype ?? candidate.placetype,
+        lifecycle: row?.lifecycle ?? candidate.lifecycle, relation,
+        geometrySource: row?.geometry_source ?? candidate.geometrySource ?? null });
+    }
+    const known = base.candidates.filter(c => c.relation !== 'unavailable');
+    const intersects = known.filter(c => c.relation === 'inside' || c.relation === 'boundary');
+    const status = !known.length ? 'no_geometry' : intersects.length > 1 ? 'ambiguous' :
+      known.length !== base.candidates.length ? 'partial' : intersects.length === 1 ? intersects[0].relation : 'outside';
+    return { ...base, status };
+  }
+  return { status, observe, checkPoint, close: () => db?.close() };
 }

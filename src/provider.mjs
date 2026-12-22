@@ -26,11 +26,94 @@ const fixtures = new Map([
   ]],
 ]);
 
+const MAX_TIMEOUT_MS = 8000;
+const STRUCTURED_FIELDS = new Set(['street', 'city', 'county', 'state', 'postalcode']);
+
+function invalid(parameter) {
+  return new NominatimError('invalid_request', { parameter });
+}
+
+function validateTimeout(timeoutMs = MAX_TIMEOUT_MS) {
+  if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > MAX_TIMEOUT_MS) {
+    throw invalid('timeoutMs');
+  }
+  return timeoutMs;
+}
+
+function coordinate(value, min, max, parameter) {
+  if (typeof value !== 'number' && (typeof value !== 'string' || value.trim() === '')) {
+    throw invalid(parameter);
+  }
+  const number = Number(value);
+  if (!Number.isFinite(number) || number < min || number > max) throw invalid(parameter);
+  return number;
+}
+
+// Use a soft geographic bias, never a bounded filter. Internally the supplied
+// corners are understood as west, south, east, north (longitude/latitude).
+function validateViewbox(viewbox) {
+  const parts = typeof viewbox === 'string' ? viewbox.split(',') : viewbox;
+  if (!Array.isArray(parts) || parts.length !== 4) throw invalid('viewbox');
+  const [west, south, east, north] = parts.map((part, i) =>
+    coordinate(part, i % 2 ? -90 : -180, i % 2 ? 90 : 180, 'viewbox'));
+  if (west >= east || south >= north) throw invalid('viewbox');
+  return [west, south, east, north].join(',');
+}
+
+function searchParameters(query, { structured, viewbox, includeNames } = {}) {
+  const parameters = {
+    format: 'jsonv2', countrycodes: 'vn', addressdetails: '1',
+    limit: '5', 'accept-language': 'vi',
+  };
+  if (includeNames === true) parameters.namedetails = '1';
+  if (structured !== undefined) {
+    if (!structured || typeof structured !== 'object' || Array.isArray(structured)) throw invalid('structured');
+    let count = 0;
+    for (const [key, value] of Object.entries(structured)) {
+      if (!STRUCTURED_FIELDS.has(key)) throw invalid('structured');
+      if (value === null || value === undefined || value === '') continue;
+      if (typeof value !== 'string') throw invalid('structured');
+      if (!value.trim()) continue;
+      parameters[key] = value.trim();
+      count++;
+    }
+    if (!count) throw invalid('structured');
+  } else {
+    if (typeof query !== 'string' || !query.trim()) throw invalid('q');
+    parameters.q = query;
+  }
+  if (viewbox !== undefined) parameters.viewbox = validateViewbox(viewbox);
+  return parameters;
+}
+
+function reverseParameters(lat, lon, { zoom = 18 } = {}) {
+  if (!Number.isInteger(zoom) || zoom < 0 || zoom > 18) throw invalid('zoom');
+  return {
+    lat: coordinate(lat, -90, 90, 'lat'),
+    lon: coordinate(lon, -180, 180, 'lon'),
+    zoom, format: 'jsonv2', addressdetails: '1', 'accept-language': 'vi',
+  };
+}
+
 export function createProvider({ mode = 'fixture', baseUrl }) {
+  if (mode === 'off') return { mode, async search() { throw new NominatimError('geocoder_disabled'); }, async status() { return { status: 'disabled' }; } };
   if (mode === 'fixture') {
     return {
       mode,
-      async search(query) { return fixtures.get(query.toLocaleLowerCase('vi')) ?? []; },
+      async search(query, options = {}) {
+        validateTimeout(options.timeoutMs);
+        const parameters = searchParameters(query, options);
+        // There are no structured fixtures: do not manufacture an address match.
+        if (!parameters.q) return [];
+        return fixtures.get(parameters.q.toLocaleLowerCase('vi')) ?? [];
+      },
+      async reverse(lat, lon, options = {}) {
+        validateTimeout(options.timeoutMs);
+        const parameters = reverseParameters(lat, lon, options);
+        // Fixture-mode coordinates are synthetic, not real reverse geocoding.
+        return [...fixtures.values()].flat().find(row =>
+          row.lat === parameters.lat && row.lon === parameters.lon) ?? null;
+      },
       async status() { return { dataUpdated: null }; },
     };
   }
@@ -38,10 +121,10 @@ export function createProvider({ mode = 'fixture', baseUrl }) {
   const base = new URL(baseUrl);
   if (!['http:', 'https:'].includes(base.protocol)) throw new Error('Invalid Nominatim URL');
 
-  async function get(path, parameters) {
+  async function get(path, parameters, timeoutMs) {
     const url = new URL(path, base);
     url.search = new URLSearchParams(parameters);
-    const signal = AbortSignal.timeout(8000);
+    const signal = AbortSignal.timeout(validateTimeout(timeoutMs));
     try {
       const response = await fetch(url, {
         headers: { Accept: 'application/json' }, redirect: 'error', signal,
@@ -58,13 +141,20 @@ export function createProvider({ mode = 'fixture', baseUrl }) {
 
   return {
     mode,
-    async search(query) {
-      const rows = await get('/search', {
-        q: query, format: 'jsonv2', countrycodes: 'vn', addressdetails: '1',
-        limit: '5', 'accept-language': 'vi',
-      });
+    async search(query, options = {}) {
+      const rows = await get('/search', searchParameters(query, options), options.timeoutMs);
       if (!Array.isArray(rows)) throw new NominatimError('invalid_response');
       return rows.slice(0, 5);
+    },
+    async reverse(lat, lon, options = {}) {
+      const result = await get('/reverse', reverseParameters(lat, lon, options), options.timeoutMs);
+      if (!result || typeof result !== 'object' || Array.isArray(result) || result.error ||
+          !result.address || typeof result.address !== 'object' || Array.isArray(result.address)) {
+        throw new NominatimError('invalid_response');
+      }
+      // Nominatim reverse finds a nearby suitable OSM object, not necessarily
+      // the supplied location's address. Preserve its raw response for the caller.
+      return result;
     },
     async status() {
       const result = await get('/status', { format: 'json' });
