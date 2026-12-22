@@ -2,7 +2,7 @@ import { hamletPrefix, adminTypes } from './vietnam-address.mjs';
 // Explicit Vietnamese syntax takes precedence over statistical predictions.
 const fields = ['house_number', 'road', 'hamlet', 'ward', 'district', 'city', 'country'];
 const prefixes = [
-  ['ward', /^(phường|xã|thị trấn)\s+(.+)$/iu],
+  ['ward', /^(phường|xã|thị trấn|đặc khu)\s+(.+)$/iu],
   ['district', /^(quận|huyện|thị xã)\s+(.+)$/iu],
   ['city', /^(tỉnh|thành phố)\s+(.+)$/iu],
   ['hamlet', /^(thôn|ấp|làng|khu phố|xóm|bản)\s+(.+)$/iu],
@@ -32,7 +32,10 @@ export function inferAlley({ house_number = null, road = null } = {}) {
 }
 
 export function parseRules(normalized, {enhanced=true,rural=true}={}) {
-  const parts = normalized.split(', ').filter(Boolean);
+  return parseParts(normalized.split(', ').filter(Boolean), {enhanced, rural});
+}
+
+function parseParts(parts, {enhanced, rural}) {
   const components = Object.fromEntries(fields.map((field) => [field, null]));
   const sources = {};
   const unclassified = [];
@@ -43,6 +46,7 @@ export function parseRules(normalized, {enhanced=true,rural=true}={}) {
   };
   set('country', 'Việt Nam', 'service_scope');
   for (const [index, part] of parts.entries()) {
+    const houseMatch = index === 0 && (enhanced ? part.replace(/^nhà\s+/iu, '') : part).match(house);
     const ruralMatch = rural && part.match(hamletPrefix);
     // Preserve every distinct sublocality. A named hamlet plus a household group
     // still requests more detail than the hamlet representative point.
@@ -68,8 +72,8 @@ export function parseRules(normalized, {enhanced=true,rural=true}={}) {
       set(match[0], match[0] === 'city' && isHcm(part) ? 'Thành phố Hồ Chí Minh' : part.match(match[1])[2]);
     } else if (index === parts.length - 1 && isHcm(part)) {
       set('city', 'Thành phố Hồ Chí Minh');
-    } else if (index === 0 && house.test(part)) {
-      const [, number, rest] = part.match(house);
+    } else if (houseMatch) {
+      const [, number, rest] = houseMatch;
       set('house_number', number.toUpperCase());
       const ruralRest = rural && rest.match(hamletPrefix);
       if (ruralRest) {
@@ -78,7 +82,7 @@ export function parseRules(normalized, {enhanced=true,rural=true}={}) {
       } else if (rest) set('road', rest.replace(/^(đường|phố)\s+/iu, '').trim());
       detailIndexes.push(index);
     } else if (enhanced && index===1 && components.house_number && !components.road &&
-        !components.hamlet && parts.length>=4 && parts.slice(2).some(p=>/^(phường|xã|thị trấn)\s+/iu.test(p)) &&
+        !components.hamlet && parts.length>=4 && parts.slice(2).some(p=>/^(phường|xã|thị trấn|đặc khu)\s+/iu.test(p)) &&
         !adminTypes.test(part) && !hamletPrefix.test(part) && !parseAlleyRoad(part) && !alleyOnly.test(part)) {
       // A separate house-number token followed by street text and an explicit
       // ward is a recoverable address structure. Do not assume a bare locality.
@@ -104,18 +108,44 @@ export function parseRules(normalized, {enhanced=true,rural=true}={}) {
   return { components, sources, unclassified, detailIndexes, ...(localities.length&&{localities}), alley: inferAlley(components) };
 }
 
-export function createAddressParser({ mode = 'rules', url, timeoutMs = 1500, fetcher = fetch, enhanced=true, rural=true } = {}) {
+// A null alley is a computed negative result. Only older callers omit the field.
+export function parsedAlley(parsed) {
+  return parsed && Object.hasOwn(parsed, 'alley') ? parsed.alley : inferAlley(parsed?.components);
+}
+
+function skipReason(result, parts) {
+  if (result.localities?.length) return 'rural_locality';
+  if (result.reviewReason) return null;
+  const { house_number, road } = result.components;
+  if (house_number && road) return 'complete_detail';
+  if (!result.unclassified.length && !house_number) {
+    if (road) return 'street_only';
+    if (parts.length && parts.every(p => adminTypes.test(p) || isHcm(p))) return 'administrative_only';
+  }
+  return null;
+}
+
+function suspiciousRoad(road) {
+  const text = (road ?? '').replace(/^(?:tỉnh|huyện) lộ (?=\d)/iu, '');
+  return /(?:^|\s)(?:phường|quận|huyện|thị xã|thị trấn|đặc khu|thành phố|tỉnh)\s+\S|(?:^|\s)(?:tp|q|p|h|x)\.\s*\S|\s+xã\s+\S/iu.test(text);
+}
+
+export function createAddressParser({ mode = 'rules', policy = 'conditional', url, timeoutMs = 1500, fetcher = fetch, enhanced=true, rural=true } = {}) {
   if (!['rules', 'hybrid'].includes(mode)) throw new Error('Invalid ADDRESS_PARSER_MODE');
+  if (!['conditional', 'always'].includes(policy)) throw new Error('Invalid LIBPOSTAL_POLICY');
   const base = url ? new URL(url) : null;
   if (base && !['http:', 'https:'].includes(base.protocol)) throw new Error('Invalid LIBPOSTAL_URL');
   return {
     mode,
-    async parse(normalized) {
+    async parse(normalized, parts = normalized.split(', ').filter(Boolean)) {
       const start = performance.now();
-      const result = parseRules(normalized,{enhanced,rural});
+      const result = parseParts(parts, {enhanced, rural});
+      if (suspiciousRoad(result.components.road)) result.reviewReason = 'possible_admin_in_road';
+      const skip = mode === 'hybrid' && policy === 'conditional' && skipReason(result, parts);
       let modelStatus = mode === 'rules' ? 'disabled' : 'unavailable';
       let model = [];
-      if (mode === 'hybrid' && base) {
+      if (skip) modelStatus = 'skipped';
+      else if (mode === 'hybrid' && base) {
         try {
           const response = await fetcher(new URL('/parse', base), {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -132,20 +162,32 @@ export function createAddressParser({ mode = 'rules', url, timeoutMs = 1500, fet
       }
       // Only recover detail fields from model when they are present in the original text.
       // Administrative predictions are visible as evidence, not accepted as verified geography.
+      // Do not recover a house number from a ward or a number-only street name.
+      const details = model.length ? result.unclassified.map(p => fold(p.value)) : [];
+      let changed = false;
       for (const { label, value } of model) {
+        if (label === 'road' && result.reviewReason && value.trim() &&
+            fold(value).replace(/^(duong|pho) /u, '') !== fold(result.components.road)) {
+          result.modelConflict = 'road';
+        }
         if (!['house_number', 'road'].includes(label) || result.components[label] || !value.trim()) continue;
         // A model frequently mistakes a hamlet/group/ward number for a house
         // or the name of a hamlet for a street. Keep such predictions raw.
         if (rural && result.localities?.length) continue;
         if (label === 'house_number' && !/^[0-9]+[\p{L}]?(?:[/-](?:\d+[\p{L}]?|[\p{L}]))*$/iu.test(value)) continue;
-        const text = fold(normalized);
         const literal = fold(value);
-        const index = text.indexOf(literal);
-        if (index < 0 || /[\p{L}\p{N}/-]/u.test(text[index - 1] ?? '') || /[\p{L}\p{N}/-]/u.test(text[index + literal.length] ?? '')) continue;
+        if (!literal || !details.some(text => {
+          const index = text.indexOf(literal);
+          return index >= 0 && !/[\p{L}\p{N}/-]/u.test(text[index - 1] ?? '') &&
+            !/[\p{L}\p{N}/-]/u.test(text[index + literal.length] ?? '');
+        })) continue;
+        if (label === 'road' && (adminTypes.test(value) || suspiciousRoad(value))) continue;
+        changed = true;
         result.components[label] = label === 'house_number' ? value.toUpperCase() : value;
         result.sources[label] = 'libpostal';
       }
-      result.alley = inferAlley(result.components);
+      if (changed) result.alley = inferAlley(result.components);
+      if (skip) result.modelSkipReason = skip;
       return { mode, modelStatus, ...result, model, durationMs: Number((performance.now() - start).toFixed(2)) };
     },
   };

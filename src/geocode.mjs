@@ -13,14 +13,21 @@ function nameKey(value) {
   return value.replace(adminPrefix, '').replace(villagePrefix, '').trim().toLocaleLowerCase('vi');
 }
 
-export function queryPlan(address, { adminMode = 'legacy', mapping, vnNormalization='apply', ruralSearch='apply' } = {}) {
+export function normalizeAddress(address, { vnNormalization='apply', ruralSearch='apply' } = {}) {
   let parts = address.normalize('NFC').replace(/[;\n\r]+/g, ',').split(',')
     .map((part) => part.trim().replace(/\s+/g, ' '))
     .filter(Boolean)
     .map(expandAdminPrefix);
   parts=normalizeVietnamParts(parts,{admin:vnNormalization==='apply',rural:ruralSearch==='apply'});
   if (nameKey(parts.at(-1) ?? '') === 'việt nam') parts.pop();
-  const normalized = parts.join(', ');
+  return {parts, normalized: parts.join(', ')};
+}
+
+export function queryPlan(address, options = {}) {
+  return buildQueryPlan(normalizeAddress(address, options), options);
+}
+
+function buildQueryPlan({parts, normalized}, {adminMode = 'legacy', mapping} = {}) {
   const alias = adminMode === 'off' ? null : mapping ?? (adminMode === 'apply' ? null : getAdministrativeMapping(parts));
   const detail = alias ? parts.slice(0, -alias.former.length) : parts.slice(0, 1);
   const variants = [{ kind: 'normalized', query: normalized }];
@@ -56,6 +63,15 @@ function integrateCatalogContext(parsed, parts, context) {
   }
   return {...parsed,components,sources,unclassified:parsed.unclassified.filter(v=>!known.has(v.index))};
 }
+function resolveAdministration(resolver, parts, includeContext) {
+  if (resolver.resolve) return resolver.resolve(parts, {includeContext});
+  // Also support injected resolvers exposing the individual operations.
+  const context = resolver.mode === 'apply' && includeContext ? resolver.recognizeContext?.(parts) : null;
+  let conversion = resolver.convert(parts, {direction: 'old_to_new'});
+  if (conversion?.reason === 'legacy_chain_not_found') conversion = resolver.current?.(parts) ?? conversion;
+  return {context, conversion};
+}
+
 const rulesParser = createAddressParser();
 const REQUEST_BUDGET_MS = 22000;
 const SEARCH_TIMEOUT_MS = 8000;
@@ -92,17 +108,18 @@ export async function geocode(address, provider, observer, parser = rulesParser,
   const vnNormalization=options.vnNormalization??'apply';
   const contextSearch=options.contextSearch??'apply';
   const ruralSearch=options.ruralSearch??'apply';
-  const initial = queryPlan(address, { adminMode,vnNormalization,ruralSearch });
+  const initial = normalizeAddress(address, {vnNormalization, ruralSearch});
   if(parser===rulesParser&&(vnNormalization==='off'||ruralSearch==='off'))parser=createAddressParser({enhanced:vnNormalization==='apply',rural:ruralSearch==='apply'});
-  let parsed = await parser.parse(initial.normalized);
-  const catalogContext=adminMode==='apply'&&vnNormalization==='apply'?options.adminResolver.recognizeContext?.(initial.parts):null;
-  if(catalogContext)parsed=integrateCatalogContext(parsed,initial.parts,catalogContext);
-  let conversion = ['observe','apply'].includes(adminMode)
-    ? options.adminResolver.convert(initial.parts, { direction: 'old_to_new' }) : null;
-  if(conversion?.reason==='legacy_chain_not_found') conversion=options.adminResolver.current(initial.parts)??conversion;
+  let parsed = await parser.parse(initial.normalized, initial.parts);
+  const {context: catalogContext, conversion} = ['observe','apply'].includes(adminMode)
+    ? resolveAdministration(options.adminResolver, initial.parts, vnNormalization === 'apply')
+    : {context: null, conversion: null};
+  if (catalogContext) parsed = integrateCatalogContext(parsed, initial.parts, catalogContext);
   const mapped = adminMode === 'apply' && ['exact','current'].includes(conversion?.status) ? conversion.mapping : null;
-  const plan = enrichPlan({...(mapped ? queryPlan(address, { adminMode, mapping: mapped,vnNormalization,ruralSearch }) : initial),
+  const plan = enrichPlan({...buildQueryPlan(initial, {adminMode, mapping: mapped}),
     conversion,catalogContext,contextSearch,ruralSearch}, parsed);
+  const reviewOnly = Boolean(parsed.reviewReason) ||
+    (adminMode === 'apply' && conversion?.reason === 'historical_ward_type_mismatch');
   const geonames = observer?.observe(plan);
   const whosonfirst = wofObserver?.observe(plan);
   const candidates = new Map();
@@ -146,7 +163,7 @@ export async function geocode(address, provider, observer, parser = rulesParser,
     attempts.push({ ...variant, resultCount: rows.length, results: rows });
     const validRows = [];
     for (const row of rows) {
-      const candidate = candidateFrom(row, variant.kind, plan, adminMode==='apply'&&conversion?.reason==='historical_ward_type_mismatch'?{...variant,reviewOnly:true}:variant);
+      const candidate = candidateFrom(row, variant.kind, plan, reviewOnly ? {...variant, reviewOnly:true} : variant);
       if (!candidate) continue;
       validRows.push(row);
       const key = candidate.osmType && candidate.osmId

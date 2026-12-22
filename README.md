@@ -147,7 +147,7 @@ GEOCODE_CACHE_MODE=off
 
 | Biến / tùy chọn | Ý nghĩa |
 |---|---|
-| `ADDRESS_PARSER_MODE=hybrid` | Gọi Libpostal qua service nội bộ; fallback rules nếu parser lỗi |
+| `ADDRESS_PARSER_MODE=hybrid` | Chạy Rules trước, gọi Libpostal theo LIBPOSTAL_POLICY |
 | `--profile hybrid` | Kích hoạt service `address-parser` của Compose |
 | `GEONAMES_MODE=observe` | Đối chiếu GeoNames, không lọc cứng ứng viên |
 | `WOF_MODE=observe` | Đối chiếu địa danh WOF, không lọc cứng |
@@ -284,7 +284,7 @@ Checklist nghiệm thu cài đặt:
 | `docker compose --profile hybrid ps -a` | nominatim/address-parser chạy/healthy, demo chạy, 3 job init Exited (0) |
 | `GET /api/health` | HTTP 200, `ready: true`, `mode: nominatim`, `addressParserMode: hybrid` |
 | Parser health nội bộ | `ready: true`; API demo health không tự kiểm tra sidecar |
-| `POST /api/geocode` → `addressParser` | `mode: hybrid`, `modelStatus: ok` với địa chỉ mẫu; có `model`, `components` |
+| `POST /api/geocode` → `addressParser` | `mode: hybrid`, `modelStatus: skipped` với mẫu 53/5a khi dùng `conditional`, xem thêm `modelSkipReason` |
 | GeoNames | `geonames.status` là found/ambiguous/no_match, không phải unavailable; có snapshot khi đọc được index |
 | WOF | `whosonfirst.status: ready` trong health; `boundaries.status: ready` nếu đã import boundary |
 | Reverse | `reverseValidationMode: off` theo cấu hình mặc định; `reverseValidation.status: disabled` trong geocode |
@@ -795,7 +795,26 @@ Pipeline: địa chỉ gốc → chuẩn hóa/alias → Address Parser → GeoNa
 
 Thực hiện [quy trình cài mới Hybrid](#3-cài-mới-hybrid-khuyến-nghị) hoặc [nâng cấp từ bản đang chạy](#4-nâng-cấp-từ-bản-đang-chạy). Python chỉ chạy trong container `address-parser`; API/UI và script đồng bộ chạy Node.js. Dockerfile xử lý ARM64 bằng `--disable-sse2`; cần kiểm chứng build thực tế theo kiến trúc host trước khi triển khai UAT.
 
-UI có phần Phân tích địa chỉ; JSON copy chứa components, sources, unclassified, detailIndexes, modelStatus (ok/empty/unavailable/disabled), model, durationMs, GeoNames, Who’s On First và raw Nominatim responses. Phú Nhuận không có tiền tố hành chính được giữ là tên chưa phân loại vì có thể chỉ địa bàn cũ hoặc phường mới. Không tự suy ra phường từ số nhà.
+UI có phần Phân tích địa chỉ; JSON copy chứa components, sources, unclassified, detailIndexes, modelStatus (ok/empty/unavailable/disabled/skipped), model, durationMs, GeoNames, Who’s On First và raw Nominatim responses. Phú Nhuận không có tiền tố hành chính được giữ là tên chưa phân loại vì có thể chỉ địa bàn cũ hoặc phường mới. Không tự suy ra phường từ số nhà.
+
+### Khi nào Hybrid gọi Libpostal?
+
+`ADDRESS_PARSER_MODE=hybrid` dùng `LIBPOSTAL_POLICY=conditional` theo mặc định. Khi parser chạy, `addressParser.modelStatus=skipped` và `model=[]` cho biết hệ thống chủ động bỏ qua HTTP. Xem `modelSkipReason` để phân biệt các trường hợp.
+
+| Lý do | Điều kiện |
+|---|---|
+| `complete_detail` | Rules đã nhận diện số nhà và đường, không thấy dấu hiệu địa giới lẫn vào tên đường |
+| `rural_locality` | Có `localities` và bước hợp nhất sẽ bỏ qua dự đoán từ model |
+| `street_only` | Có đường, thiếu số nhà, không còn phần chưa phân loại |
+| `administrative_only` | Chỉ nhận diện các cấp hành chính |
+
+`VN_NORMALIZATION_MODE=apply` hỗ trợ tiền tố “Nhà số”, “Nhà” và tách một số chuỗi thiếu dấu phẩy có cấp hành chính rõ ràng, ví dụ `12 Nguyễn Huệ Phường Bến Nghé Quận 1 TP.HCM`. Parser cũng nhận diện “Đặc khu” và “ĐK.” ở cấp xã. Nếu còn dấu hiệu địa giới trong tên đường, `reviewReason=possible_admin_in_road` giữ các ứng viên ở `reviewOnly`. Dự đoán tên đường khác được đánh dấu `modelConflict=road` và không ghi đè Rules. Model chỉ bổ sung số nhà và đường từ phần văn bản chưa phân loại.
+
+Nếu ngữ cảnh chỉ còn một xã, phường hoặc đặc khu và không có mapping, hệ thống giữ truy vấn đầy đủ. Việc bỏ qua các truy vấn hẻm và đường trong trường hợp này có thể giảm số gợi ý cần duyệt.
+
+Dùng `LIBPOSTAL_POLICY=always` để thu dự đoán thô khi so sánh. Chế độ này chỉ thay đổi tần suất gọi. Cache hit vẫn bỏ qua parser. Tạo lại container demo sau khi đổi cấu hình. `GET /api/health` có `libpostalPolicy` và ba bộ đếm trong `metrics` gồm `parserCalls` (lượt phân tích), `libpostalCalls` (lượt gọi HTTP kể cả lỗi) và `libpostalSkipped` (lượt chủ động bỏ qua). Nếu service lỗi, `modelStatus=unavailable` và API dùng Rules, không lưu response đó vào cache.
+
+GeoNames và WOF tái sử dụng chuỗi đã tách, bỏ qua chi tiết số nhà và đường. WOF vẫn xét phần có địa danh nhỏ đi kèm. Cơ chế kiểm tra polygon và điều kiện duyệt tọa độ giữ nguyên.
 
 ### Benchmark parser
 
@@ -807,7 +826,7 @@ npm run benchmark:parser
 docker compose --profile hybrid exec -e LIBPOSTAL_URL=http://address-parser:8081 demo node scripts/benchmark-parser.mjs
 ```
 
-Tập mẫu nhỏ chỉ kiểm thử chức năng. Thay bằng JSON cục bộ gồm các item `{address, expected}`, với expected là các field có nhãn chính xác (null nếu chưa xác định). Có thể chạy trên host: `npm run benchmark:parser -- /path/to/labeled.json`, hoặc mount dữ liệu vào thư mục data đã có và truyền đường dẫn trong container. Nếu có LIBPOSTAL_URL, script so sánh rules/hybrid, ghi số trường khớp, tỷ lệ khớp toàn bộ (exact/rows), trạng thái model, P50/P95 latency. Hybrid unavailable làm lệnh exit 1. Không xuất địa chỉ thô trong báo cáo tổng hợp. Không sử dụng thông tin khách hàng thật trong repo; chuẩn bị 1.000–5.000 địa chỉ đã ẩn danh để đo trước khi dùng production. Số liệu chưa phải benchmark GeoNames/Nominatim hay độ chính xác tọa độ.
+Tập mẫu nhỏ chỉ kiểm thử chức năng. Thay bằng JSON cục bộ gồm các item `{address, expected}`, với expected là các field có nhãn chính xác (null nếu chưa xác định). Có thể chạy trên host: `npm run benchmark:parser -- /path/to/labeled.json`, hoặc mount dữ liệu vào thư mục data đã có và truyền đường dẫn trong container. Nếu có LIBPOSTAL_URL, chạy lần lượt với LIBPOSTAL_POLICY=always và conditional trên cùng tập mẫu. Script so sánh rules/hybrid, ghi số lần gọi HTTP, số trường khớp, tỷ lệ khớp toàn bộ (exact/rows), trạng thái model, P50/P95 latency. Hybrid unavailable làm lệnh exit 1. Không xuất địa chỉ thô trong báo cáo tổng hợp. Không sử dụng thông tin khách hàng thật trong repo; chuẩn bị 1.000–5.000 địa chỉ đã ẩn danh để đo trước khi dùng production. Số liệu chưa phải benchmark GeoNames/Nominatim hay độ chính xác tọa độ.
 
 ### Khắc phục lỗi build Libpostal trên ARM64
 
@@ -920,7 +939,8 @@ Các biến dưới đây nằm trong `.env.example`. Tạo hoặc bổ sung và
 | Biến | Mặc định | Giá trị / tác dụng |
 |---|---|---|
 | `GEOCODER_MODE` | nominatim (Docker), fixture (host) | nominatim = OSM thật; off = không gọi Nominatim; fixture = test giả lập |
-| `ADDRESS_PARSER_MODE` | rules | rules = parser nội bộ, không chạy Libpostal; hybrid = Libpostal + fallback rules |
+| `ADDRESS_PARSER_MODE` | rules | rules = parser nội bộ, không chạy Libpostal; hybrid = Rules trước, Libpostal bổ sung chi tiết |
+| `LIBPOSTAL_POLICY` | conditional | `conditional` gọi khi cần, `always` gọi cho mỗi lượt phân tích Hybrid |
 | `GEONAMES_MODE` | observe | off / observe |
 | `WOF_MODE` | observe | off / observe |
 | `WOF_INCLUDE_BOUNDARIES` | true | true / false, điều khiển import geometry WOF |
@@ -989,7 +1009,7 @@ GEOCODE_CACHE_NEGATIVE_TTL_SECONDS=900
 GEOCODE_CACHE_MAX_ENTRIES=20000
 ```
 
-Cache SQLite tách riêng khỏi DB nguồn, không mất khi restart container. Cache có hai tầng: response địa chỉ đầy đủ (tránh parser và geocoder) và search query (tái sử dụng truy vấn giống nhau giữa các biến thể, kể cả cũ/mới). Không merge số nhà, hẻm, tên đường hay địa bàn khác nhau bằng fuzzy matching. Không cache lỗi kết nối hoặc toàn bộ response chưa hoàn chỉnh. Namespace phụ thuộc provider/snapshot/parser, modes (bao gồm ba mode nâng cấp), phiên bản thuật toán và metadata nguồn; bản nâng cấp này đổi namespace v2 nên không tái sử dụng kết quả v1; thay version khi OSM/model thay đổi. Nếu dùng replication liên tục mà chưa có quy trình đổi version theo snapshot thì giữ cache off. Cache off không đọc/ghi DB; read_only không tạo mới DB; cache miss ở geocoder off trả HTTP 503, API chuyển địa chỉ vẫn hoạt động.
+Cache SQLite tách riêng khỏi DB nguồn, không mất khi restart container. Cache có hai tầng: response địa chỉ đầy đủ (tránh parser và geocoder) và search query (tái sử dụng truy vấn giống nhau giữa các biến thể, kể cả cũ/mới). Không merge số nhà, hẻm, tên đường hay địa bàn khác nhau bằng fuzzy matching. Không cache lỗi kết nối hoặc toàn bộ response chưa hoàn chỉnh. Namespace phụ thuộc provider/snapshot/parser, modes (bao gồm ba mode nâng cấp), phiên bản thuật toán và metadata nguồn; bản này dùng namespace v5 và tách cache theo LIBPOSTAL_POLICY; thay version khi OSM/model thay đổi. Nếu dùng replication liên tục mà chưa có quy trình đổi version theo snapshot thì giữ cache off. Cache off không đọc/ghi DB; read_only không tạo mới DB; cache miss ở geocoder off trả HTTP 503, API chuyển địa chỉ vẫn hoạt động.
 
 Cache có địa chỉ dân sự và kết quả địa lý: chỉ dùng nội bộ, phân quyền volume, TTL phù hợp, backup được kiểm soát và không đưa cache vào Git. Khi cần xóa, dừng demo trước và xác minh đúng volume cache của Compose project; không xóa volume Nominatim. TTL được kiểm tra khi đọc; bản ghi hết hạn được dọn khi ghi mới, không phải cơ chế xóa vật lý đúng thời điểm TTL.
 

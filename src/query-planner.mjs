@@ -1,12 +1,13 @@
 import { expandAdminPrefix } from './vietnam-address.mjs';
 import { verifiedAdminChain } from './candidate-validation.mjs';
-import { inferAlley, parseAlleyRoad } from './address-parser.mjs';
+import { parsedAlley, parseAlleyRoad } from './address-parser.mjs';
 import { adminContextEvidence } from './admin-mapping.mjs';
 
 export const MAX_QUERY_VARIANTS = 12;
 const normalize = value => String(value ?? '').normalize('NFC').toLocaleLowerCase('vi').trim().replace(/\s+/g, ' ');
 const roadKey = value => normalize(value).replace(/^(đường|phố)\s+/u, '');
-const contextOf = (plan, parsed) => plan.normalized.split(', ').flatMap((part,index)=>
+const planParts = plan => plan.parts ?? plan.normalized.split(', ');
+const contextOf = (plan, parsed) => planParts(plan).flatMap((part,index)=>
   !parsed.detailIndexes.includes(index)?[part]:(parsed.localities??[]).filter(l=>l.index===index).map(l=>l.value));
 const join = (detail, context) => [detail, ...context].filter(Boolean).join(', ');
 const variantKey = variant => variant.structured
@@ -88,7 +89,7 @@ function ruralVariants(plan,parsed) {
   const named=localities.filter(l=>!/^tổ(?: dân phố)?$/u.test(l.type));
   if(named.length!==1)return [];
   const locality=named[0];
-  const original=plan.normalized.split(', ').slice(Math.max(...localities.map(l=>l.index))+1);
+  const original=planParts(plan).slice(Math.max(...localities.map(l=>l.index))+1);
   const possible=plan.adminMode==='apply'&&plan.contextSearch!=='off'&&plan.conversion?.status==='ambiguous'&&
     plan.conversion.candidates?.length<=4?plan.conversion.candidates.map(t=>t.chain).filter(c=>c?.length===2):[];
   const contexts=[...(plan.areas?[{chain:plan.areas.current}]:[]),
@@ -113,6 +114,12 @@ export function enrichPlan(plan, parsed) {
     ...variant, scope: variant.scope ?? (variant.kind === 'area_only' ? 'area' : samePathScope),
   }));
   const context = contextOf(plan, parsed);
+  // A ward alone cannot disambiguate an alley or street across provinces.
+  // Keep the complete query, including the original house number.
+  if (road && !mapped && components.ward && !components.city && !components.district &&
+      context.length === 1 && !parsed.unclassified.length) {
+    return {...plan, parsed, variants: existing, fullQueryOnly: true};
+  }
   const high = existing.filter(variant => variant.scope !== 'area');
   const lower = [];
   // Only strip detail portions confidently identified by rules. Libpostal-only
@@ -124,7 +131,7 @@ export function enrichPlan(plan, parsed) {
       if (info) high.push({ kind: 'structured_address', query: join(exactDetail, context), scope: 'address', ...info });
     }
 
-    const alley = parsed.alley ?? inferAlley(components);
+    const alley = parsedAlley(parsed);
     if (alley) {
       const alleyDetail = alley.evidence === 'explicit' ? road : [alley.prefix, alley.number, alley.road].join(' ');
       if (alley.evidence === 'hypothesis' && house) {
@@ -176,12 +183,12 @@ function wardViewbox(row,plan) {
 
 export function discoverVariants(plan, rawRows) {
   const parsed = plan.parsed;
-  if (plan.contextSearch==='off'||!parsed?.components.road || !parsed?.components.house_number || !Array.isArray(rawRows)) return [];
+  if (plan.fullQueryOnly || plan.contextSearch==='off'||!parsed?.components.road || !parsed?.components.house_number || !Array.isArray(rawRows)) return [];
   const { road, house_number: house } = parsed.components;
   if (parsed.sources.road !== 'rules' || !parsed.detailIndexes.length) return [];
-  const alley = parsed.alley ?? inferAlley(parsed.components);
+  const alley = parsedAlley(parsed);
   const baseRoad = alley?.road ?? road;
-  const parts = plan.normalized.split(', ');
+  const parts = planParts(plan);
   const found = [];
   for (const row of rawRows) {
     const address = row?.address;
