@@ -26,6 +26,30 @@ function formatAdministrativeAddress(result, adminMode) {
   };
 }
 
+function hasCoordinates(candidate) {
+  return candidate && Number.isFinite(candidate.lat) && Math.abs(candidate.lat) <= 90 &&
+    Number.isFinite(candidate.lon) && Math.abs(candidate.lon) <= 180;
+}
+
+// Review is presentation only: prefer the scoring engine's top reference,
+// otherwise use the first valid result in the existing evidence-ranked list.
+// This also supports scoring off, partial searches and older cache records.
+function formatReviewCandidate(result) {
+  const top = result.selection?.top;
+  const candidate = hasCoordinates(top) ? top : result.candidates?.find(hasCoordinates);
+  if (!candidate) return null;
+  const score = candidate.confidenceScore ?? candidate.score;
+  return {
+    address: typeof candidate.label === 'string' && candidate.label.trim() ? candidate.label : null,
+    lat: candidate.lat,
+    lon: candidate.lon,
+    confidenceScore: Number.isFinite(score) ? score : null,
+    matchLevel: candidate.matchLevel ?? null,
+    coordinateKind: result.coordinateKind ?? null,
+    routingEligible: false,
+  };
+}
+
 export function compactGeocodeResponse(rawAddress, result, { adminMode = 'legacy' } = {}) {
   const scoring = result.selection;
   const suggested = result.suggested;
@@ -33,10 +57,10 @@ export function compactGeocodeResponse(rawAddress, result, { adminMode = 'legacy
     result.status === 'candidate' && suggested &&
     ['single_verified_candidate', 'score_margin_passed'].includes(scoring.reason) &&
     Number.isFinite(suggested.confidenceScore) &&
-    Number.isFinite(suggested.lat) && Math.abs(suggested.lat) <= 90 &&
-    Number.isFinite(suggested.lon) && Math.abs(suggested.lon) <= 180
+    hasCoordinates(suggested)
     ? suggested : null;
 
+  const status = picked ? 'candidate' : result.status === 'unresolved' ? 'unresolved' : 'needs_review';
   return {
     rawAddress,
     normalizedAddress: result.normalizedAddress,
@@ -46,7 +70,8 @@ export function compactGeocodeResponse(rawAddress, result, { adminMode = 'legacy
     confidenceScore: picked?.confidenceScore ?? null,
     matchLevel: picked?.matchLevel ?? null,
     coordinateKind: picked ? result.coordinateKind : null,
-    status: picked ? 'candidate' : result.status === 'unresolved' ? 'unresolved' : 'needs_review',
+    status,
+    reviewCandidate: status === 'needs_review' ? formatReviewCandidate(result) : null,
     reason: scoring?.mode !== 'apply' ? 'confidence_scoring_disabled'
       : result.searchStatus !== 'complete' ? 'search_incomplete'
       : picked ? scoring.reason : result.status === 'candidate' ? 'invalid_selected_candidate' : scoring.reason ?? result.reason,

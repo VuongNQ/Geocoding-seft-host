@@ -366,6 +366,7 @@ Ví dụ response từ fixture (tọa độ giả lập, catalog hardcode legacy
   "matchLevel": "village",
   "coordinateKind": "synthetic",
   "status": "candidate",
+  "reviewCandidate": null,
   "reason": "single_verified_candidate",
   "routingEligible": false
 }
@@ -375,8 +376,38 @@ Ví dụ response từ fixture (tọa độ giả lập, catalog hardcode legacy
 - `normalizedAddress` là chuỗi đầu vào đã được chuẩn hóa theo pipeline trước khi đổi địa giới; giữ nguyên các chi tiết số nhà, hẻm, thôn/ấp/tổ.
 - `updatedAddress` thay duy nhất phần chuỗi hành chính đã có mapping xác định. Với `ADMIN_RESOLVER_MODE=apply`, `administrativeStatus=exact` là chuyển đổi xác định và `current` là đã ở hệ thống hiện hành; `legacy` là mapping hardcode trước đây. Nếu chuyển đổi mơ hồ, thiếu dữ liệu, tắt dịch vụ hoặc ở chế độ quan sát, `updatedAddress=null`; xem `administrativeStatus` (`ambiguous`, `unresolved`, `disabled`, `observed_exact` / `observed_current` / `observed_ambiguous` / `observed_unresolved`).
 - `lat`, `lon`, `confidenceScore`, `matchLevel` và `coordinateKind` chỉ lấy từ ứng viên `suggested` đã được Confidence Scoring chọn sau khi search hoàn tất. Không tự lấy `candidates[0]`, không dùng xác nhận thủ công như một kết quả scoring. Khi điểm hoặc chênh lệch không đủ, search còn partial, scoring tắt hoặc không có ứng viên, các trường này đều là `null`. `status` và `reason` cho biết vì sao cần duyệt hoặc không tìm thấy.
+- Khi `status=needs_review`, `reviewCandidate` hiển thị ứng viên để kiểm tra: ưu tiên `selection.top` do Confidence Scoring xếp hạng; nếu chưa có top hợp lệ (ví dụ scoring tắt), dùng ứng viên có tọa độ hợp lệ đầu tiên trong danh sách đã xếp hạng theo bằng chứng. Trường này không phải kết quả lựa chọn, không thay đổi trạng thái hay tự điền `lat/lon` chính thức. `reviewCandidate=null` khi không có ứng viên hợp lệ hoặc trạng thái là `candidate` / `unresolved`.
 - `routingEligible=false` được giữ để không tự động đưa tọa độ đại diện hoặc giả lập vào lộ trình. `candidate` là đề xuất, không đồng nghĩa địa chỉ đã được người vận hành xác minh. Kết quả cập nhật hành chính và kết quả chọn tọa độ độc lập: có thể xác định địa chỉ mới nhưng chưa chọn được tọa độ (hoặc ngược lại).
 - Không có biến môi trường mới. Khuyến nghị `ADMIN_RESOLVER_MODE=apply` và `CONFIDENCE_SCORING_MODE=apply`. Mọi ngưỡng scoring đều lấy từ cấu hình hiện tại. Lỗi request và lỗi upstream giữ nguyên HTTP status như API đầy đủ.
+
+Ví dụ một phần response `needs_review` từ fixture (tọa độ đại diện giả lập của khu vực, không phải vị trí số nhà):
+
+```json
+{
+  "status": "needs_review",
+  "lat": null,
+  "lon": null,
+  "confidenceScore": null,
+  "reviewCandidate": {
+    "address": "Phường Bồng Sơn, Gia Lai, Việt Nam",
+    "lat": 14.43,
+    "lon": 109.04,
+    "confidenceScore": 67,
+    "matchLevel": "area",
+    "coordinateKind": "synthetic",
+    "routingEligible": false
+  },
+  "reason": "no_verified_detail",
+  "routingEligible": false
+}
+```
+
+Với file JSON batch rút gọn, lọc các ứng viên cần duyệt mà vẫn giữ riêng tọa độ tham khảo:
+
+```bash
+jq '[.[] | select(.status == "needs_review") |
+  {id, rawAddress, updatedAddress, reason, reviewCandidate}]' geocoding-results-compact.json
+```
 
 Test riêng: `node --test src/geocode-compact.test.mjs`.
 
