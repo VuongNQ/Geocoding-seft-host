@@ -342,6 +342,44 @@ Với OSM, `UPDATE_MODE=none` giữ snapshot PoC; đổi `PBF_URL` không đồn
 
 Sau mỗi lần tra cứu, khối **JSON tra cứu đầy đủ** hiển thị địa chỉ gốc (request), mã HTTP và toàn bộ response API DRS. Nút **Sao chép JSON** lấy đúng nội dung đang hiển thị. Mỗi phần tử attempts chứa results với nguyên dữ liệu ứng viên mà Nominatim trả về cho truy vấn đó (tối đa 5), bao gồm các trường gốc như address, place_rank, importance, boundingbox và osm_id khi có. Ứng viên bị lọc khỏi kết quả DRS vẫn xuất hiện trong results. GeoNames hiển thị toàn bộ dữ liệu quan sát mà API trả về. Lỗi HTTP và lỗi kết nối cũng có JSON chẩn đoán.
 
+### API rút gọn cho DRS Map — POST /api/geocode/compact
+
+Dùng cùng body `{"address":"..."}` như `POST /api/geocode`. Endpoint mới dùng chung pipeline Hybrid, catalog hành chính, Confidence Scoring, cache và dedup; chỉ rút gọn JSON ở bước trả response. Không phát sinh truy vấn Nominatim bổ sung để tạo response. API đầy đủ và các API xác nhận thủ công vẫn giữ nguyên.
+
+```bash
+curl -fsS http://127.0.0.1:3000/api/geocode/compact \
+  -H 'Content-Type: application/json' \
+  -d '{"address":"Lộc Giang, X. Ân Tường Đông, H. Hoài Ân, Bình Định"}'
+```
+
+Ví dụ response từ fixture (tọa độ giả lập, catalog hardcode legacy; không dùng để định tuyến):
+
+```json
+{
+  "rawAddress": "Lộc Giang, X. Ân Tường Đông, H. Hoài Ân, Bình Định",
+  "normalizedAddress": "Lộc Giang, xã Ân Tường Đông, huyện Hoài Ân, Bình Định",
+  "updatedAddress": "Lộc Giang, xã Hoài Ân, Gia Lai",
+  "administrativeStatus": "legacy",
+  "lat": 14.28,
+  "lon": 108.95,
+  "confidenceScore": 89,
+  "matchLevel": "village",
+  "coordinateKind": "synthetic",
+  "status": "candidate",
+  "reason": "single_verified_candidate",
+  "routingEligible": false
+}
+```
+
+- `rawAddress` giữ đúng chuỗi của request, kể cả khi response cache hit hoặc request được dedup.
+- `normalizedAddress` là chuỗi đầu vào đã được chuẩn hóa theo pipeline trước khi đổi địa giới; giữ nguyên các chi tiết số nhà, hẻm, thôn/ấp/tổ.
+- `updatedAddress` thay duy nhất phần chuỗi hành chính đã có mapping xác định. Với `ADMIN_RESOLVER_MODE=apply`, `administrativeStatus=exact` là chuyển đổi xác định và `current` là đã ở hệ thống hiện hành; `legacy` là mapping hardcode trước đây. Nếu chuyển đổi mơ hồ, thiếu dữ liệu, tắt dịch vụ hoặc ở chế độ quan sát, `updatedAddress=null`; xem `administrativeStatus` (`ambiguous`, `unresolved`, `disabled`, `observed_exact` / `observed_current` / `observed_ambiguous` / `observed_unresolved`).
+- `lat`, `lon`, `confidenceScore`, `matchLevel` và `coordinateKind` chỉ lấy từ ứng viên `suggested` đã được Confidence Scoring chọn sau khi search hoàn tất. Không tự lấy `candidates[0]`, không dùng xác nhận thủ công như một kết quả scoring. Khi điểm hoặc chênh lệch không đủ, search còn partial, scoring tắt hoặc không có ứng viên, các trường này đều là `null`. `status` và `reason` cho biết vì sao cần duyệt hoặc không tìm thấy.
+- `routingEligible=false` được giữ để không tự động đưa tọa độ đại diện hoặc giả lập vào lộ trình. `candidate` là đề xuất, không đồng nghĩa địa chỉ đã được người vận hành xác minh. Kết quả cập nhật hành chính và kết quả chọn tọa độ độc lập: có thể xác định địa chỉ mới nhưng chưa chọn được tọa độ (hoặc ngược lại).
+- Không có biến môi trường mới. Khuyến nghị `ADMIN_RESOLVER_MODE=apply` và `CONFIDENCE_SCORING_MODE=apply`. Mọi ngưỡng scoring đều lấy từ cấu hình hiện tại. Lỗi request và lỗi upstream giữ nguyên HTTP status như API đầy đủ.
+
+Test riêng: `node --test src/geocode-compact.test.mjs`.
+
 ## Chạy danh sách CSV
 
 Chạy lệnh sau khi API đã sẵn sàng (Node.js 24 trở lên).

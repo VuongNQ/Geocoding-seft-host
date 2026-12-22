@@ -12,6 +12,7 @@ import { createCache, cachedProvider, createDeduplicator, digest } from './geoco
 import { createLocalAddressPoints } from './local-address-points.mjs';
 import { inputKey } from './address-key.mjs';
 import { createAddressConfirmations } from './address-confirmations.mjs';
+import { compactGeocodeResponse } from './geocode-compact.mjs';
 
 const config = readConfig();
 const confirmations=createAddressConfirmations({mode:config.addressConfirmation,providerMode:config.provider,
@@ -97,7 +98,7 @@ const server=createServer(async (request,response)=>{
     try{return send(response,200,{ready:true,...health,...await provider.status()});}
     catch(error){return sendFailure(response,error,{ready:false,...health});}
   }
-  if(request.method!=='POST'||!['/api/geocode','/api/address/convert','/api/geocode/confirm','/api/geocode/confirmed'].includes(path))return send(response,404,{error:'not_found'});
+  if(request.method!=='POST'||!['/api/geocode','/api/geocode/compact','/api/address/convert','/api/geocode/confirm','/api/geocode/confirmed'].includes(path))return send(response,404,{error:'not_found'});
   if(request.headers['content-type']?.split(';')[0].trim().toLowerCase()!=='application/json')return send(response,415,{error:'expected_json'});
   if(active>=32)return send(response,429,{error:'busy'});
   active++;
@@ -128,6 +129,7 @@ const server=createServer(async (request,response)=>{
     const key=inputKey(address);
     const result=await dedup.run(key,()=>execute(address,key));
     if(result===null)return send(response,429,{error:'busy'});
+    if(path==='/api/geocode/compact')return send(response,200,compactGeocodeResponse(address,result,{adminMode:config.admin}));
     // Receipts and confirmations are request-time metadata; never persist them
     // in the response cache or share them through the deduplicator.
     const confirmationReady=confirmations.status().status==='ready';
