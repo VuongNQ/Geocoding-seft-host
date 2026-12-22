@@ -429,6 +429,29 @@ Sửa `.env` bằng editor trước, sau đó chọn đúng dòng. Các lệnh C
 
 Biến đã export trong shell có thể ghi đè `.env` của Compose. Nếu sửa `.env` nhưng mode không đổi, kiểm tra các biến shell và `docker compose --profile hybrid config --environment` trên máy riêng; output có thể chứa secret, không đưa nguyên output vào ticket/log công khai. `docker compose restart demo` chỉ khởi động lại process với environment cũ; dùng `up -d` để áp dụng `.env` mới.
 
+### Sửa lỗi Bash `set: pipefail: invalid option name` trên Windows
+
+Nếu log hiển thị `invalid option name` ngay dòng 2 `set -euo pipefail`, nguyên nhân thường là file script có xuống dòng **CRLF**: Bash đọc thành `pipefail\r`. Phải chạy bằng Bash, không dùng `sh scripts/start-stack.sh`. Repo đặt `*.sh text eol=lf` trong `.gitattributes` để các lần checkout tiếp theo giữ LF, kể cả khi Git Windows bật `core.autocrlf=true`. File đang có trên máy có thể vẫn cần chuyển một lần.
+
+Tại thư mục repo, mở PowerShell và chuyển riêng script sang LF, UTF-8 không BOM (giữ nội dung script):
+
+```powershell
+$scriptPath = (Resolve-Path .\scripts\start-stack.sh).Path
+$scriptText = [System.IO.File]::ReadAllText($scriptPath)
+$scriptText = $scriptText.Replace("`r`n", "`n")
+[System.IO.File]::WriteAllText($scriptPath, $scriptText, [System.Text.UTF8Encoding]::new($false))
+bash scripts/start-stack.sh
+```
+
+Lệnh cuối cần Bash từ Git for Windows hoặc WSL đã cài và truy cập được Docker. Với Git Bash / WSL / Linux, có thể chuyển file bằng:
+
+```bash
+sed -i 's/\r$//' scripts/start-stack.sh
+bash scripts/start-stack.sh
+```
+
+Cách khác trên mọi OS: trong VS Code đổi **CRLF → LF** ở thanh trạng thái và lưu **UTF-8 không BOM**. Không bỏ `pipefail` để che lỗi xuống dòng. Nếu chưa cần Bash, giữ mode trong `.env` và dùng các lệnh Compose một dòng theo bảng ở trên bằng PowerShell.
+
 ### API bằng PowerShell (UTF-8)
 
 Dùng `Invoke-RestMethod` để tránh khác biệt alias `curl` và cách escape JSON giữa Windows PowerShell và PowerShell 7. Các ví dụ dùng byte UTF-8 để giữ dấu tiếng Việt, không cần jq. Chạy từ thư mục repo; đổi cổng nếu đã đổi `DEMO_PORT`.
