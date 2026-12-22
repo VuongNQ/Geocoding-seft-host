@@ -127,7 +127,7 @@ export function createAdminResolver({mode='legacy',path='data/admin.sqlite',boun
     const matches = (found ?? lookup(parts)).currentMatches;
     if(matches.length!==1)return null;
     const w=matches[0],chain=[w.name,w.province];
-    return {status:'current',sourceDate:snapshot.date,snapshot,candidates:[{code:w.code,chain,resolution:w.resolution}],
+    return {status:'current',sourceDate:snapshot.date,snapshot,candidates:[{code:w.code,provinceCode:w.province_code,chain,resolution:w.resolution}],
       mapping:{former:parts.slice(-2),current:chain,source:{catalog:snapshot.sha256,reference:true}}};
   }
   function recognizeContext(parts, found) {

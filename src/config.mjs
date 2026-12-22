@@ -15,6 +15,7 @@ export function readConfig(env = process.env) {
     parser: mode(env, 'ADDRESS_PARSER_MODE', ['rules', 'hybrid'], 'rules'),
     geonames: mode(env, 'GEONAMES_MODE', ['off', 'observe'], 'observe'),
     wof: mode(env, 'WOF_MODE', ['off', 'observe'], 'observe'),
+    vnPolygon: mode(env, 'VN_POLYGON_MODE', ['off', 'observe'], 'observe'),
     wofPoint: mode(env, 'WOF_POINT_CHECK_MODE', ['off', 'observe'], env.WOF_INCLUDE_BOUNDARIES === 'false' ? 'off' : 'observe'),
     reverse: mode(env, 'REVERSE_VALIDATION_MODE', ['off', 'observe'], 'off'),
     admin: mode(env, 'ADMIN_RESOLVER_MODE', ['off', 'legacy', 'observe', 'apply'], 'legacy'),

@@ -51,6 +51,14 @@ services:
       WOF_MODE: "${WOF_MODE:-observe}"
       WOF_INCLUDE_BOUNDARIES: "${WOF_INCLUDE_BOUNDARIES:-true}"
 
+  vn-polygon-init:
+    <<: *data-init
+    entrypoint: ["node", "scripts/import-vn-polygon.mjs"]
+    command: ["--init"]
+    environment:
+      VN_POLYGON_MODE: "${VN_POLYGON_MODE:-observe}"
+      VN_POLYGON_ZIP: "${VN_POLYGON_ZIP:-}"
+
   admin-init:
     <<: *data-init
     entrypoint: ["node", "scripts/import-admin.mjs"]
@@ -70,6 +78,8 @@ services:
       REVERSE_VALIDATION_MODE: "${REVERSE_VALIDATION_MODE:-off}"
       WOF_MODE: "${WOF_MODE:-observe}"
       WOF_DB: /app/data/whosonfirst.sqlite
+      VN_POLYGON_MODE: "${VN_POLYGON_MODE:-observe}"
+      VN_POLYGON_DB: /app/data/vn-boundaries.sqlite
       GEOCODER_MODE: "${GEOCODER_MODE:-nominatim}"
       WOF_POINT_CHECK_MODE: "${WOF_POINT_CHECK_MODE:-observe}"
       ADMIN_RESOLVER_MODE: "${ADMIN_RESOLVER_MODE:-legacy}"
@@ -106,6 +116,8 @@ services:
       geonames-init:
         condition: service_completed_successfully
       wof-init:
+        condition: service_completed_successfully
+      vn-polygon-init:
         condition: service_completed_successfully
       admin-init:
         condition: service_completed_successfully

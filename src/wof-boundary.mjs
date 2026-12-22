@@ -103,8 +103,12 @@ function polygonRelation(polygon, lat, lon) {
 /** Classify a point relative to the union of the stored polygons. */
 export function pointRelation(geometry, lat, lon) {
   if (!validPoint(lat, lon)) return 'unavailable';
-  const prepared = prepareBoundary(geometry);
-  if (!prepared) return 'unavailable';
+  return preparedPointRelation(prepareBoundary(geometry),lat,lon);
+}
+
+// Reuse a validated immutable shape for repeated queries in the same area.
+export function preparedPointRelation(prepared, lat, lon) {
+  if (!prepared || !validPoint(lat,lon)) return 'unavailable';
   const [minLon, minLat, maxLon, maxLat] = prepared.bbox;
   if (lon < minLon - EPS || lat < minLat - EPS || lon > maxLon + EPS || lat > maxLat + EPS) return 'outside';
   let boundary = false;

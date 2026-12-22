@@ -5,6 +5,7 @@ import { geocode, normalizeAddress } from './geocode.mjs';
 import { createAddressParser } from './address-parser.mjs';
 import { createObserver } from './geonames.mjs';
 import { createWofObserver } from './whosonfirst.mjs';
+import { createVnPolygon } from './vn-polygon.mjs';
 import { readConfig } from './config.mjs';
 import { createAdminResolver } from './admin-resolver.mjs';
 import { createAdminBoundary } from './admin-boundary.mjs';
@@ -24,12 +25,13 @@ const parser = createAddressParser({ mode:config.parser,policy:config.libpostalP
   url:process.env.LIBPOSTAL_URL,enhanced:config.vnNormalization==='apply',rural:config.ruralSearch==='apply' });
 const observer = createObserver(process.env.GEONAMES_DB ?? 'data/geonames.sqlite',config.geonames!=='off');
 const wofObserver = createWofObserver(process.env.WOF_DB ?? 'data/whosonfirst.sqlite',config.wof!=='off');
+const vnPolygon = createVnPolygon({mode:config.vnPolygon, path:process.env.VN_POLYGON_DB});
 const provider = createProvider({ mode:config.provider,baseUrl:process.env.NOMINATIM_URL });
 const boundary = createAdminBoundary({mode:config.admin==='off'||config.admin==='legacy'?'off':config.admin==='observe'&&config.boundary==='apply'?'observe':config.boundary,path:process.env.ADMIN_BOUNDARY_FILE});
 const adminResolver = createAdminResolver({mode:config.admin,path:process.env.ADMIN_DB,boundary,enhanced:config.vnNormalization==='apply'});
 const sourceName=config.provider==='fixture'?'fixture':'nominatim';
 const namespace = (sourceName==='fixture'||config.osmVersion) && (config.parser==='rules'||config.parserVersion)
-  ? digest(['drs-cache-v5', config.libpostalPolicy,sourceName,config.osmVersion,config.parser,config.parserVersion,config.reverse,
+  ? digest(['drs-cache-v6', vnPolygon.status(),config.libpostalPolicy,sourceName,config.osmVersion,config.parser,config.parserVersion,config.reverse,
     localPoints.status(),config.confidenceScoring,config.confidenceMinScore,config.confidenceMinMargin,config.wofPoint,config.adaptiveSearch,config.vnNormalization,config.contextSearch,config.ruralSearch,observer.status(),wofObserver.status(),adminResolver.status()]) : null;
 const cache=createCache({mode:config.cache,path:process.env.GEOCODE_CACHE_DB??'data/cache/geocode.sqlite',
   ttl:config.ttl,negativeTtl:config.negativeTtl,maxEntries:config.maxEntries,namespace});
@@ -71,6 +73,7 @@ async function readJson(request) {
 }
 function cacheable(result){
   return result.searchStatus==='complete' && result.addressParser.modelStatus!=='unavailable'
+    && !(result.vnPolygon?.status==='unavailable' && vnPolygon.status().status==='ready')
     && result.geonames?.status!=='unavailable' && result.whosonfirst?.status!=='unavailable'
     && result.reverseValidation?.status!=='unavailable'
     && result.administrativeConversion?.reason!=='catalog_unavailable';
@@ -81,7 +84,7 @@ async function execute(address,key){
   if(provider.mode==='off')throw new NominatimError('geocoder_disabled');
   metrics.executions++;
   const result=await geocode(address,cached,observer,measuredParser,wofObserver,{reverseMode:config.reverse,wofPointMode:config.wofPoint,adminResolver,localPoints,adaptiveSearch:config.adaptiveSearch,vnNormalization:config.vnNormalization,contextSearch:config.contextSearch,ruralSearch:config.ruralSearch,confidenceScoring:config.confidenceScoring,
-    confidenceMinScore:config.confidenceMinScore,confidenceMinMargin:config.confidenceMinMargin});
+    vnPolygon,confidenceMinScore:config.confidenceMinScore,confidenceMinMargin:config.confidenceMinMargin});
   if(cacheable(result))cache.put('response',key,result,result.status!=='candidate');
   return {...result,cache:{status:config.cache==='off'?'disabled':'miss'}};
 }
@@ -100,7 +103,7 @@ const server=createServer(async (request,response)=>{
     const health={mode:provider.mode,addressParserMode:parser.mode,libpostalPolicy:config.libpostalPolicy,reverseValidationMode:config.reverse,
       wofPointCheckMode:config.wofPoint,confidenceScoringMode:config.confidenceScoring,confidenceMinScore:config.confidenceMinScore,
       confidenceMinMargin:config.confidenceMinMargin,addressConfirmation:confirmations.status(),localAddressPoints:localPoints.status(),adaptiveSearchMode:config.adaptiveSearch,vnNormalizationMode:config.vnNormalization,contextSearchMode:config.contextSearch,ruralSearchMode:config.ruralSearch,geonames:observer.status(),whosonfirst:wofObserver.status(),
-      administrative:adminResolver.status(),cache:cache.status(),dedup:dedup.status(),metrics};
+      vnPolygon:vnPolygon.status(),administrative:adminResolver.status(),cache:cache.status(),dedup:dedup.status(),metrics};
     if(provider.mode==='off')return send(response,200,{ready:true,...health,geocoderStatus:'disabled',reverseValidationStatus:config.reverse==='off'?'disabled':'disabled_dependency'});
     try{return send(response,200,{ready:true,...health,...await provider.status()});}
     catch(error){return sendFailure(response,error,{ready:false,...health});}

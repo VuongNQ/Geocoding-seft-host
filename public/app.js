@@ -157,7 +157,33 @@ $('lookup-confirmation').addEventListener('click',async()=>{
   } catch(error){$('confirmation-status').textContent=error.message;}
   finally{button.disabled=false;}
 });
+function renderVnPolygon(gis) {
+  const panel = $('vn-polygon');
+  panel.hidden = !gis || gis.status === 'disabled';
+  const list = $('vn-polygon-list');
+  list.replaceChildren();
+  if (panel.hidden) return;
+  const labels = {
+    synthetic: 'Bỏ qua tọa độ giả lập.', unavailable: 'Chưa thể đọc chỉ mục GIS Việt Nam.',
+    no_candidate: 'Chưa có tọa độ để đối chiếu.', no_context: 'Chưa xác định được mã xã kỳ vọng',
+    ambiguous: 'Nhiều địa bàn hoặc quan hệ chuyển đổi chưa rõ', boundary: 'Trên ranh giới',
+    no_coverage: 'Thiếu vùng bao phủ', inconsistent: 'Tỉnh và xã không nhất quán',
+    invalid_coordinate: 'Tọa độ không hợp lệ', match: 'Khớp địa bàn', mismatch: 'Lệch địa bàn'
+  };
+  const expected = gis.expected;
+  const codes = expected?.wardCode || expected?.wardCodes?.join(', ');
+  $('vn-polygon-status').textContent = labels[gis.status] ?? (codes
+    ? 'Mã cấp xã theo địa chỉ đầu vào · ' + codes : labels.no_context);
+  for (const check of gis.pointChecks) {
+    const areas = [...check.wards,...check.provinces].map(a => a.name + ' (' + a.code + ')');
+    const item = document.createElement('li');
+    item.textContent = ['Ứng viên ' + (check.candidateIndex + 1), labels[check.status], ...areas].join(' · ');
+    list.append(item);
+  }
+}
+
 function render(result, requestAddress) {
+  renderVnPolygon(result.vnPolygon);
   renderParser(result.addressParser);
   renderGeoNames(result.geonames);
   renderWof(result.whosonfirst);

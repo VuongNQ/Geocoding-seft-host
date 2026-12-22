@@ -191,8 +191,10 @@ export async function geocode(address, provider, observer, parser = rulesParser,
     }));
   }
   const reverseValidation = await observeReverse(provider, results[0], plan, options.reverseMode, remaining());
+  const vnPolygon = options.vnPolygon?.observe(results, conversion, suggested, provider.mode);
 
   return {
+    ...(vnPolygon && {vnPolygon}),
     ...(geonames && { geonames }),
     ...(whosonfirst && { whosonfirst }),
     mode: provider.mode,

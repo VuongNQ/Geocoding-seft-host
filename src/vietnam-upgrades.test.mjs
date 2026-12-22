@@ -112,7 +112,8 @@ test('priority 2: verified ward boundary bias and OSM name aliases, wrong provin
 
 test('priority 3: village and household groups parsed separately; model cannot invent house from khóm number',async t=>{
   const {resolver}=withCatalog(t);
-  const parser=createAddressParser({mode:'hybrid',url:'http://parser:8081',fetcher:async()=>Response.json({components:[
+  // Exercise rejection of a real prediction even though conditional mode skips rural calls.
+  const parser=createAddressParser({mode:'hybrid',policy:'always',url:'http://parser:8081',fetcher:async()=>Response.json({components:[
     {label:'house_number',value:'2'},{label:'road',value:'Mẫu Nhỏ'}]})});
   const input='Tổ 2, Khóm Mẫu Nhỏ, X. Mẫu, H. Mẫu, Tỉnh Mẫu';
   const result=await geocode(input,noResults,null,parser,null,{adminResolver:resolver});
