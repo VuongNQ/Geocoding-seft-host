@@ -2,7 +2,20 @@
 
 Geocoding địa chỉ Việt Nam self-host: Nominatim/OSM + GeoNames + Who’s On First (WOF), kết hợp Libpostal và quy tắc địa chỉ Việt Nam. UI hiển thị địa chỉ đã phân tích, các truy vấn, ứng viên tọa độ, mức khớp và JSON đầy đủ để kiểm thử DRS.
 
-**Nhánh hướng dẫn:** `feature/hybrid-address-parser`. Không thực hiện các lệnh cài đặt dưới đây trên `main` nếu muốn dùng Libpostal. Nhánh Hybrid vẫn mặc định chạy parser `rules` theo `.env.example`; cần bật **cả cấu hình Hybrid và service address-parser** để chạy Libpostal.
+**Nhánh hướng dẫn: `main`.** Nhánh này đã có Rules/Hybrid, các job khởi tạo dữ liệu, cache, chuyển đổi địa chỉ và lưu lựa chọn của người vận hành. `.env.example` mặc định dùng parser `rules`; muốn dùng Libpostal phải bật **cả `ADDRESS_PARSER_MODE=hybrid` và service `address-parser`**. Các cấu hình PoC bên dưới là lựa chọn có chủ đích, không phải toàn bộ giá trị mặc định.
+
+Hướng dẫn áp dụng cho **macOS, Windows và Linux**. Các khối `sh`/`bash` dùng Terminal macOS, Linux hoặc WSL; các khối `powershell` dùng PowerShell trên Windows. Các lệnh Git, Docker một dòng và npm không có phép gán biến đứng trước có thể dùng trên cả ba nền tảng. CMD không được dùng trong hướng dẫn này.
+
+## Mục lục
+
+- [Chọn chế độ](#1-chọn-chế-độ-triển-khai)
+- [Chuẩn bị macOS, Windows, Linux](#2-chuẩn-bị-môi-trường)
+- [Cài mới trên main](#3-cài-mới-hybrid-khuyến-nghị)
+- [Nâng cấp và giữ dữ liệu](#4-nâng-cấp-từ-bản-đang-chạy)
+- [Rules, Hybrid và Fixture](#5-các-chế-độtùy-chọn-khác)
+- [Vận hành và cập nhật dữ liệu](#6-vận-hành-và-cập-nhật-dữ-liệu)
+- [Thao tác đa nền tảng: API, batch, benchmark, backup](#7-thao-tác-đa-nền-tảng)
+- [Cấu hình đầy đủ](#cấu-hình-toàn-bộ-dịch-vụ-cache-và-chuyển-đổi-địa-chỉ)
 
 ## 1. Chọn chế độ triển khai
 
@@ -18,7 +31,7 @@ Geocoding địa chỉ Việt Nam self-host: Nominatim/OSM + GeoNames + Who’s 
 
 | Thành phần | Yêu cầu |
 |---|---|
-| OS | Ubuntu 24.04 LTS cho VM PoC; macOS dùng Docker Desktop để phát triển |
+| OS | macOS với Docker Desktop; Windows với Docker Desktop/Linux containers (WSL 2); Linux với Docker Engine + Compose plugin |
 | Docker | Docker Engine/Desktop, Docker Compose V2 >= 2.20.0 (optional dependency); đủ RAM và dung lượng cho import OSM và build model |
 | Phần cứng PoC | 4 vCPU, 16 GB RAM, SSD 100 GB là cấu hình khởi điểm của Nominatim; Hybrid và WOF boundary cần thêm tài nguyên, phải đo dung lượng thực tế trước khi triển khai |
 | Công cụ host | Git, Docker/Compose; curl hoặc trình duyệt để kiểm thử. Node.js/npm chỉ tùy chọn khi phát triển trên host |
@@ -31,7 +44,7 @@ Máy host **không cần cài Node.js, npm, Python, PostgreSQL, PostGIS hoặc L
 
 Outbound HTTPS cần truy cập Docker Hub/registry, Geofabrik, GeoNames, npm registry, GitHub (repo và release model Libpostal, gồm các host tải asset chuyển hướng) và Debian package mirror. Nominatim dùng dữ liệu từ Geofabrik; các nguồn còn lại được tải khi chạy script hoặc build image. Không cần mở inbound port cho các nguồn dữ liệu.
 
-Kiểm tra công cụ trước khi cài:
+Kiểm tra công cụ trước khi cài (macOS / Linux / WSL; PowerShell có khối riêng bên dưới):
 
 ```sh
 git --version
@@ -42,14 +55,49 @@ df -h .
 
 Trên Docker Desktop, kiểm tra giới hạn RAM/CPU/disk của VM Docker, không chỉ thông số MacBook. Với host giới hạn RAM (ví dụ 16 GB), nên chờ import Nominatim hoàn tất rồi build Libpostal thay vì chạy hai tác vụ nặng cùng lúc. Đồng bộ SQLite là tác vụ độc lập, có thể chuẩn bị song song nếu đủ tài nguyên.
 
+### Cài công cụ theo hệ điều hành
+
+| Nền tảng | Chuẩn bị | Shell thực hiện |
+|---|---|---|
+| macOS Intel / Apple Silicon | Cài Git qua Xcode Command Line Tools (`xcode-select --install` nếu chưa có Git). Cài [Docker Desktop for Mac](https://docs.docker.com/desktop/setup/install/mac-install/) đúng kiến trúc, mở ứng dụng và chờ Engine chạy | Terminal, bash/zsh |
+| Windows | Cài [Git for Windows](https://git-scm.com/downloads/win), [Docker Desktop for Windows](https://docs.docker.com/desktop/setup/install/windows-install/), bật backend WSL 2 và **Linux containers**. Mở lại terminal sau cài đặt | PowerShell; hoặc Ubuntu WSL để dùng toàn bộ lệnh Bash |
+| Linux (Ubuntu làm ví dụ) | Cài Git (`sudo apt-get update`, sau đó `sudo apt-get install -y git ca-certificates`). Cài [Docker Engine từ hướng dẫn Ubuntu chính thức](https://docs.docker.com/engine/install/ubuntu/), gồm `docker-buildx-plugin` và `docker-compose-plugin` | Bash |
+
+Docker Desktop đã kèm Compose; Linux Engine cần Compose plugin. Dùng `docker compose`, không dùng binary `docker-compose` V1. Với distro Linux khác, dùng [hướng dẫn Engine tương ứng](https://docs.docker.com/engine/install/), không áp dụng nguyên lệnh apt của Ubuntu.
+
+Windows: trong PowerShell có quyền quản trị nếu cần cài WSL lần đầu:
+
+```powershell
+wsl --install -d Ubuntu
+wsl --update
+wsl --list --verbose
+```
+
+Khởi động lại nếu Windows yêu cầu, hoàn tất tạo user Ubuntu. Trong Docker Desktop bật WSL integration cho distro Ubuntu nếu chọn làm việc bằng WSL. Chỉ chọn **một** nơi clone/chạy dự án: ví dụ `C:\work\Geocoding-seft-host` với PowerShell, hoặc `~/work/Geocoding-seft-host` trong WSL. Với WSL, ưu tiên filesystem Linux thay vì `/mnt/c` cho tác vụ nhiều file. Không chạy song song hai checkout như hai Compose project khi chưa chủ động tách port/volume.
+
+Windows PowerShell kiểm tra công cụ và ổ đĩa:
+
+```powershell
+git --version
+docker version
+docker compose version
+Get-PSDrive -PSProvider FileSystem
+```
+
+Trên Linux, nếu daemon chưa chạy: `sudo systemctl enable --now docker` (host dùng systemd). Nếu user chưa có quyền truy cập Docker, cấu hình theo [post-install chính thức](https://docs.docker.com/engine/install/linux-postinstall/) rồi đăng nhập lại; nhóm `docker` có quyền tương đương root. Dùng nhất quán user/context, tránh lúc chạy Docker bằng sudo lúc chạy bằng user khác.
+
+Với Apple Silicon hoặc Windows ARM, Dockerfile parser có xử lý ARM64 nhưng vẫn cần kiểm chứng image Nominatim và build thực tế. Không mặc định ép `linux/amd64`; giả lập có thể tăng thời gian và RAM. Xem mục lỗi ARM64 nếu build thất bại.
+
+Nếu chạy Node trên host, cài [Node.js 24 hoặc mới hơn](https://nodejs.org/en/download) và kiểm tra `node --version`, `npm --version`. Trên Windows, nếu PowerShell chặn `npm.ps1`, dùng `npm.cmd` thay cho `npm` trong các lệnh hướng dẫn; không cần nới ExecutionPolicy toàn hệ thống.
+
 ## 3. Cài mới Hybrid (khuyến nghị)
 
-Tất cả lệnh chạy từ thư mục repo, trên cùng host; ví dụ dùng shell bash/zsh.
+Tất cả lệnh chạy từ thư mục gốc repo, trên cùng host và cùng Docker context/Compose project. Chọn đúng khối lệnh theo shell; Windows PowerShell dùng các khối riêng bên dưới.
 
 ### Bước 1 — Clone đúng nhánh
 
 ```sh
-git clone --branch feature/hybrid-address-parser --single-branch https://github.com/VuongNQ/Geocoding-seft-host.git
+git clone --branch main --single-branch https://github.com/VuongNQ/Geocoding-seft-host.git
 cd Geocoding-seft-host
 git branch --show-current
 ```
@@ -58,9 +106,20 @@ Nếu repo đã có sẵn, thực hiện theo [mục nâng cấp](#4-nâng-cấp
 
 ### Bước 2 — Cấu hình .env
 
+macOS / Linux / WSL:
+
 ```sh
 test -f .env || cp .env.example .env
 ```
+
+Windows PowerShell:
+
+```powershell
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+notepad .env
+```
+
+Lưu file tên chính xác `.env`, UTF-8 (không phải `.env.txt`). Các lệnh trên giữ nguyên file đã có.
 
 Mở `.env` bằng editor và đặt cấu hình sau. **Thay giá trị mật khẩu minh họa bằng secret riêng trước khi chạy.** Nếu đã import Nominatim trước đó, giữ mật khẩu và cấu hình DB đang dùng.
 
@@ -106,9 +165,22 @@ docker compose --profile hybrid config --quiet
 
 ### Bước 3 — Khởi động toàn bộ stack bằng Docker
 
+macOS / Linux / WSL:
+
 ```sh
 bash scripts/start-stack.sh
 ```
+
+Windows PowerShell, sau khi đã chọn `GEOCODER_MODE=nominatim` và `ADDRESS_PARSER_MODE=hybrid` như bước 2:
+
+```powershell
+docker compose --profile hybrid config --quiet
+if ($LASTEXITCODE -ne 0) { throw 'Compose config không hợp lệ' }
+docker compose --profile hybrid up -d --build demo nominatim address-parser
+if ($LASTEXITCODE -ne 0) { throw 'Khởi động thất bại; kiểm tra log Docker' }
+```
+
+Repo hiện có script khởi động Bash, chưa có `start-stack.ps1`. PowerShell dùng Compose trực tiếp; khi đổi mode hãy chọn lệnh theo bảng ở mục 7. Lệnh `config --quiet` kiểm tra cấu hình, không xác nhận mật khẩu đã được điền hay DB đã sẵn sàng. Đặt mật khẩu trước khi khởi động. Không dùng `docker compose up` toàn stack nếu muốn tắt Nominatim.
 
 Không cần `npm ci`, `npm run sync:geonames`, `npm run sync:wof` hoặc `npm run sync:admin` trên host. Docker tự chuẩn bị:
 
@@ -191,6 +263,8 @@ Compose chỉ publish demo ở loopback. Nominatim, PostgreSQL/PostGIS và Libpo
 
 ### Bước 7 — Kiểm tra end-to-end
 
+macOS / Linux / WSL (Windows PowerShell dùng ví dụ API ở mục 7):
+
 ```sh
 curl -i http://127.0.0.1:3000/api/health
 
@@ -225,11 +299,11 @@ Dùng đúng thư mục/Compose project hiện tại để tái sử dụng volu
 ```sh
 git status --short
 git fetch origin
-git switch feature/hybrid-address-parser
+git switch main
 git pull --ff-only
 ```
 
-Nếu chưa có local branch, thay lệnh `git switch` bằng `git switch --track origin/feature/hybrid-address-parser` sau khi fetch. Nếu checkout trước đây dùng `--single-branch` cho nhánh khác, chạy `git fetch origin feature/hybrid-address-parser:refs/remotes/origin/feature/hybrid-address-parser` trước khi switch.
+Nếu chưa có local branch, thay lệnh `git switch` bằng `git switch --track origin/main` sau khi fetch. Nếu checkout trước đây dùng `--single-branch` cho nhánh khác, chạy `git fetch origin main:refs/remotes/origin/main` trước khi switch.
 
 **Không ghi đè .env hiện có:** kiểm tra cấu hình theo bước 2, bổ sung biến mới (đặc biệt `ADDRESS_PARSER_MODE=hybrid`, `WOF_MODE=observe`, `WOF_INCLUDE_BOUNDARIES=true`, `REVERSE_VALIDATION_MODE=off`); giữ nguyên password, image, PBF, volume và cổng đang sử dụng.
 
@@ -250,7 +324,7 @@ docker compose --profile hybrid up -d --build --no-deps demo
 
 Nếu Nominatim/sidecar còn dừng hoặc thiếu, dùng lệnh one-command ở bước 3 với đúng Compose project, image và cấu hình .env cũ. Nếu chỉ thiếu sidecar, khởi động bằng `docker compose --profile hybrid up -d --build address-parser` và kiểm tra health trước demo.
 
-Sau khi cập nhật .env, dùng `bash scripts/start-stack.sh` để áp dụng cấu hình bật/tắt các dịch vụ. SQLite hợp lệ tại ./data sẽ được reuse; WOF name-only được tự nâng cấp nếu `WOF_INCLUDE_BOUNDARIES=true`. Không cần Node.js/npm trên host, không cần build lại parser nếu không đổi sidecar, không cần import lại OSM.
+Sau khi cập nhật .env, dùng `bash scripts/start-stack.sh` trên macOS/Linux/WSL; Windows PowerShell dùng bảng lệnh theo mode ở mục 7 để áp dụng cấu hình bật/tắt các dịch vụ. SQLite hợp lệ tại ./data sẽ được reuse; WOF name-only được tự nâng cấp nếu `WOF_INCLUDE_BOUNDARIES=true`. Không cần Node.js/npm trên host, không cần build lại parser nếu không đổi sidecar, không cần import lại OSM.
 
 Kiểm tra lại bước 7. Không chạy `docker compose down -v`, `docker volume rm` hoặc dùng project khác nếu muốn giữ dữ liệu đã import. `docker compose down` không có `-v` sẽ giữ named volume, nhưng vẫn gây gián đoạn.
 
@@ -337,6 +411,157 @@ Với OSM, `UPDATE_MODE=none` giữ snapshot PoC; đổi `PBF_URL` không đồn
 | Thiếu RAM / ổ đĩa | Kiểm tra `docker stats --no-stream`, `docker system df`, disk host và tài nguyên Docker Desktop; không xóa volume Nominatim |
 
 **Log và JSON chứa địa chỉ/secret tiềm tàng:** dùng dữ liệu mẫu hoặc đã ẩn danh, che thông tin nhạy cảm trước khi gửi log/JSON.
+
+## 7. Thao tác đa nền tảng
+
+### Chọn lệnh khởi động theo mode
+
+Sửa `.env` bằng editor trước, sau đó chọn đúng dòng. Các lệnh Compose một dòng sau chạy được trên macOS, Linux và PowerShell. Chỉ dùng `--no-deps` khi index/dependency đã sẵn sàng.
+
+| `GEOCODER_MODE` / `ADDRESS_PARSER_MODE` | Khởi động / cập nhật | Dừng service không còn dùng khi đổi mode |
+|---|---|---|
+| `nominatim` / `hybrid` | `docker compose --profile hybrid up -d --build demo nominatim address-parser` | Không có |
+| `nominatim` / `rules` | `docker compose up -d --build demo nominatim` | `docker compose --profile hybrid stop address-parser` |
+| `off` hoặc `fixture` / `rules` | `docker compose up -d --build demo` | `docker compose --profile hybrid stop nominatim address-parser` |
+| `off` hoặc `fixture` / `hybrid` | `docker compose --profile hybrid up -d --build demo address-parser` | `docker compose stop nominatim` |
+
+`off` chỉ tắt geocoder, không tự tắt GeoNames/WOF/catalog hoặc Libpostal. Muốn triển khai chuyển đổi hành chính gọn: đặt `GEOCODER_MODE=off`, `ADDRESS_PARSER_MODE=rules`, `GEONAMES_MODE=off`, `WOF_MODE=off`, `WOF_POINT_CHECK_MODE=off`, `REVERSE_VALIDATION_MODE=off`, `ADMIN_RESOLVER_MODE=apply`. Ba job vẫn được tạo nhưng bỏ qua nguồn off, catalog được import. Với parser Rules (kể cả Fixture mặc định), kiểm tra health `addressParserMode=rules`; không áp dụng checklist Libpostal của Hybrid.
+
+Biến đã export trong shell có thể ghi đè `.env` của Compose. Nếu sửa `.env` nhưng mode không đổi, kiểm tra các biến shell và `docker compose --profile hybrid config --environment` trên máy riêng; output có thể chứa secret, không đưa nguyên output vào ticket/log công khai. `docker compose restart demo` chỉ khởi động lại process với environment cũ; dùng `up -d` để áp dụng `.env` mới.
+
+### API bằng PowerShell (UTF-8)
+
+Dùng `Invoke-RestMethod` để tránh khác biệt alias `curl` và cách escape JSON giữa Windows PowerShell và PowerShell 7. Các ví dụ dùng byte UTF-8 để giữ dấu tiếng Việt, không cần jq. Chạy từ thư mục repo; đổi cổng nếu đã đổi `DEMO_PORT`.
+
+```powershell
+$apiUrl = 'http://127.0.0.1:3000'
+Invoke-RestMethod -Uri "$apiUrl/api/health" | ConvertTo-Json -Depth 30
+
+$payload = @{ address = '53/5a Đường Nhiêu Tứ, Phú Nhuận, Hồ Chí Minh' } | ConvertTo-Json -Compress
+$body = [System.Text.Encoding]::UTF8.GetBytes($payload)
+$result = Invoke-RestMethod -Method Post -Uri "$apiUrl/api/geocode" -ContentType 'application/json; charset=utf-8' -Body $body
+$result | ConvertTo-Json -Depth 100
+
+$compact = Invoke-RestMethod -Method Post -Uri "$apiUrl/api/geocode/compact" -ContentType 'application/json; charset=utf-8' -Body $body
+$compact | ConvertTo-Json -Depth 100 | Set-Content -Encoding UTF8 -Path results-compact.json
+
+$conversion = @{ address = '53/5A đường Nhiêu Tứ, Phường 5, Quận Phú Nhuận, TP. Hồ Chí Minh'; direction = 'old_to_new' } | ConvertTo-Json -Compress
+Invoke-RestMethod -Method Post -Uri "$apiUrl/api/address/convert" -ContentType 'application/json; charset=utf-8' -Body ([System.Text.Encoding]::UTF8.GetBytes($conversion)) | ConvertTo-Json -Depth 100
+```
+
+Chuyển đổi catalog cần `ADMIN_RESOLVER_MODE=observe` hoặc `apply` cùng index hợp lệ. API geocode có thể trả `needs_review` dù HTTP 200; kiểm tra status/candidates/precision, không suy ra đúng tọa độ chỉ từ mã HTTP. Khi health trả lỗi vì Nominatim đang import, xem log và chờ status nội bộ `status: 0`.
+
+### Fixture và phát triển trên host
+
+Cài Node >=24, chạy `npm ci` rồi `npm start` ở thư mục repo. Mở UI tại `http://127.0.0.1:3000`; Ctrl+C để dừng. Chế độ mặc định khi không có biến shell là fixture/rules; không yêu cầu Docker, import OSM hay Libpostal. `.env` dùng cho Compose **không tự được npm start nạp**. Không nạp nguyên `.env` Docker vào Node host vì hostname `nominatim`, `address-parser` và đường dẫn `/app/...` thuộc mạng/container.
+
+Nếu cổng 3000 đang dùng, macOS / Linux / WSL:
+
+```sh
+PORT=3001 GEOCODER_MODE=fixture ADDRESS_PARSER_MODE=rules npm start
+```
+
+Windows PowerShell, dùng terminal riêng để không lưu biến tạm vào các phiên vận hành khác:
+
+```powershell
+$env:PORT = '3001'
+$env:GEOCODER_MODE = 'fixture'
+$env:ADDRESS_PARSER_MODE = 'rules'
+npm start
+# Sau khi Ctrl+C, xóa các override của phiên hiện tại:
+Remove-Item Env:PORT, Env:GEOCODER_MODE, Env:ADDRESS_PARSER_MODE -ErrorAction SilentlyContinue
+```
+
+Chạy Node host với Nominatim thật cần endpoint truy cập được từ host; Compose hiện không publish Nominatim/Libpostal. Để thử dữ liệu thật theo cấu hình sẵn có, chạy demo trong Docker thay vì dùng hostname nội bộ từ host.
+
+### CSV, import và benchmark
+
+Trên cả ba OS, sau `npm ci`, các lệnh sau dùng cùng cú pháp:
+
+```sh
+npm run batch -- examples/addresses.csv results.csv --url http://127.0.0.1:3000
+npm run benchmark:geocode -- examples/geocode-benchmark.json --url http://127.0.0.1:3000
+npm test
+```
+
+CSV cần cột `id,address`, UTF-8; script hỗ trợ BOM, dấu phẩy trong ô quoted và xuống dòng. File output phải chưa tồn tại: đổi tên cho lần chạy sau, không xóa kết quả cũ ngoài ý muốn. `--url` trỏ đến API đang chạy. Bộ benchmark mẫu dùng fixture; muốn đo Nominatim thật cần bộ nhãn tọa độ độc lập của đơn vị vận hành. Batch CSV chỉ xuất tọa độ `suggested`; trường hợp cần xem tất cả ứng viên `needs_review`, dùng API đầy đủ hoặc compact theo mục JSON bên dưới.
+
+Bật dedup cho **process batch** (khác với mode API trong `.env`), macOS / Linux / WSL:
+
+```sh
+ADDRESS_DEDUP_MODE=exact npm run batch -- examples/addresses.csv results-dedup.csv --url http://127.0.0.1:3000
+```
+
+Windows PowerShell:
+
+```powershell
+$previousDedup = $env:ADDRESS_DEDUP_MODE
+try {
+    $env:ADDRESS_DEDUP_MODE = 'exact'
+    npm run batch -- examples/addresses.csv results-dedup.csv --url http://127.0.0.1:3000
+    if ($LASTEXITCODE -ne 0) { throw 'Batch lỗi; kiểm tra kết quả và log' }
+} finally {
+    if ($null -eq $previousDedup) { Remove-Item Env:ADDRESS_DEDUP_MODE -ErrorAction SilentlyContinue }
+    else { $env:ADDRESS_DEDUP_MODE = $previousDedup }
+}
+```
+
+Import thủ công bằng Node trên host dùng được trên ba OS, thay đường dẫn bằng vị trí thật và bọc đường dẫn có khoảng trắng trong dấu nháy:
+
+```sh
+npm run sync:geonames -- --zip "data/VN.zip" --output "data/geonames.sqlite"
+npm run sync:wof -- --source "data/wof-vn" --include-boundaries
+npm run sync:admin -- --source "data/admin-source"
+```
+
+GeoNames ZIP cần chuẩn bị trước nếu dùng `--zip`; WOF source có thư mục con `data/`; admin source chứa `xa.csv` và `xa-cu-moi.csv` đúng revision. Bỏ `--zip` hoặc `--source` để dùng cơ chế tải của script tương ứng. WOF cần Git trên PATH khi clone; không cần Python host. Với Docker, dùng các job refresh tại mục 6 để có runtime thống nhất; sau import thành công restart demo để mở SQLite mới. Không import cùng nguồn từ host và Docker đồng thời.
+
+Benchmark parser thật chạy trong mạng Docker bằng lệnh một dòng, tránh phải publish port parser:
+
+```sh
+docker compose --profile hybrid exec -e LIBPOSTAL_URL=http://address-parser:8081 demo node scripts/benchmark-parser.mjs
+```
+
+Các ví dụ Bash chuyên sâu phía dưới dùng `curl`, `jq`, `read`, `time`, gán biến `VAR=value command` hoặc dấu `\` nối dòng; chúng không dùng trực tiếp trong PowerShell. Windows có thể dùng WSL hoặc các ví dụ PowerShell tương ứng ở mục này. Đo thời gian import trên PowerShell bằng `Measure-Command { npm run sync:geonames -- --zip "data/VN.zip" --output "data/geonames-measure.sqlite" }`.
+
+### Dừng, sao lưu và nâng cấp
+
+Các lệnh dùng được trên cả ba OS:
+
+```sh
+docker compose --profile hybrid ps -a
+docker compose --profile hybrid logs --tail=100 demo nominatim address-parser
+docker compose --profile hybrid stop
+# Chạy lại theo mode đã chọn, ví dụ Hybrid:
+docker compose --profile hybrid up -d demo nominatim address-parser
+```
+
+| Dữ liệu | Nơi lưu | Cách giữ lại |
+|---|---|---|
+| OSM/PostgreSQL | named volume `nominatim-data` của Compose project | Backup DB/volume nhất quán khi Nominatim đã dừng, hoặc dùng quy trình backup PostgreSQL phù hợp; không copy file DB đang ghi |
+| GeoNames / WOF / catalog / điểm nội bộ | `./data` trên host | Dừng các job import và demo trước khi sao chép cả thư mục; giữ metadata nguồn/snapshot |
+| Cache và lựa chọn đã lưu | named volume `geocode-cache` | Dừng demo trước khi backup volume; lựa chọn xác nhận là dữ liệu cần giữ, không chỉ cache có thể tạo lại |
+| Cấu hình | `.env`, revision Git, image/version nguồn | Lưu ở nơi riêng có kiểm soát truy cập; không commit secret |
+
+Named volume không nằm trong checkout Git và không tự đi theo bản sao `./data`. Xác định đúng tên volume thực tế bằng `docker volume ls` và mount của `docker inspect` cho container dự án; xem [backup/restore Docker volumes](https://docs.docker.com/engine/storage/volumes/#back-up-restore-or-migrate-data-volumes). Kiểm thử restore ở project độc lập trước khi thay môi trường đang chạy. Không chạy `docker compose down -v`: lệnh này xóa cả DB OSM và dữ liệu lựa chọn đã lưu. `docker compose --profile hybrid down` giữ named volumes nhưng dừng/xóa container và network.
+
+Khi nâng cấp trên mọi OS: kiểm tra `git status`, backup, `git fetch origin`, `git switch main`, `git pull --ff-only`, bổ sung biến mới vào `.env` bằng editor rồi dùng lệnh khởi động theo mode với `--build`. Giữ nguyên thư mục/tên Compose project (`-p`/`COMPOSE_PROJECT_NAME` nếu đã đặt), Docker context, mật khẩu DB và cổng để tái sử dụng đúng volume. Không dùng force checkout hoặc tự reset thay đổi local. Sau nâng cấp kiểm tra lại API health và một địa chỉ mẫu.
+
+### Khắc phục lỗi theo nền tảng
+
+| Triệu chứng | Kiểm tra / xử lý |
+|---|---|
+| `Cannot connect to the Docker daemon` | Mở Docker Desktop, chờ Engine sẵn sàng; Linux kiểm tra service và quyền socket; kiểm tra `docker context show` |
+| Windows báo image/OS không tương thích | Chuyển Docker Desktop sang Linux containers; kiểm tra WSL 2/virtualization và kiến trúc image |
+| `bash` không được nhận diện trong PowerShell | Dùng lệnh Compose theo bảng mode; hoặc mở Ubuntu WSL và chạy script trong checkout WSL |
+| `bad interpreter`, `$'\r'`, lỗi shell trên WSL | Lưu `scripts/start-stack.sh` với line ending LF, gọi `bash scripts/start-stack.sh`; không dùng CRLF cho script Linux |
+| Windows chặn `npm.ps1` | Dùng `npm.cmd ci`, `npm.cmd start`, `npm.cmd test`, `npm.cmd run ...` |
+| Bind mount bị từ chối / SQLite không ghi được | Kiểm tra Docker Desktop file sharing và quyền thư mục; Linux đặt `DATA_INIT_USER` theo UID:GID có quyền ghi; không chmod 777 |
+| `Exited (0)` ở các job init | Bình thường; exit khác 0 mới cần xem log và chạy lại job |
+| API chưa ready, import lâu hoặc OOM | Theo dõi log Nominatim, dung lượng SSD và RAM VM Docker/WSL; dùng quy trình chia nhỏ bước 4, tránh build parser cùng import OSM |
+| Cổng 3000 đã dùng | Đổi `DEMO_PORT` trong `.env`, chạy lại Compose up và đổi URL API/batch; Node host dùng `PORT` |
+| Sửa `.env` nhưng API vẫn mode cũ | Kiểm tra override shell; dùng Compose up tạo lại demo thay vì restart |
+| HTTPS/certificate hoặc tải model lỗi | Cấu hình proxy/CA theo tổ chức cho host và Docker build/runtime; không tắt xác minh TLS |
 
 ## JSON tra cứu
 
@@ -451,7 +676,7 @@ Chỉ mục `data/geonames.sqlite` được tạo bằng Node.js và được AP
 
 | Thành phần | Cấu hình |
 |---|---|
-| Host | Linux/macOS, Git, Docker Engine/Desktop + Compose V2 |
+| Host | macOS/Linux/Windows (PowerShell hoặc WSL), Git; Docker tùy chọn cho import trực tiếp bằng Node |
 | Runtime trên host | Node.js >= 24, npm |
 | Thư viện import | `adm-zip` từ package-lock.json, `node:sqlite` |
 | API/UI trong Docker | Node.js 24 |
@@ -523,7 +748,7 @@ Script đọc VN.txt, chọn lớp A (hành chính) và P (điểm dân cư), l�
 time node scripts/import-geonames.mjs --zip /path/to/VN.zip --output data/geonames-node.sqlite
 ```
 
-Chạy nhiều lượt và lấy trung vị.
+Chạy nhiều lượt và lấy trung vị. Windows PowerShell dùng `Measure-Command` như mục 7.
 
 **Luồng quan sát.** Sau khi chuẩn hóa, API tra lần lượt các thành phần phân cách bằng dấu phẩy, từ chi tiết tới địa bàn rộng hơn. Ở thành phần đầu tiên có kết quả, ứng dụng tìm cả tên và bí danh, xếp các gợi ý theo số tên đơn vị cha khớp ngữ cảnh rồi ưu tiên khớp có dấu. Giao diện cho xem tối đa 5 ứng viên cùng tổng số trùng tên. Trường matchedParents cho biết chính xác cấp cha nào khớp. Một tên duy nhất hoặc một tỉnh trùng tên chỉ là gợi ý. Các mã địa bàn cũ và mới đôi khi thiếu liên kết trong nguồn, khi đó giao diện hiển thị phần thông tin xác định được.
 
@@ -667,7 +892,7 @@ Xem [quy trình nâng cấp](#4-nâng-cấp-từ-bản-đang-chạy). Giữ volu
 
 ## Cấu hình toàn bộ dịch vụ, cache và chuyển đổi địa chỉ
 
-Các biến dưới đây nằm trong `.env.example`. Tạo hoặc bổ sung vào `.env`, không ghi đè mật khẩu và cấu hình DB hiện tại. Các mode nguồn dữ liệu/cache giữ mặc định cũ; ba mode cải thiện truy vấn mới mặc định apply và có thể tắt độc lập. Chạy `bash scripts/start-stack.sh` sau mỗi lần đổi cấu hình. Script chọn đúng container Nominatim/Libpostal, dừng container không dùng (không xóa volume), và để các job init bỏ qua nguồn đã tắt. Không dùng lệnh Compose up toàn stack không chỉ định service khi muốn tắt Nominatim. Khi chỉ cần chuyển đổi địa chỉ, có thể chạy demo với geocoder off và parser rules.
+Các biến dưới đây nằm trong `.env.example`. Tạo hoặc bổ sung vào `.env`, không ghi đè mật khẩu và cấu hình DB hiện tại. Các mode nguồn dữ liệu/cache giữ mặc định cũ; ba mode cải thiện truy vấn mới mặc định apply và có thể tắt độc lập. Chạy `bash scripts/start-stack.sh` trên macOS/Linux/WSL sau mỗi lần đổi cấu hình; Windows PowerShell dùng bảng theo mode ở mục 7. Script chọn đúng container Nominatim/Libpostal, dừng container không dùng (không xóa volume), và để các job init bỏ qua nguồn đã tắt. Không dùng lệnh Compose up toàn stack không chỉ định service khi muốn tắt Nominatim. Khi chỉ cần chuyển đổi địa chỉ, có thể chạy demo với geocoder off và parser rules.
 
 | Biến | Mặc định | Giá trị / tác dụng |
 |---|---|---|
@@ -773,7 +998,7 @@ Hỗ trợ direction auto / old_to_new / new_to_old; ngày là nhãn hai snapsho
 
 ### Kiểm thử ba nâng cấp geocoding Việt Nam (P1–P3)
 
-Giữ file `.env` hiện tại (đặc biệt mật khẩu và volume Nominatim). Để đo chất lượng thật, dùng cấu hình sau rồi chạy `bash scripts/start-stack.sh`:
+Giữ file `.env` hiện tại (đặc biệt mật khẩu và volume Nominatim). Để đo chất lượng thật, dùng cấu hình sau rồi khởi động lại theo mode ở mục 7 (macOS/Linux/WSL có thể dùng `bash scripts/start-stack.sh`):
 
 ```dotenv
 GEOCODER_MODE=nominatim
@@ -813,7 +1038,7 @@ Tùy chọn đối chiếu điểm số nhà nội bộ dùng file JSONL UTF-8, 
 {"address":"12/5 Đường Mẫu, Phường 1, HCM","lat":10.7,"lon":106.7,"source":"survey-internal","verified":true,"verifiedAt":"2026-12-01"}
 ```
 
-Đặt file ở `./data/address-points.jsonl` và bật `LOCAL_ADDRESS_POINTS_MODE=observe`, `LOCAL_ADDRESS_POINTS_FILE=/app/data/address-points.jsonl` trong .env, sau đó chạy `bash scripts/start-stack.sh`. File được đọc khi khởi động demo. Giới hạn 100 MiB, phù hợp tập nhỏ. Bảo vệ file như dữ liệu cá nhân. Chỉ nhập tọa độ đã xác minh và có quyền sử dụng. Trường verified do đơn vị vận hành xác nhận. Tra cứu giữ nguyên dấu, số nhà, dấu gạch chéo và các thành phần địa bàn, chỉ chuẩn hóa chữ hoa và khoảng trắng. Các tọa độ xung đột được trả về với trạng thái ambiguous. `localAddressPoints` là bằng chứng độc lập để duyệt, luôn reviewOnly và routingEligible=false. Để sử dụng cho định tuyến cần quy trình xác minh riêng.
+Đặt file ở `./data/address-points.jsonl` và bật `LOCAL_ADDRESS_POINTS_MODE=observe`, `LOCAL_ADDRESS_POINTS_FILE=/app/data/address-points.jsonl` trong .env, sau đó khởi động lại theo mode ở mục 7 (macOS/Linux/WSL có thể dùng `bash scripts/start-stack.sh`). File được đọc khi khởi động demo. Giới hạn 100 MiB, phù hợp tập nhỏ. Bảo vệ file như dữ liệu cá nhân. Chỉ nhập tọa độ đã xác minh và có quyền sử dụng. Trường verified do đơn vị vận hành xác nhận. Tra cứu giữ nguyên dấu, số nhà, dấu gạch chéo và các thành phần địa bàn, chỉ chuẩn hóa chữ hoa và khoảng trắng. Các tọa độ xung đột được trả về với trạng thái ambiguous. `localAddressPoints` là bằng chứng độc lập để duyệt, luôn reviewOnly và routingEligible=false. Để sử dụng cho định tuyến cần quy trình xác minh riêng.
 
 Đo lại cùng bộ địa chỉ với cache off và so sánh adaptive off/apply. Kiểm tra số truy vấn, latency, độ chính xác theo nhãn chuẩn và tỷ lệ tìm được số nhà. Không dùng số lượng candidate làm thước đo độ chính xác.
 
@@ -908,3 +1133,4 @@ npm test
 # Hoặc trong image demo đang chạy:
 docker compose exec demo node --test src/confidence-scoring.test.mjs src/address-confirmations.test.mjs
 ```
+
