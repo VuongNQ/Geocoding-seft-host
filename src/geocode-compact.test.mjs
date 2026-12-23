@@ -144,7 +144,7 @@ test('HTTP compact endpoint shares the full endpoint cache and returns the origi
   db.close();
   const child = spawn(process.execPath, ['src/server.mjs'], {
     cwd: new URL('../', import.meta.url),
-    env: { ...process.env, HOST: '127.0.0.1', PORT: '0', GEOCODER_MODE: 'fixture', ADDRESS_PARSER_MODE: 'rules',
+    env: { ...process.env, HOST: '127.0.0.1', PORT: '0', GEOCODER_MODE: 'fixture',
       GEONAMES_MODE: 'off', WOF_MODE: 'off', REVERSE_VALIDATION_MODE: 'off', ADMIN_RESOLVER_MODE: 'apply', ADMIN_DB: adminPath,
       CONFIDENCE_SCORING_MODE: 'apply', CONFIDENCE_MIN_SCORE: '80', CONFIDENCE_MIN_MARGIN: '10',
       ADMIN_BOUNDARY_MODE: 'off', LOCAL_ADDRESS_POINTS_MODE: 'off', ADDRESS_CONFIRMATION_MODE: 'off',

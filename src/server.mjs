@@ -19,10 +19,8 @@ const config = readConfig();
 const confirmations=createAddressConfirmations({mode:config.addressConfirmation,providerMode:config.provider,
   token:process.env.ADDRESS_CONFIRMATION_TOKEN,path:process.env.ADDRESS_CONFIRMATION_DB??'data/cache/address-confirmations.sqlite'});
 const localPoints=createLocalAddressPoints({mode:config.localPoints,path:process.env.LOCAL_ADDRESS_POINTS_FILE??'data/address-points.jsonl'});
-const metrics={requests:0,executions:0,responseHits:0,searchCalls:0,reverseCalls:0,parserCalls:0,libpostalCalls:0,libpostalSkipped:0};
-const parser = createAddressParser({ mode:config.parser,policy:config.libpostalPolicy,
-  fetcher: (...args) => { metrics.libpostalCalls++; return fetch(...args); },
-  url:process.env.LIBPOSTAL_URL,enhanced:config.vnNormalization==='apply',rural:config.ruralSearch==='apply' });
+const metrics={requests:0,executions:0,responseHits:0,searchCalls:0,reverseCalls:0,parserCalls:0};
+const parser = createAddressParser({enhanced:config.vnNormalization==='apply',rural:config.ruralSearch==='apply'});
 const observer = createObserver(process.env.GEONAMES_DB ?? 'data/geonames.sqlite',config.geonames!=='off');
 const wofObserver = createWofObserver(process.env.WOF_DB ?? 'data/whosonfirst.sqlite',config.wof!=='off');
 const vnPolygon = createVnPolygon({mode:config.vnPolygon, path:process.env.VN_POLYGON_DB});
@@ -30,8 +28,8 @@ const provider = createProvider({ mode:config.provider,baseUrl:process.env.NOMIN
 const boundary = createAdminBoundary({mode:config.admin==='off'||config.admin==='legacy'?'off':config.admin==='observe'&&config.boundary==='apply'?'observe':config.boundary,path:process.env.ADMIN_BOUNDARY_FILE});
 const adminResolver = createAdminResolver({mode:config.admin,path:process.env.ADMIN_DB,boundary,enhanced:config.vnNormalization==='apply'});
 const sourceName=config.provider==='fixture'?'fixture':'nominatim';
-const namespace = (sourceName==='fixture'||config.osmVersion) && (config.parser==='rules'||config.parserVersion)
-  ? digest(['drs-cache-v6', vnPolygon.status(),config.libpostalPolicy,sourceName,config.osmVersion,config.parser,config.parserVersion,config.reverse,
+const namespace = (sourceName==='fixture'||config.osmVersion)
+  ? digest(['drs-cache-v7', vnPolygon.status(),sourceName,config.osmVersion,'vn-rules-v1',config.reverse,
     localPoints.status(),config.confidenceScoring,config.confidenceMinScore,config.confidenceMinMargin,config.wofPoint,config.adaptiveSearch,config.vnNormalization,config.contextSearch,config.ruralSearch,observer.status(),wofObserver.status(),adminResolver.status()]) : null;
 const cache=createCache({mode:config.cache,path:process.env.GEOCODE_CACHE_DB??'data/cache/geocode.sqlite',
   ttl:config.ttl,negativeTtl:config.negativeTtl,maxEntries:config.maxEntries,namespace});
@@ -41,7 +39,6 @@ if(provider.reverse)measured.reverse=async (...args)=>{metrics.reverseCalls++;re
 const measuredParser = {...parser, async parse(...args) {
   metrics.parserCalls++;
   const parsed = await parser.parse(...args);
-  if (parsed.modelStatus === 'skipped') metrics.libpostalSkipped++;
   return parsed;
 }};
 const cached=cachedProvider(measured,cache);
@@ -72,7 +69,7 @@ async function readJson(request) {
   catch{return {error:400};}
 }
 function cacheable(result){
-  return result.searchStatus==='complete' && result.addressParser.modelStatus!=='unavailable'
+  return result.searchStatus==='complete'
     && !(result.vnPolygon?.status==='unavailable' && vnPolygon.status().status==='ready')
     && result.geonames?.status!=='unavailable' && result.whosonfirst?.status!=='unavailable'
     && result.reverseValidation?.status!=='unavailable'
@@ -100,7 +97,7 @@ const server=createServer(async (request,response)=>{
     return response.end(asset.data);
   }
   if(request.method==='GET'&&path==='/api/health'){
-    const health={mode:provider.mode,addressParserMode:parser.mode,libpostalPolicy:config.libpostalPolicy,reverseValidationMode:config.reverse,
+    const health={mode:provider.mode,addressParserMode:parser.mode,reverseValidationMode:config.reverse,
       wofPointCheckMode:config.wofPoint,confidenceScoringMode:config.confidenceScoring,confidenceMinScore:config.confidenceMinScore,
       confidenceMinMargin:config.confidenceMinMargin,addressConfirmation:confirmations.status(),localAddressPoints:localPoints.status(),adaptiveSearchMode:config.adaptiveSearch,vnNormalizationMode:config.vnNormalization,contextSearchMode:config.contextSearch,ruralSearchMode:config.ruralSearch,geonames:observer.status(),whosonfirst:wofObserver.status(),
       vnPolygon:vnPolygon.status(),administrative:adminResolver.status(),cache:cache.status(),dedup:dedup.status(),metrics};

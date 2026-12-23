@@ -85,9 +85,7 @@ function renderGeoNames(observation) {
 function renderParser(parser) {
   const fields = { house_number: 'Số nhà', road: 'Đường', hamlet: 'Thôn / ấp', ward: 'Phường / xã',
     district: 'Quận / huyện', city: 'Tỉnh / thành phố', country: 'Quốc gia' };
-  const statuses = { skipped: 'Hybrid · Bỏ qua Libpostal theo quy tắc', disabled: 'Chỉ sử dụng quy tắc Việt Nam', ok: 'Hybrid · Libpostal đã phản hồi',
-    empty: 'Hybrid · Libpostal không có kết quả', unavailable: 'Hybrid · Libpostal chưa sẵn sàng, dùng quy tắc Việt Nam' };
-  $('parser-status').textContent = statuses[parser?.modelStatus] ?? 'Chưa có dữ liệu';
+  $('parser-status').textContent = parser ? 'Quy tắc địa chỉ Việt Nam' : 'Chưa có dữ liệu';
   $('parser-fields').replaceChildren();
   for (const [field, label] of Object.entries(fields)) {
     const dt = document.createElement('dt');

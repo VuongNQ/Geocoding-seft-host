@@ -113,82 +113,19 @@ export function parsedAlley(parsed) {
   return parsed && Object.hasOwn(parsed, 'alley') ? parsed.alley : inferAlley(parsed?.components);
 }
 
-function skipReason(result, parts) {
-  if (result.localities?.length) return 'rural_locality';
-  if (result.reviewReason) return null;
-  const { house_number, road } = result.components;
-  if (house_number && road) return 'complete_detail';
-  if (!result.unclassified.length && !house_number) {
-    if (road) return 'street_only';
-    if (parts.length && parts.every(p => adminTypes.test(p) || isHcm(p))) return 'administrative_only';
-  }
-  return null;
-}
-
 function suspiciousRoad(road) {
   const text = (road ?? '').replace(/^(?:tỉnh|huyện) lộ (?=\d)/iu, '');
   return /(?:^|\s)(?:phường|quận|huyện|thị xã|thị trấn|đặc khu|thành phố|tỉnh)\s+\S|(?:^|\s)(?:tp|q|p|h|x)\.\s*\S|\s+xã\s+\S/iu.test(text);
 }
 
-export function createAddressParser({ mode = 'rules', policy = 'conditional', url, timeoutMs = 1500, fetcher = fetch, enhanced=true, rural=true } = {}) {
-  if (!['rules', 'hybrid'].includes(mode)) throw new Error('Invalid ADDRESS_PARSER_MODE');
-  if (!['conditional', 'always'].includes(policy)) throw new Error('Invalid LIBPOSTAL_POLICY');
-  const base = url ? new URL(url) : null;
-  if (base && !['http:', 'https:'].includes(base.protocol)) throw new Error('Invalid LIBPOSTAL_URL');
+export function createAddressParser({ enhanced=true, rural=true } = {}) {
   return {
-    mode,
+    mode: 'rules',
     async parse(normalized, parts = normalized.split(', ').filter(Boolean)) {
       const start = performance.now();
       const result = parseParts(parts, {enhanced, rural});
       if (suspiciousRoad(result.components.road)) result.reviewReason = 'possible_admin_in_road';
-      const skip = mode === 'hybrid' && policy === 'conditional' && skipReason(result, parts);
-      let modelStatus = mode === 'rules' ? 'disabled' : 'unavailable';
-      let model = [];
-      if (skip) modelStatus = 'skipped';
-      else if (mode === 'hybrid' && base) {
-        try {
-          const response = await fetcher(new URL('/parse', base), {
-            method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ address: normalized }), redirect: 'error',
-            signal: AbortSignal.timeout(timeoutMs),
-          });
-          if (!response.ok) throw new Error('parser_http');
-          const data = await response.json();
-          if (!Array.isArray(data.components) || data.components.length > 100 ||
-              !data.components.every((p) => typeof p.label === 'string' && typeof p.value === 'string')) throw new Error('invalid_parser_response');
-          model = data.components;
-          modelStatus = model.length ? 'ok' : 'empty';
-        } catch { modelStatus = 'unavailable'; }
-      }
-      // Only recover detail fields from model when they are present in the original text.
-      // Administrative predictions are visible as evidence, not accepted as verified geography.
-      // Do not recover a house number from a ward or a number-only street name.
-      const details = model.length ? result.unclassified.map(p => fold(p.value)) : [];
-      let changed = false;
-      for (const { label, value } of model) {
-        if (label === 'road' && result.reviewReason && value.trim() &&
-            fold(value).replace(/^(duong|pho) /u, '') !== fold(result.components.road)) {
-          result.modelConflict = 'road';
-        }
-        if (!['house_number', 'road'].includes(label) || result.components[label] || !value.trim()) continue;
-        // A model frequently mistakes a hamlet/group/ward number for a house
-        // or the name of a hamlet for a street. Keep such predictions raw.
-        if (rural && result.localities?.length) continue;
-        if (label === 'house_number' && !/^[0-9]+[\p{L}]?(?:[/-](?:\d+[\p{L}]?|[\p{L}]))*$/iu.test(value)) continue;
-        const literal = fold(value);
-        if (!literal || !details.some(text => {
-          const index = text.indexOf(literal);
-          return index >= 0 && !/[\p{L}\p{N}/-]/u.test(text[index - 1] ?? '') &&
-            !/[\p{L}\p{N}/-]/u.test(text[index + literal.length] ?? '');
-        })) continue;
-        if (label === 'road' && (adminTypes.test(value) || suspiciousRoad(value))) continue;
-        changed = true;
-        result.components[label] = label === 'house_number' ? value.toUpperCase() : value;
-        result.sources[label] = 'libpostal';
-      }
-      if (changed) result.alley = inferAlley(result.components);
-      if (skip) result.modelSkipReason = skip;
-      return { mode, modelStatus, ...result, model, durationMs: Number((performance.now() - start).toFixed(2)) };
+      return { mode: 'rules', ...result, durationMs: Number((performance.now() - start).toFixed(2)) };
     },
   };
 }

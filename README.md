@@ -1,8 +1,8 @@
-# DRS Geocoding Demo — Hybrid Address Parser
+# DRS Geocoding Demo
 
-Geocoding địa chỉ Việt Nam self-host: Nominatim/OSM + GeoNames + Who’s On First (WOF) + Vietnamese Provinces Database GIS v5.2.0, kết hợp Libpostal và quy tắc địa chỉ Việt Nam. UI hiển thị địa chỉ đã phân tích, các truy vấn, ứng viên tọa độ, mức khớp và JSON đầy đủ để kiểm thử DRS.
+Geocoding địa chỉ Việt Nam self-host: Nominatim/OSM + GeoNames + Who’s On First (WOF) + Vietnamese Provinces Database GIS v5.2.0, kết hợp quy tắc địa chỉ Việt Nam. UI hiển thị địa chỉ đã phân tích, các truy vấn, ứng viên tọa độ, mức khớp và JSON đầy đủ để kiểm thử DRS.
 
-**Nhánh hướng dẫn: `main`.** Nhánh này đã có Rules/Hybrid, các job khởi tạo dữ liệu, cache, chuyển đổi địa chỉ và lưu lựa chọn của người vận hành. `.env.example` mặc định dùng parser `rules`; muốn dùng Libpostal phải bật **cả `ADDRESS_PARSER_MODE=hybrid` và service `address-parser`**. Các cấu hình PoC bên dưới là lựa chọn có chủ đích, không phải toàn bộ giá trị mặc định.
+**Nhánh hướng dẫn: `main`.** Nhánh này có Rules Parser, các job khởi tạo dữ liệu, cache, chuyển đổi địa chỉ và lưu lựa chọn của người vận hành. Các cấu hình PoC bên dưới là lựa chọn có chủ đích, không phải toàn bộ giá trị mặc định.
 
 Hướng dẫn áp dụng cho **macOS, Windows và Linux**. Các khối `sh`/`bash` dùng Terminal macOS, Linux hoặc WSL; các khối `powershell` dùng PowerShell trên Windows. Các lệnh Git, Docker một dòng và npm không có phép gán biến đứng trước có thể dùng trên cả ba nền tảng. CMD không được dùng trong hướng dẫn này.
 
@@ -10,9 +10,9 @@ Hướng dẫn áp dụng cho **macOS, Windows và Linux**. Các khối `sh`/`ba
 
 - [Chọn chế độ](#1-chọn-chế-độ-triển-khai)
 - [Chuẩn bị macOS, Windows, Linux](#2-chuẩn-bị-môi-trường)
-- [Cài mới trên main](#3-cài-mới-hybrid-khuyến-nghị)
+- [Cài mới trên main](#3-cài-mới-trên-main)
 - [Nâng cấp và giữ dữ liệu](#4-nâng-cấp-từ-bản-đang-chạy)
-- [Rules, Hybrid và Fixture](#5-các-chế-độtùy-chọn-khác)
+- [Reverse và Fixture](#5-các-chế-độtùy-chọn-khác)
 - [Vận hành và cập nhật dữ liệu](#6-vận-hành-và-cập-nhật-dữ-liệu)
 - [Thao tác đa nền tảng: API, batch, benchmark, backup](#7-thao-tác-đa-nền-tảng)
 - [Đối chiếu polygon Việt Nam](#đối-chiếu-polygon-việt-nam)
@@ -23,8 +23,7 @@ Hướng dẫn áp dụng cho **macOS, Windows và Linux**. Các khối `sh`/`ba
 | Chế độ | Thành phần | Khi sử dụng |
 |---|---|---|
 | Fixture | Node.js 24, dữ liệu geocoder giả lập | Thử UI/API nhanh, không Docker |
-| Rules | Docker: demo + Nominatim + 4 job init SQLite; GeoNames/WOF/GIS có thể tắt | Chạy dữ liệu OSM thật, không Libpostal |
-| Hybrid (hướng dẫn chính) | Docker: demo + Nominatim + address-parser (Libpostal) + 4 job init SQLite | Kiểm thử đầy đủ địa chỉ Việt Nam |
+| Rules | Docker: demo + Nominatim + 4 job init SQLite; GeoNames/WOF/GIS có thể tắt | Chạy dữ liệu OSM thật |
 
 `routingEligible: false` ở mọi chế độ: các tọa độ là ứng viên cần xác minh, không phải điểm dừng thu hồi nợ đã được phê duyệt.
 
@@ -33,17 +32,16 @@ Hướng dẫn áp dụng cho **macOS, Windows và Linux**. Các khối `sh`/`ba
 | Thành phần | Yêu cầu |
 |---|---|
 | OS | macOS với Docker Desktop; Windows với Docker Desktop/Linux containers (WSL 2); Linux với Docker Engine + Compose plugin |
-| Docker | Docker Engine/Desktop, Docker Compose V2 >= 2.20.0 (optional dependency); đủ RAM và dung lượng cho import OSM và build model |
-| Phần cứng PoC | 4 vCPU, 16 GB RAM, SSD 100 GB là cấu hình khởi điểm của Nominatim; Hybrid và WOF boundary cần thêm tài nguyên, phải đo dung lượng thực tế trước khi triển khai |
+| Docker | Docker Engine/Desktop, Docker Compose V2 >= 2.20.0 (optional dependency); đủ RAM và dung lượng cho import OSM |
+| Phần cứng PoC | 4 vCPU, 16 GB RAM, SSD 100 GB là cấu hình khởi điểm của Nominatim; WOF boundary cần thêm tài nguyên, phải đo dung lượng thực tế trước khi triển khai |
 | Công cụ host | Git, Docker/Compose; curl hoặc trình duyệt để kiểm thử. Node.js/npm chỉ tùy chọn khi phát triển trên host |
 | Demo | Node.js 24 trong container; HTTP cổng 3000 |
-| Address Parser | Python 3.12 + Libpostal/C bridge trong container; HTTP nội bộ cổng 8081 |
 | Nominatim | `mediagis/nominatim:5.3`, PostgreSQL 16/PostGIS nội bộ |
 | GeoNames / WOF / catalog / GIS | Các job init Docker dùng Node.js 24, npm dependency `adm-zip`, Git và SQLite; không cần database server riêng |
 
-Máy host **không cần cài Node.js, npm, Python, PostgreSQL, PostGIS hoặc Libpostal để triển khai Docker**. Các runtime/dependency nằm trong image tương ứng. Node.js >=24 và npm trên host chỉ cần cho fixture, chạy test, batch/benchmark hoặc sync thủ công ngoài Docker.
+Máy host **không cần cài Node.js, npm, PostgreSQL hoặc PostGIS để triển khai Docker**. Các runtime/dependency nằm trong image tương ứng. Node.js >=24 và npm trên host chỉ cần cho fixture, chạy test, batch/benchmark hoặc sync thủ công ngoài Docker.
 
-Outbound HTTPS cần truy cập Docker Hub/registry, Geofabrik, GeoNames, npm registry, GitHub (repo và release model Libpostal, gồm các host tải asset chuyển hướng) và Debian package mirror. Nominatim dùng dữ liệu từ Geofabrik; các nguồn còn lại được tải khi chạy script hoặc build image. Không cần mở inbound port cho các nguồn dữ liệu.
+Outbound HTTPS cần truy cập Docker Hub/registry, Geofabrik, GeoNames, npm registry, GitHub và Debian package mirror. Nominatim dùng dữ liệu từ Geofabrik; các nguồn còn lại được tải khi chạy script hoặc build image. Không cần mở inbound port cho các nguồn dữ liệu.
 
 Kiểm tra công cụ trước khi cài (macOS / Linux / WSL; PowerShell có khối riêng bên dưới):
 
@@ -54,7 +52,7 @@ docker compose version
 df -h .
 ```
 
-Trên Docker Desktop, kiểm tra giới hạn RAM/CPU/disk của VM Docker, không chỉ thông số MacBook. Với host giới hạn RAM (ví dụ 16 GB), nên chờ import Nominatim hoàn tất rồi build Libpostal thay vì chạy hai tác vụ nặng cùng lúc. Đồng bộ SQLite là tác vụ độc lập, có thể chuẩn bị song song nếu đủ tài nguyên.
+Trên Docker Desktop, kiểm tra giới hạn RAM/CPU/disk của VM Docker, không chỉ thông số MacBook. Với host giới hạn RAM (ví dụ 16 GB), nên theo dõi tài nguyên khi import Nominatim. Đồng bộ SQLite là tác vụ độc lập, có thể chuẩn bị song song nếu đủ tài nguyên.
 
 ### Cài công cụ theo hệ điều hành
 
@@ -91,7 +89,7 @@ Với Apple Silicon hoặc Windows ARM, Dockerfile parser có xử lý ARM64 nh�
 
 Nếu chạy Node trên host, cài [Node.js 24 hoặc mới hơn](https://nodejs.org/en/download) và kiểm tra `node --version`, `npm --version`. Trên Windows, nếu PowerShell chặn `npm.ps1`, dùng `npm.cmd` thay cho `npm` trong các lệnh hướng dẫn; không cần nới ExecutionPolicy toàn hệ thống.
 
-## 3. Cài mới Hybrid (khuyến nghị)
+## 3. Cài mới trên main
 
 Tất cả lệnh chạy từ thư mục gốc repo, trên cùng host và cùng Docker context/Compose project. Chọn đúng khối lệnh theo shell; Windows PowerShell dùng các khối riêng bên dưới.
 
@@ -130,7 +128,6 @@ NOMINATIM_IMAGE=mediagis/nominatim:5.3
 PBF_URL=https://download.geofabrik.de/asia/vietnam-latest.osm.pbf
 UPDATE_MODE=none
 DEMO_PORT=3000
-ADDRESS_PARSER_MODE=hybrid
 GEONAMES_MODE=observe
 WOF_MODE=observe
 WOF_INCLUDE_BOUNDARIES=true
@@ -149,8 +146,6 @@ GEOCODE_CACHE_MODE=off
 
 | Biến / tùy chọn | Ý nghĩa |
 |---|---|
-| `ADDRESS_PARSER_MODE=hybrid` | Chạy Rules trước, gọi Libpostal theo LIBPOSTAL_POLICY |
-| `--profile hybrid` | Kích hoạt service `address-parser` của Compose |
 | `GEONAMES_MODE=observe` | Đối chiếu GeoNames, không lọc cứng ứng viên |
 | `WOF_MODE=observe` | Đối chiếu địa danh WOF, không lọc cứng |
 | `WOF_INCLUDE_BOUNDARIES=true` | Tự tạo/nâng cấp index WOF có ranh giới; false chỉ yêu cầu index tên |
@@ -160,10 +155,10 @@ GEOCODE_CACHE_MODE=off
 | `UPDATE_MODE=none` | Import snapshot OSM, chưa cập nhật replication tự động |
 | `DEMO_PORT=3000` | Cổng loopback trên host; container luôn dùng 3000 |
 
-`LIBPOSTAL_URL`, `NOMINATIM_URL`, các đường dẫn SQLite và `GEOCODER_MODE=nominatim` đã được Compose cấu hình. Không cần thêm chúng vào `.env` khi chạy Docker. Không commit `.env`; script khởi tạo/import Nominatim có thể hiển thị thông tin nhạy cảm trong log, hãy che secret trước khi chia sẻ.
+`NOMINATIM_URL`, các đường dẫn SQLite và `GEOCODER_MODE=nominatim` đã được Compose cấu hình. Không cần thêm chúng vào `.env` khi chạy Docker. Không commit `.env`; script khởi tạo/import Nominatim có thể hiển thị thông tin nhạy cảm trong log, hãy che secret trước khi chia sẻ.
 
 ```sh
-docker compose --profile hybrid config --quiet
+docker compose config --quiet
 ```
 
 ### Bước 3 — Khởi động toàn bộ stack bằng Docker
@@ -174,12 +169,12 @@ macOS / Linux / WSL:
 bash scripts/start-stack.sh
 ```
 
-Windows PowerShell, sau khi đã chọn `GEOCODER_MODE=nominatim` và `ADDRESS_PARSER_MODE=hybrid` như bước 2:
+Windows PowerShell, sau khi đặt `GEOCODER_MODE=nominatim` như bước 2:
 
 ```powershell
-docker compose --profile hybrid config --quiet
+docker compose config --quiet
 if ($LASTEXITCODE -ne 0) { throw 'Compose config không hợp lệ' }
-docker compose --profile hybrid up -d --build demo nominatim address-parser
+docker compose up -d --build demo nominatim
 if ($LASTEXITCODE -ne 0) { throw 'Khởi động thất bại; kiểm tra log Docker' }
 ```
 
@@ -190,7 +185,6 @@ Không cần `npm ci`, `npm run sync:geonames`, `npm run sync:wof` hoặc `npm r
 | Service | Resource | Nơi lưu |
 |---|---|---|
 | `nominatim` | Image PostgreSQL/PostGIS/Nominatim, Vietnam PBF và chỉ mục OSM | Volume `nominatim-data` (DB) |
-| `address-parser` | Libpostal source, model, Python/C bridge | Image parser |
 | `geonames-init` | VN.zip và chỉ mục GeoNames | `./data/geonames.sqlite` |
 | `wof-init` | WOF Việt Nam (kèm boundary mặc định) | `./data/whosonfirst.sqlite` |
 | `vn-polygon-init` | Vietnamese Provinces Database GIS v5.2.0 | `./data/vn-boundaries.sqlite` |
@@ -199,59 +193,24 @@ Không cần `npm ci`, `npm run sync:geonames`, `npm run sync:wof` hoặc `npm r
 
 Bốn job init dùng cùng cấu hình `Dockerfile.data` (Node 24, Git, `npm ci` từ lockfile), chạy một lần và có thể thực thi song song. Mỗi job kiểm tra metadata/schema và các bảng cần thiết của SQLite hiện có; chỉ tải khi thiếu/không đọc được hoặc WOF thiếu geometry khi bật boundary. Đây là kiểm tra readiness nhanh, không phải kiểm định toàn bộ tính toàn vẹn/độ phủ dữ liệu. Dữ liệu cũ được giữ nguyên nếu import hoặc kiểm tra bản mới thất bại. Job exit 0 khi import thành công, reuse hoặc nguồn bị tắt; exit khác 0 sẽ chặn khởi động mới demo. Riêng `vn-polygon-init --init` ghi cảnh báo và cho phép demo chạy nếu không tải hoặc nhập được GIS. Kiểm tra `vnPolygon.status` trong health. Không chạy hai lần import cùng một nguồn đồng thời.
 
-Demo chờ cả bốn job init hoàn tất thành công, và chờ parser healthy khi profile Hybrid được bật (parser là dependency tùy chọn, API vẫn có fallback rules). Nominatim được khởi động độc lập; demo có thể mở UI trong lúc Nominatim còn import và health sẽ báo chưa sẵn sàng. Điều này tránh bắt buộc chờ một import OSM kéo dài. Sau khi job thay thế file, nếu demo đã chạy từ trước và không được recreate, cần `docker compose restart demo` để mở index mới.
+Demo chờ cả bốn job init hoàn tất thành công. Nominatim được khởi động độc lập; demo có thể mở UI trong lúc Nominatim còn import và health sẽ báo chưa sẵn sàng. Điều này tránh bắt buộc chờ một import OSM kéo dài. Sau khi job thay thế file, nếu demo đã chạy từ trước và không được recreate, cần `docker compose restart demo` để mở index mới.
 
-### Bước 4 — Tùy chọn chia nhỏ cài đặt trên host ít RAM
-
-Chỉ dùng luồng sau **thay cho** lệnh one-command ở bước 3 nếu cần tránh build Libpostal đồng thời với import OSM:
+### Bước 4 — Theo dõi khởi tạo
 
 ```sh
-docker compose up -d nominatim
 docker compose logs -f nominatim
 ```
 
-Có thể khởi động bốn job SQLite trong terminal khác nếu đủ tài nguyên:
+Ctrl+C dừng theo dõi log. Lần đầu import OSM có thể mất nhiều thời gian. Giữ volume Nominatim.
+
+### Bước 5 — Kiểm tra dữ liệu
 
 ```sh
-docker compose up -d --build geonames-init wof-init admin-init vn-polygon-init
-docker compose logs -f geonames-init wof-init admin-init vn-polygon-init
-```
-
-Nominatim thật sự sẵn sàng khi HTTP status nội bộ trả JSON `status: 0`:
-
-```sh
-docker compose exec nominatim curl -sS 'http://localhost:8080/status?format=json'
-```
-
-Sau khi Nominatim hoàn tất, build/start parser và các dependency còn lại:
-
-```sh
-docker compose --profile hybrid up -d --build address-parser
-docker compose --profile hybrid up -d --build demo
-```
-
-Lần đầu import OSM và build Libpostal có thể mất nhiều thời gian. Các rank index không phải tổng phần trăm tiến độ. Ctrl+C khi theo dõi log không dừng container. Không xóa volume khi health Nominatim còn starting.
-
-### Bước 5 — Kiểm tra các resource đã nạp
-
-```sh
-docker compose --profile hybrid ps -a
+docker compose ps -a
 docker compose logs --tail=100 geonames-init wof-init admin-init vn-polygon-init
-docker compose logs --tail=100 nominatim
-docker compose --profile hybrid logs --tail=100 address-parser
-docker compose exec demo ls -lh /app/data/geonames.sqlite /app/data/whosonfirst.sqlite
 ```
 
-**`geonames-init` và `wof-init` có trạng thái Exited (0) là bình thường** (one-shot job, không phải daemon). Log `existing index ready; reusing` cho biết file đã có và không tải lại. Log `published` cho biết SQLite mới đã được xác nhận và publish. Nếu mode off thì job sẽ skip. Nếu job lỗi, xem log và chạy lại bằng `docker compose up -d geonames-init wof-init`, rồi khởi động demo khi job đã thành công (`docker compose --profile hybrid up -d demo`).
-
-Kiểm tra trực tiếp parser:
-
-```sh
-docker compose --profile hybrid exec address-parser python -c "import urllib.request; print(urllib.request.urlopen('http://localhost:8081/health', timeout=3).read().decode())"
-docker compose --profile hybrid exec address-parser python -c "from postal_adapter import parse_address; print(parse_address('53/5a Đường Nhiêu Tứ, Phú Nhuận, Hồ Chí Minh'))"
-```
-
-Health sidecar trả `{"ready": true}`. Nếu build lỗi model/transliteration hoặc ARM64, xem [khắc phục lỗi Libpostal](#khắc-phục-lỗi-build-libpostal-trên-arm64). Không công bố port 8081 hoặc pip install postal trên host.
+Các job init kết thúc với mã 0 khi hoàn tất hoặc bỏ qua. Kiểm tra thêm `vnPolygon.status` trong health vì job GIS có thể kết thúc thành công khi tải thất bại.
 
 ### Bước 6 — Truy cập demo
 
@@ -261,7 +220,7 @@ Mở [http://127.0.0.1:3000](http://127.0.0.1:3000). Nếu đổi `DEMO_PORT`, d
 ssh -L 3000:127.0.0.1:3000 user@vm
 ```
 
-Compose chỉ publish demo ở loopback. Nominatim, PostgreSQL/PostGIS và Libpostal không công bố port ra host. Dùng reverse proxy nội bộ có kiểm soát truy cập nếu tích hợp UAT; không công bố API trực tiếp ra Internet.
+Compose chỉ publish demo ở loopback. Nominatim và PostgreSQL/PostGIS không công bố port ra host. Dùng reverse proxy nội bộ có kiểm soát truy cập nếu tích hợp UAT; không công bố API trực tiếp ra Internet.
 
 **Quyền dữ liệu trên Linux:** mặc định job chạy root trong container để ghi bind mount mới. SQLite xuất ra mode 0644, demo đọc read-only. Nếu muốn đồng bộ cả bằng user host, trước lần cài mới tạo `mkdir -p data`, chạy `id -u` và `id -g`, rồi đặt `DATA_INIT_USER=UID:GID` (ví dụ số thực tế `1000:1000`) trong .env. Với thư mục cũ, đảm bảo UID:GID được chọn có quyền ghi thư mục và demo có quyền đọc file; không chmod 777 hoặc thay quyền volume Nominatim. Trên Docker Desktop kiểm tra file sharing của thư mục dự án.
 
@@ -285,17 +244,15 @@ Checklist nghiệm thu cài đặt:
 
 | Kiểm tra | Kết quả mong đợi |
 |---|---|
-| `docker compose --profile hybrid ps -a` | nominatim/address-parser chạy/healthy, demo chạy, 4 job init Exited (0) |
-| `GET /api/health` | HTTP 200, `ready: true`, `mode: nominatim`, `addressParserMode: hybrid` |
-| Parser health nội bộ | `ready: true`; API demo health không tự kiểm tra sidecar |
-| `POST /api/geocode` → `addressParser` | `mode: hybrid`, `modelStatus: skipped` với mẫu 53/5a khi dùng `conditional`, xem thêm `modelSkipReason` |
+| `docker compose ps -a` | nominatim chạy/healthy, demo chạy, 4 job init Exited (0) |
+| `GET /api/health` | HTTP 200, `ready: true`, `mode: nominatim`, `addressParserMode: rules` |
 | GeoNames | `geonames.status` là found/ambiguous/no_match, không phải unavailable; có snapshot khi đọc được index |
 | WOF | `whosonfirst.status: ready` trong health; `boundaries.status: ready` nếu đã import boundary |
 | GIS Việt Nam | `vnPolygon.status` là `ready` trong health, snapshot có 34 tỉnh/thành và 3.321 xã/phường/đặc khu |
 | Reverse | `reverseValidationMode: off` theo cấu hình mặc định; `reverseValidation.status: disabled` trong geocode |
 | API/UI | Có `attempts`, `candidates`, `candidates[].validation` (khi có ứng viên), JSON copy; `routingEligible: false` |
 
-`ready: true` chỉ xác nhận Nominatim sẵn sàng; không chứng minh mọi nguồn bổ trợ hoặc Libpostal đang hoạt động. Trường `addressParser.modelStatus: unavailable` nghĩa là đã fallback rules; xem lại sidecar nếu cần Hybrid. Kết quả `needs_review` hoặc `unresolved` không nhất thiết là lỗi cài đặt; phụ thuộc dữ liệu OSM và địa chỉ.
+`ready: true` chỉ xác nhận Nominatim sẵn sàng; không chứng minh mọi nguồn bổ trợ đang hoạt động. Kết quả `needs_review` hoặc `unresolved` không nhất thiết là lỗi cài đặt; phụ thuộc dữ liệu OSM và địa chỉ.
 
 ## 4. Nâng cấp từ bản đang chạy
 
@@ -310,50 +267,35 @@ git pull --ff-only
 
 Nếu chưa có local branch, thay lệnh `git switch` bằng `git switch --track origin/main` sau khi fetch. Nếu checkout trước đây dùng `--single-branch` cho nhánh khác, chạy `git fetch origin main:refs/remotes/origin/main` trước khi switch.
 
-**Không ghi đè .env hiện có:** kiểm tra cấu hình theo bước 2, bổ sung biến mới (đặc biệt `ADDRESS_PARSER_MODE=hybrid`, `WOF_MODE=observe`, `WOF_INCLUDE_BOUNDARIES=true`, `VN_POLYGON_MODE=observe`, `REVERSE_VALIDATION_MODE=off`); giữ nguyên password, image, PBF, volume và cổng đang sử dụng.
+**Không ghi đè .env hiện có:** giữ mật khẩu, image, PBF, volume và cổng đang sử dụng. Kiểm tra cấu hình nguồn dữ liệu và resolver theo mục 2–3.
 
 ```sh
-docker compose --profile hybrid config --quiet
-docker compose --profile hybrid ps -a
+docker compose config --quiet
+docker compose ps -a
 ```
 
-Nếu Nominatim đang chạy và sidecar đã có, chỉ khởi tạo 4 job và cập nhật demo để không đụng đến Nominatim:
+Nếu Nominatim đang chạy, chỉ khởi tạo 4 job và cập nhật demo để không đụng đến Nominatim:
 
 ```sh
 docker compose up -d --build geonames-init wof-init admin-init vn-polygon-init
 docker compose logs -f geonames-init wof-init admin-init vn-polygon-init
 docker compose ps -a geonames-init wof-init admin-init vn-polygon-init
-# Sau khi cả ba Exited (0):
-docker compose --profile hybrid up -d --build --no-deps demo
+# Sau khi các job hoàn tất:
+docker compose up -d --build --no-deps demo
 ```
 
-Nếu Nominatim/sidecar còn dừng hoặc thiếu, dùng lệnh one-command ở bước 3 với đúng Compose project, image và cấu hình .env cũ. Nếu chỉ thiếu sidecar, khởi động bằng `docker compose --profile hybrid up -d --build address-parser` và kiểm tra health trước demo.
-
-Sau khi cập nhật .env, dùng `bash scripts/start-stack.sh` trên macOS/Linux/WSL; Windows PowerShell dùng bảng lệnh theo mode ở mục 7 để áp dụng cấu hình bật/tắt các dịch vụ. SQLite hợp lệ tại ./data sẽ được reuse; WOF name-only được tự nâng cấp nếu `WOF_INCLUDE_BOUNDARIES=true`. Không cần Node.js/npm trên host, không cần build lại parser nếu không đổi sidecar, không cần import lại OSM.
+Nếu Nominatim đang dừng, dùng `bash scripts/start-stack.sh` hoặc `docker compose up -d --build demo nominatim`. SQLite hợp lệ tại ./data sẽ được tái sử dụng.
 
 Kiểm tra lại bước 7. Không chạy `docker compose down -v`, `docker volume rm` hoặc dùng project khác nếu muốn giữ dữ liệu đã import. `docker compose down` không có `-v` sẽ giữ named volume, nhưng vẫn gây gián đoạn.
 
 ## 5. Các chế độ/tùy chọn khác
 
-### Bật hoặc tắt Hybrid
+### Bật Reverse Validation
 
-Để chuyển từ Rules đang chạy sang Hybrid, đặt `ADDRESS_PARSER_MODE=hybrid` trong `.env`, chạy `docker compose --profile hybrid up -d --build address-parser`, kiểm tra health rồi tạo lại demo bằng `docker compose --profile hybrid up -d --no-deps demo` (Nominatim và index đã sẵn sàng).
-
-Để quay về Rules, đặt `ADDRESS_PARSER_MODE=rules` trong `.env`:
+Đặt `REVERSE_VALIDATION_MODE=observe` trong `.env`. Nominatim vẫn đang chạy:
 
 ```sh
 docker compose up -d --no-deps demo
-docker compose --profile hybrid stop address-parser
-```
-
-Demo vẫn dùng dữ liệu Nominatim thật, GeoNames và WOF (nếu bật). Không phải import lại OSM. Nếu cài mới Rules, làm bước 1–2, chọn `ADDRESS_PARSER_MODE=rules`, chạy `docker compose up -d --build` không bật profile hybrid và kiểm tra parser mode là rules. Hai job SQLite vẫn tự chạy theo cấu hình observe/off.
-
-### Bật Reverse Validation
-
-Đặt `REVERSE_VALIDATION_MODE=observe` trong `.env`. Nominatim và sidecar (nếu dùng Hybrid) vẫn đang chạy:
-
-```sh
-docker compose --profile hybrid up -d --no-deps demo
 ```
 
 Không cần build image nếu chỉ đổi biến môi trường. Reverse chỉ cung cấp bằng chứng tham khảo và có thể tăng latency. Tắt lại bằng `off` rồi tạo lại demo tương tự.
@@ -407,7 +349,6 @@ Với OSM, `UPDATE_MODE=none` giữ snapshot PoC; đổi `PBF_URL` không đồn
 | Hiện tượng | Kiểm tra |
 |---|---|
 | HTTP 503 / ready false | `docker compose ps -a`, `docker compose logs --tail=100 nominatim`, API /status trong container |
-| Parser model unavailable | Kiểm tra `.env` và profile, `docker compose --profile hybrid ps`, parser health và log |
 | GeoNames unavailable | Kiểm tra log geonames-init, `data/geonames.sqlite`, quyền đọc/mount; chạy job init/refresh rồi restart demo |
 | WOF unavailable | Kiểm tra log wof-init, `data/whosonfirst.sqlite`, quyền đọc/mount; chạy job init/refresh rồi restart demo |
 | WOF boundary unavailable | Đặt `WOF_INCLUDE_BOUNDARIES=true`, chạy wof-init với `--force` và restart demo |
@@ -425,16 +366,14 @@ Với OSM, `UPDATE_MODE=none` giữ snapshot PoC; đổi `PBF_URL` không đồn
 
 Sửa `.env` bằng editor trước, sau đó chọn đúng dòng. Các lệnh Compose một dòng sau chạy được trên macOS, Linux và PowerShell. Chỉ dùng `--no-deps` khi index/dependency đã sẵn sàng.
 
-| `GEOCODER_MODE` / `ADDRESS_PARSER_MODE` | Khởi động / cập nhật | Dừng service không còn dùng khi đổi mode |
+| `GEOCODER_MODE` | Khởi động / cập nhật | Dừng Nominatim khi không dùng |
 |---|---|---|
-| `nominatim` / `hybrid` | `docker compose --profile hybrid up -d --build demo nominatim address-parser` | Không có |
-| `nominatim` / `rules` | `docker compose up -d --build demo nominatim` | `docker compose --profile hybrid stop address-parser` |
-| `off` hoặc `fixture` / `rules` | `docker compose up -d --build demo` | `docker compose --profile hybrid stop nominatim address-parser` |
-| `off` hoặc `fixture` / `hybrid` | `docker compose --profile hybrid up -d --build demo address-parser` | `docker compose stop nominatim` |
+| `nominatim` | `docker compose up -d --build demo nominatim` | |
+| `off` hoặc `fixture` | `docker compose up -d --build demo` | `docker compose stop nominatim` |
 
-`off` chỉ tắt geocoder, không tự tắt GeoNames/WOF/catalog/GIS hoặc Libpostal. Muốn triển khai chuyển đổi hành chính gọn: đặt `GEOCODER_MODE=off`, `ADDRESS_PARSER_MODE=rules`, `GEONAMES_MODE=off`, `WOF_MODE=off`, `WOF_POINT_CHECK_MODE=off`, `VN_POLYGON_MODE=off`, `REVERSE_VALIDATION_MODE=off`, `ADMIN_RESOLVER_MODE=apply`. Bốn job vẫn được tạo nhưng bỏ qua nguồn off, catalog được import. Với parser Rules (kể cả Fixture mặc định), kiểm tra health `addressParserMode=rules`; không áp dụng checklist Libpostal của Hybrid.
+`off` chỉ tắt geocoder. Có thể đặt các mode nguồn dữ liệu thành off độc lập khi chỉ cần chuyển đổi hành chính.
 
-Biến đã export trong shell có thể ghi đè `.env` của Compose. Nếu sửa `.env` nhưng mode không đổi, kiểm tra các biến shell và `docker compose --profile hybrid config --environment` trên máy riêng; output có thể chứa secret, không đưa nguyên output vào ticket/log công khai. `docker compose restart demo` chỉ khởi động lại process với environment cũ; dùng `up -d` để áp dụng `.env` mới.
+Biến đã export trong shell có thể ghi đè `.env` của Compose. Nếu sửa `.env` nhưng mode không đổi, kiểm tra các biến shell và `docker compose config --environment` trên máy riêng; output có thể chứa secret, không đưa nguyên output vào ticket/log công khai. `docker compose restart demo` chỉ khởi động lại process với environment cũ; dùng `up -d` để áp dụng `.env` mới.
 
 ### Sửa lỗi Bash `set: pipefail: invalid option name` trên Windows
 
@@ -483,12 +422,12 @@ Chuyển đổi catalog cần `ADMIN_RESOLVER_MODE=observe` hoặc `apply` cùng
 
 ### Fixture và phát triển trên host
 
-Cài Node >=24, chạy `npm ci` rồi `npm start` ở thư mục repo. Mở UI tại `http://127.0.0.1:3000`; Ctrl+C để dừng. Chế độ mặc định khi không có biến shell là fixture/rules; không yêu cầu Docker, import OSM hay Libpostal. `.env` dùng cho Compose **không tự được npm start nạp**. Không nạp nguyên `.env` Docker vào Node host vì hostname `nominatim`, `address-parser` và đường dẫn `/app/...` thuộc mạng/container.
+Cài Node >=24, chạy `npm ci` rồi `npm start` ở thư mục repo. Mở UI tại `http://127.0.0.1:3000`; Ctrl+C để dừng. Chế độ mặc định khi không có biến shell là fixture/rules; không yêu cầu Docker hay import OSM. `.env` dùng cho Compose **không tự được npm start nạp**. Không nạp nguyên `.env` Docker vào Node host vì hostname `nominatim` và đường dẫn `/app/...` thuộc mạng/container.
 
 Nếu cổng 3000 đang dùng, macOS / Linux / WSL:
 
 ```sh
-PORT=3001 GEOCODER_MODE=fixture ADDRESS_PARSER_MODE=rules npm start
+PORT=3001 GEOCODER_MODE=fixture npm start
 ```
 
 Windows PowerShell, dùng terminal riêng để không lưu biến tạm vào các phiên vận hành khác:
@@ -496,13 +435,12 @@ Windows PowerShell, dùng terminal riêng để không lưu biến tạm vào c�
 ```powershell
 $env:PORT = '3001'
 $env:GEOCODER_MODE = 'fixture'
-$env:ADDRESS_PARSER_MODE = 'rules'
 npm start
 # Sau khi Ctrl+C, xóa các override của phiên hiện tại:
-Remove-Item Env:PORT, Env:GEOCODER_MODE, Env:ADDRESS_PARSER_MODE -ErrorAction SilentlyContinue
+Remove-Item Env:PORT, Env:GEOCODER_MODE -ErrorAction SilentlyContinue
 ```
 
-Chạy Node host với Nominatim thật cần endpoint truy cập được từ host; Compose hiện không publish Nominatim/Libpostal. Để thử dữ liệu thật theo cấu hình sẵn có, chạy demo trong Docker thay vì dùng hostname nội bộ từ host.
+Chạy Node host với Nominatim thật cần endpoint truy cập được từ host; Compose hiện không publish Nominatim. Để thử dữ liệu thật theo cấu hình sẵn có, chạy demo trong Docker thay vì dùng hostname nội bộ từ host.
 
 ### CSV, import và benchmark
 
@@ -545,13 +483,9 @@ npm run sync:admin -- --source "data/admin-source"
 npm run sync:vn-polygon -- --zip "data/vn_provinces_wards_geojson.zip"
 ```
 
-ZIP của GeoNames và GIS cần chuẩn bị trước nếu dùng `--zip`; WOF source có thư mục con `data/`; admin source chứa `xa.csv` và `xa-cu-moi.csv` đúng revision. Bỏ `--zip` hoặc `--source` để dùng cơ chế tải của script tương ứng. WOF cần Git trên PATH khi clone; không cần Python host. Với Docker, dùng các job refresh tại mục 6 để có runtime thống nhất; sau import thành công restart demo để mở SQLite mới. Không import cùng nguồn từ host và Docker đồng thời.
+ZIP của GeoNames và GIS cần chuẩn bị trước nếu dùng `--zip`; WOF source có thư mục con `data/`; admin source chứa `xa.csv` và `xa-cu-moi.csv` đúng revision. Bỏ `--zip` hoặc `--source` để dùng cơ chế tải của script tương ứng. WOF cần Git trên PATH khi clone; Với Docker, dùng các job refresh tại mục 6 để có runtime thống nhất; sau import thành công restart demo để mở SQLite mới. Không import cùng nguồn từ host và Docker đồng thời.
 
-Benchmark parser thật chạy trong mạng Docker bằng lệnh một dòng, tránh phải publish port parser:
-
-```sh
-docker compose --profile hybrid exec -e LIBPOSTAL_URL=http://address-parser:8081 demo node scripts/benchmark-parser.mjs
-```
+Benchmark Rules Parser có thể chạy trên host bằng `npm run benchmark:parser` hoặc trong demo bằng `docker compose exec demo node scripts/benchmark-parser.mjs`.
 
 Các ví dụ Bash chuyên sâu phía dưới dùng `curl`, `jq`, `read`, `time`, gán biến `VAR=value command` hoặc dấu `\` nối dòng; chúng không dùng trực tiếp trong PowerShell. Windows có thể dùng WSL hoặc các ví dụ PowerShell tương ứng ở mục này. Đo thời gian import trên PowerShell bằng `Measure-Command { npm run sync:geonames -- --zip "data/VN.zip" --output "data/geonames-measure.sqlite" }`.
 
@@ -560,11 +494,11 @@ Các ví dụ Bash chuyên sâu phía dưới dùng `curl`, `jq`, `read`, `time`
 Các lệnh dùng được trên cả ba OS:
 
 ```sh
-docker compose --profile hybrid ps -a
-docker compose --profile hybrid logs --tail=100 demo nominatim address-parser
-docker compose --profile hybrid stop
-# Chạy lại theo mode đã chọn, ví dụ Hybrid:
-docker compose --profile hybrid up -d demo nominatim address-parser
+docker compose ps -a
+docker compose logs --tail=100 demo nominatim
+docker compose stop
+# Chạy lại stack
+docker compose up -d demo nominatim
 ```
 
 | Dữ liệu | Nơi lưu | Cách giữ lại |
@@ -574,7 +508,7 @@ docker compose --profile hybrid up -d demo nominatim address-parser
 | Cache và lựa chọn đã lưu | named volume `geocode-cache` | Dừng demo trước khi backup volume; lựa chọn xác nhận là dữ liệu cần giữ, không chỉ cache có thể tạo lại |
 | Cấu hình | `.env`, revision Git, image/version nguồn | Lưu ở nơi riêng có kiểm soát truy cập; không commit secret |
 
-Named volume không nằm trong checkout Git và không tự đi theo bản sao `./data`. Xác định đúng tên volume thực tế bằng `docker volume ls` và mount của `docker inspect` cho container dự án; xem [backup/restore Docker volumes](https://docs.docker.com/engine/storage/volumes/#back-up-restore-or-migrate-data-volumes). Kiểm thử restore ở project độc lập trước khi thay môi trường đang chạy. Không chạy `docker compose down -v`: lệnh này xóa cả DB OSM và dữ liệu lựa chọn đã lưu. `docker compose --profile hybrid down` giữ named volumes nhưng dừng/xóa container và network.
+Named volume không nằm trong checkout Git và không tự đi theo bản sao `./data`. Xác định đúng tên volume thực tế bằng `docker volume ls` và mount của `docker inspect` cho container dự án; xem [backup/restore Docker volumes](https://docs.docker.com/engine/storage/volumes/#back-up-restore-or-migrate-data-volumes). Kiểm thử restore ở project độc lập trước khi thay môi trường đang chạy. Không chạy `docker compose down -v`: lệnh này xóa cả DB OSM và dữ liệu lựa chọn đã lưu. `docker compose down` giữ named volumes nhưng dừng/xóa container và network.
 
 Khi nâng cấp trên mọi OS: kiểm tra `git status`, backup, `git fetch origin`, `git switch main`, `git pull --ff-only`, bổ sung biến mới vào `.env` bằng editor rồi dùng lệnh khởi động theo mode với `--build`. Giữ nguyên thư mục/tên Compose project (`-p`/`COMPOSE_PROJECT_NAME` nếu đã đặt), Docker context, mật khẩu DB và cổng để tái sử dụng đúng volume. Không dùng force checkout hoặc tự reset thay đổi local. Sau nâng cấp kiểm tra lại API health và một địa chỉ mẫu.
 
@@ -592,7 +526,7 @@ Khi nâng cấp trên mọi OS: kiểm tra `git status`, backup, `git fetch orig
 | API chưa ready, import lâu hoặc OOM | Theo dõi log Nominatim, dung lượng SSD và RAM VM Docker/WSL; dùng quy trình chia nhỏ bước 4, tránh build parser cùng import OSM |
 | Cổng 3000 đã dùng | Đổi `DEMO_PORT` trong `.env`, chạy lại Compose up và đổi URL API/batch; Node host dùng `PORT` |
 | Sửa `.env` nhưng API vẫn mode cũ | Kiểm tra override shell; dùng Compose up tạo lại demo thay vì restart |
-| HTTPS/certificate hoặc tải model lỗi | Cấu hình proxy/CA theo tổ chức cho host và Docker build/runtime; không tắt xác minh TLS |
+| HTTPS/certificate hoặc tải dữ liệu lỗi | Cấu hình proxy/CA theo tổ chức cho host và Docker build/runtime; không tắt xác minh TLS |
 
 ## JSON tra cứu
 
@@ -600,7 +534,7 @@ Sau mỗi lần tra cứu, khối **JSON tra cứu đầy đủ** hiển thị �
 
 ### API rút gọn cho DRS Map — POST /api/geocode/compact
 
-Dùng cùng body `{"address":"..."}` như `POST /api/geocode`. Endpoint mới dùng chung pipeline Hybrid, catalog hành chính, Confidence Scoring, cache và dedup; chỉ rút gọn JSON ở bước trả response. Không phát sinh truy vấn Nominatim bổ sung để tạo response. API đầy đủ và các API xác nhận thủ công vẫn giữ nguyên.
+Dùng cùng body `{"address":"..."}` như `POST /api/geocode`. Endpoint mới dùng chung luồng Rules Parser, catalog hành chính, Confidence Scoring, cache và dedup; chỉ rút gọn JSON ở bước trả response. Không phát sinh truy vấn Nominatim bổ sung để tạo response. API đầy đủ và các API xác nhận thủ công vẫn giữ nguyên.
 
 ```bash
 curl -fsS http://127.0.0.1:3000/api/geocode/compact \
@@ -687,11 +621,11 @@ CSV đầu vào là UTF-8 với các cột `id,address`. Kết quả ghi trạng
 | `needs_review` | Có ứng viên để xem, còn thiếu căn cứ để chọn tọa độ |
 | `unresolved` | Không có ứng viên hợp lệ; kiểm tra `searchStatus` để phân biệt hết truy vấn và tra cứu chưa hoàn tất |
 
-Demo có ba ánh xạ địa giới Bình Định cũ → Gia Lai theo Nghị quyết 1664 và một số chuỗi phường cũ Phú Nhuận theo Nghị quyết 1685 (xem mục nâng cấp Hybrid). Chưa có ánh xạ toàn quốc. `searchStatus: partial` không có `suggested` dù có ứng viên để xem. Khi gặp địa chỉ khác, API vẫn trả ứng viên từ Nominatim để người dùng xem. Tất cả kết quả mang `routingEligible: false`. Tọa độ OSM đại diện cho đối tượng tìm được, cần xác minh độc lập để dùng làm điểm dừng. Demo xử lý CSV tuần tự tại máy người chạy, chưa có lưu job, cache, quyền người duyệt hoặc bộ đo sai số trên pin thực địa. Chạy trong môi trường nội bộ với dữ liệu thử.
+Demo có ba ánh xạ địa giới Bình Định cũ → Gia Lai theo Nghị quyết 1664 và một số chuỗi phường cũ Phú Nhuận theo Nghị quyết 1685 (xem mục nhận diện hẻm). Chưa có ánh xạ toàn quốc. `searchStatus: partial` không có `suggested` dù có ứng viên để xem. Khi gặp địa chỉ khác, API vẫn trả ứng viên từ Nominatim để người dùng xem. Tất cả kết quả mang `routingEligible: false`. Tọa độ OSM đại diện cho đối tượng tìm được, cần xác minh độc lập để dùng làm điểm dừng. Demo xử lý CSV tuần tự tại máy người chạy, chưa có lưu job, cache, quyền người duyệt hoặc bộ đo sai số trên pin thực địa. Chạy trong môi trường nội bộ với dữ liệu thử.
 
 ## Kiểm tra và tài liệu
 
-`npm test` kiểm tra parser, alias địa giới, query planner, xếp hạng, Nominatim Search/Reverse qua HTTP mô phỏng, GeoNames/WOF, boundary và benchmark. Không thay thế kiểm thử import/model/độ chính xác trên dữ liệu thực tế.
+`npm test` kiểm tra parser, alias địa giới, query planner, xếp hạng, Nominatim Search/Reverse qua HTTP mô phỏng, GeoNames/WOF, boundary và benchmark. Không thay thế kiểm thử import/độ chính xác trên dữ liệu thực tế.
 
 - [Geofabrik Việt Nam](https://download.geofabrik.de/asia/vietnam/)
 - [Cấu hình image Nominatim](https://github.com/mediagis/nominatim-docker/blob/master/howto.md)
@@ -740,7 +674,7 @@ npm run sync:geonames -- --zip /path/to/VN.zip --output data/geonames-node.sqlit
 
 ### Tích hợp Docker với chỉ mục đã tạo
 
-Lần đầu cài bằng Docker, job geonames-init tự tạo index theo [quy trình cài mới](#3-cài-mới-hybrid-khuyến-nghị). Nếu tự nhập trên host hoặc refresh job Docker trong khi demo đang chạy, restart sau khi import:
+Lần đầu cài bằng Docker, job geonames-init tự tạo index theo [quy trình cài mới](#3-cài-mới-trên-main). Nếu tự nhập trên host hoặc refresh job Docker trong khi demo đang chạy, restart sau khi import:
 
 ```sh
 docker compose restart demo
@@ -789,80 +723,11 @@ POST /api/geocode bổ sung trường `geonames` gồm trạng thái, snapshot, 
 
 Nguồn tên, bí danh và mã địa danh: [GeoNames](https://www.geonames.org/), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Chỉ mục được lọc theo quốc gia, loại đối tượng và chuẩn hóa tên từ [bản trích xuất chính thức](https://download.geonames.org/export/dump/).
 
-## Hybrid Address Parser (Libpostal + quy tắc Việt Nam)
+## Rules Parser tiếng Việt
 
-Pipeline: địa chỉ gốc → chuẩn hóa/alias → Address Parser → GeoNames và Who’s On First (observe) → Nominatim → kiểm tra cấp khớp → đối chiếu polygon Việt Nam (observe) → JSON/UI.
+Parser chạy trong Node.js, nhận diện số nhà, đường, hẻm và các cấp địa giới. Thành phần chưa đủ căn cứ được giữ trong `unclassified`. API trả `addressParser.mode=rules`; không cần sidecar.
 
-- `rules` (mặc định): Node.js 24, không cần cài Python hay tải model. Nhận diện số nhà có dấu /, đường, tiền tố hành chính, thành phố Hồ Chí Minh. Các thành phần thiếu căn cứ giữ null hoặc đưa vào unclassified.
-- `hybrid`: Node.js gọi HTTP nội bộ sang Python 3.12 (ctypes) + [libpostal](https://github.com/openvenues/libpostal) (MIT; source pin `25099c506612b34b23b1bfe286ca6321fcf06f35`, model chính thức v1.0.0) qua C bridge tối giản; không cần gói pip postal. Python chỉ phục vụ parser; API/UI và GeoNames vẫn chạy bằng Node. Mỗi request có timeout 1,5 giây; lỗi hoặc thiếu sidecar tự fallback về rules. Không log địa chỉ trong container parser.
-- Kết quả model giữ nguyên trong `addressParser.model`. Quy tắc ưu tiên hơn model; model chỉ bổ sung số nhà/đường có mặt trong input. Dự đoán cấp hành chính của model chưa được xác nhận, không tự dùng để đổi phường/xã hay thu hẹp địa bàn. Các alias cũ/mới được quản lý trong src/admin-mapping.mjs, có nguồn nghị quyết; chưa phải bộ ánh xạ toàn quốc.
-- GeoNames bỏ qua thành phần số nhà/đường được nhận diện bằng rules; đối chiếu tên cha HCMC với Ho Chi Minh City (HCMC). Vẫn là lớp quan sát, không loại bỏ ứng viên Nominatim.
-- Nominatim thử nguyên địa chỉ trước, sau đó các truy vấn có ngữ cảnh thích hợp (xem mục nâng cấp bên dưới). Không nâng kết quả cấp hẻm/đường thành cấp số nhà; routingEligible vẫn false trong PoC.
-
-### Môi trường và triển khai
-
-Thực hiện [quy trình cài mới Hybrid](#3-cài-mới-hybrid-khuyến-nghị) hoặc [nâng cấp từ bản đang chạy](#4-nâng-cấp-từ-bản-đang-chạy). Python chỉ chạy trong container `address-parser`; API/UI và script đồng bộ chạy Node.js. Dockerfile xử lý ARM64 bằng `--disable-sse2`; cần kiểm chứng build thực tế theo kiến trúc host trước khi triển khai UAT.
-
-UI có phần Phân tích địa chỉ; JSON copy chứa components, sources, unclassified, detailIndexes, modelStatus (ok/empty/unavailable/disabled/skipped), model, durationMs, GeoNames, Who’s On First và raw Nominatim responses. Phú Nhuận không có tiền tố hành chính được giữ là tên chưa phân loại vì có thể chỉ địa bàn cũ hoặc phường mới. Không tự suy ra phường từ số nhà.
-
-### Khi nào Hybrid gọi Libpostal?
-
-`ADDRESS_PARSER_MODE=hybrid` dùng `LIBPOSTAL_POLICY=conditional` theo mặc định. Khi parser chạy, `addressParser.modelStatus=skipped` và `model=[]` cho biết hệ thống chủ động bỏ qua HTTP. Xem `modelSkipReason` để phân biệt các trường hợp.
-
-| Lý do | Điều kiện |
-|---|---|
-| `complete_detail` | Rules đã nhận diện số nhà và đường, không thấy dấu hiệu địa giới lẫn vào tên đường |
-| `rural_locality` | Có `localities` và bước hợp nhất sẽ bỏ qua dự đoán từ model |
-| `street_only` | Có đường, thiếu số nhà, không còn phần chưa phân loại |
-| `administrative_only` | Chỉ nhận diện các cấp hành chính |
-
-`VN_NORMALIZATION_MODE=apply` hỗ trợ tiền tố “Nhà số”, “Nhà” và tách một số chuỗi thiếu dấu phẩy có cấp hành chính rõ ràng, ví dụ `12 Nguyễn Huệ Phường Bến Nghé Quận 1 TP.HCM`. Parser cũng nhận diện “Đặc khu” và “ĐK.” ở cấp xã. Nếu còn dấu hiệu địa giới trong tên đường, `reviewReason=possible_admin_in_road` giữ các ứng viên ở `reviewOnly`. Dự đoán tên đường khác được đánh dấu `modelConflict=road` và không ghi đè Rules. Model chỉ bổ sung số nhà và đường từ phần văn bản chưa phân loại.
-
-Nếu ngữ cảnh chỉ còn một xã, phường hoặc đặc khu và không có mapping, hệ thống giữ truy vấn đầy đủ. Việc bỏ qua các truy vấn hẻm và đường trong trường hợp này có thể giảm số gợi ý cần duyệt.
-
-Dùng `LIBPOSTAL_POLICY=always` để thu dự đoán thô khi so sánh. Chế độ này chỉ thay đổi tần suất gọi. Cache hit vẫn bỏ qua parser. Tạo lại container demo sau khi đổi cấu hình. `GET /api/health` có `libpostalPolicy` và ba bộ đếm trong `metrics` gồm `parserCalls` (lượt phân tích), `libpostalCalls` (lượt gọi HTTP kể cả lỗi) và `libpostalSkipped` (lượt chủ động bỏ qua). Nếu service lỗi, `modelStatus=unavailable` và API dùng Rules, không lưu response đó vào cache.
-
-GeoNames và WOF tái sử dụng chuỗi đã tách, bỏ qua chi tiết số nhà và đường. WOF vẫn xét phần có địa danh nhỏ đi kèm. Cơ chế kiểm tra polygon và điều kiện duyệt tọa độ giữ nguyên.
-
-### Benchmark parser
-
-```sh
-npm test
-npm run benchmark:parser
-# Dùng sidecar nội bộ từ demo (không cần expose parser).
-# Dockerfile demo có scripts và examples để chạy benchmark.
-docker compose --profile hybrid exec -e LIBPOSTAL_URL=http://address-parser:8081 demo node scripts/benchmark-parser.mjs
-```
-
-Tập mẫu nhỏ chỉ kiểm thử chức năng. Thay bằng JSON cục bộ gồm các item `{address, expected}`, với expected là các field có nhãn chính xác (null nếu chưa xác định). Có thể chạy trên host: `npm run benchmark:parser -- /path/to/labeled.json`, hoặc mount dữ liệu vào thư mục data đã có và truyền đường dẫn trong container. Nếu có LIBPOSTAL_URL, chạy lần lượt với LIBPOSTAL_POLICY=always và conditional trên cùng tập mẫu. Script so sánh rules/hybrid, ghi số lần gọi HTTP, số trường khớp, tỷ lệ khớp toàn bộ (exact/rows), trạng thái model, P50/P95 latency. Hybrid unavailable làm lệnh exit 1. Không xuất địa chỉ thô trong báo cáo tổng hợp. Không sử dụng thông tin khách hàng thật trong repo; chuẩn bị 1.000–5.000 địa chỉ đã ẩn danh để đo trước khi dùng production. Số liệu chưa phải benchmark GeoNames/Nominatim hay độ chính xác tọa độ.
-
-### Khắc phục lỗi build Libpostal trên ARM64
-
-Nếu bản cũ lỗi `pip wheel postal==1.1.11` tại `pyneardupe.c` (thiếu `libpostal_near_dupe_hash_options_t`), cập nhật nhánh tính năng. Dockerfile mới biên dịch C bridge chỉ gọi parser của Libpostal; không build Python wheel hay chức năng near-dupe. Build đã có smoke test thực sự với model trước khi hoàn tất image.
-
-```sh
-git pull --ff-only
-docker compose --profile hybrid up -d --build address-parser
-docker compose --profile hybrid ps
-docker compose logs --tail=100 address-parser
-docker compose --profile hybrid exec address-parser python -c "from postal_adapter import parse_address; print(parse_address('53/5a Đường Nhiêu Tứ, Phú Nhuận, Hồ Chí Minh'))"
-docker compose up -d --no-deps demo
-```
-
-Không cần `--no-cache`: Docker có thể tái sử dụng layer không thay đổi. Khi source hoặc model version đổi, Docker sẽ build/tải lại layer tương ứng. Nếu lỗi TLS khi tải từ GitHub xuất hiện lại, kiểm tra CA tin cậy của Docker Desktop và proxy doanh nghiệp (nếu có). Không tắt xác thực SSL/TLS. Không xóa volume Nominatim hoặc import lại OSM để sửa parser.
-
-### Khắc phục lỗi transliteration/module data
-
-Tag source cũ `v1.1` chứa script tải qua CloudFront cũ; script có thể báo dữ liệu up-to-date dù không tải được file. Nếu log báo `Error loading transliteration module, dir=(null)`, model có thể thiếu hoặc sai đường dẫn. Dockerfile mới pin source commit `25099c506612b34b23b1bfe286ca6321fcf06f35`, tắt downloader cũ và tải trực tiếp ba archive model v1.0.0 từ GitHub Releases bằng curl --fail. Stage models kiểm tra các file dữ liệu, C bridge truyền đường dẫn tường minh `/opt/libpostal-data/libpostal` cho cả base model và parser. Smoke test chạy dưới user runtime trước khi image hoàn tất. Không tải dữ liệu vào PostgreSQL/Nominatim.
-
-```sh
-git pull --ff-only
-docker compose --progress plain --profile hybrid build address-parser
-docker compose --profile hybrid up -d --no-deps address-parser
-docker compose --profile hybrid exec address-parser python -c "from postal_adapter import parse_address; print(parse_address('53/5a Đường Nhiêu Tứ, Phú Nhuận, Hồ Chí Minh'))"
-```
-
-Lần đầu sẽ tải model qua GitHub và có thể mất nhiều phút; nếu curl trả HTTP 403/404 hoặc lỗi chứng chỉ thì kiểm tra mạng/proxy/CA, không vô hiệu hóa TLS. Không cần xóa cache hay volume Nominatim.
+Chạy benchmark có nhãn bằng `npm run benchmark:parser`. Có thể truyền file khác bằng `npm run benchmark:parser -- /path/to/labeled.json` với các phần tử `{address, expected}`. Kết quả gồm số trường khớp và P50/P95 thời gian parse.
 
 ## Đối chiếu polygon Việt Nam
 
@@ -877,7 +742,7 @@ VN_POLYGON_MODE=observe
 ADMIN_RESOLVER_MODE=observe
 ```
 
-Khi Nominatim và parser cần thiết đã chạy, dùng các lệnh sau từ thư mục dự án (PowerShell, Bash hoặc macOS). Chọn cùng Compose project với stack hiện có. Thêm `--profile hybrid` sau `docker compose` nếu đang dùng profile này.
+Khi Nominatim đang chạy, dùng các lệnh sau từ thư mục dự án. Chọn cùng Compose project với stack hiện có.
 
 ```sh
 docker compose run --rm --build --no-deps admin-init
@@ -922,7 +787,7 @@ Nguồn thứ ba của PoC là [Who’s On First administrative Vietnam](https:/
 
 ### Cài và cập nhật dữ liệu
 
-Docker job `wof-init` tự đồng bộ với cấu hình `WOF_INCLUDE_BOUNDARIES`. Xem [lệnh cập nhật bằng Docker](#6-vận-hành-và-cập-nhật-dữ-liệu). Các lệnh bên dưới là tùy chọn ngoài Docker, cần Node.js >=24, Git, outbound HTTPS tới github.com. Không cần Python hoặc DB server bổ sung. Từ thư mục repo:
+Docker job `wof-init` tự đồng bộ với cấu hình `WOF_INCLUDE_BOUNDARIES`. Xem [lệnh cập nhật bằng Docker](#6-vận-hành-và-cập-nhật-dữ-liệu). Các lệnh bên dưới là tùy chọn ngoài Docker, cần Node.js >=24, Git, outbound HTTPS tới github.com. Không cần DB server bổ sung. Từ thư mục repo:
 
 ```sh
 npm run sync:wof -- --include-boundaries
@@ -949,7 +814,7 @@ Lặp lại lệnh sync để cập nhật. Sau khi import thành công, chạy 
 
 Vẫn cần đo thời gian import, dung lượng thực tế và độ phủ địa giới sau sáp nhập trên máy UAT; WOF không yêu cầu tăng RAM/SSD cố định cho tới khi đo.
 
-## Nâng cấp Hybrid — nhận diện hẻm, truy vấn và đối chiếu
+## Nhận diện hẻm, truy vấn và đối chiếu
 
 Ví dụ `53/5a Đường Nhiêu Tứ, Phú Nhuận, Hồ Chí Minh`: giữ nguyên số nhà `53/5A`; phân tích `hẻm 53` + số nhà còn lại `5A` là **giả thuyết**, không phải dữ liệu xác minh. Tên Phú Nhuận không có tiền tố vẫn mơ hồ giữa quận cũ và phường mới.
 
@@ -989,18 +854,16 @@ Tập mẫu mặc định chỉ dành cho smoke test fixture, không phải grou
 
 ### Cập nhật từ phiên bản cũ
 
-Xem [quy trình nâng cấp](#4-nâng-cấp-từ-bản-đang-chạy). Giữ volume Nominatim; không cần build lại Libpostal nếu sidecar không thay đổi.
+Xem [quy trình nâng cấp](#4-nâng-cấp-từ-bản-đang-chạy). Giữ volume Nominatim; không cần import lại OSM.
 
 
 ## Cấu hình toàn bộ dịch vụ, cache và chuyển đổi địa chỉ
 
-Các biến dưới đây nằm trong `.env.example`. Tạo hoặc bổ sung vào `.env`, không ghi đè mật khẩu và cấu hình DB hiện tại. Các mode nguồn dữ liệu/cache giữ mặc định cũ; ba mode cải thiện truy vấn mới mặc định apply và có thể tắt độc lập. Chạy `bash scripts/start-stack.sh` trên macOS/Linux/WSL sau mỗi lần đổi cấu hình; Windows PowerShell dùng bảng theo mode ở mục 7. Script chọn đúng container Nominatim/Libpostal, dừng container không dùng (không xóa volume), và để các job init bỏ qua nguồn đã tắt. Không dùng lệnh Compose up toàn stack không chỉ định service khi muốn tắt Nominatim. Khi chỉ cần chuyển đổi địa chỉ, có thể chạy demo với geocoder off và parser rules.
+Các biến dưới đây nằm trong `.env.example`. Tạo hoặc bổ sung vào `.env`, không ghi đè mật khẩu và cấu hình DB hiện tại. Các mode nguồn dữ liệu/cache giữ mặc định cũ; ba mode cải thiện truy vấn mới mặc định apply và có thể tắt độc lập. Chạy `bash scripts/start-stack.sh` trên macOS/Linux/WSL sau mỗi lần đổi cấu hình; Windows PowerShell dùng bảng theo mode ở mục 7. Script chọn đúng container Nominatim, dừng container không dùng (không xóa volume), và để các job init bỏ qua nguồn đã tắt. Không dùng lệnh Compose up toàn stack không chỉ định service khi muốn tắt Nominatim. Khi chỉ cần chuyển đổi địa chỉ, có thể chạy demo với geocoder off và parser rules.
 
 | Biến | Mặc định | Giá trị / tác dụng |
 |---|---|---|
 | `GEOCODER_MODE` | nominatim (Docker), fixture (host) | nominatim = OSM thật; off = không gọi Nominatim; fixture = test giả lập |
-| `ADDRESS_PARSER_MODE` | rules | rules = parser nội bộ, không chạy Libpostal; hybrid = Rules trước, Libpostal bổ sung chi tiết |
-| `LIBPOSTAL_POLICY` | conditional | `conditional` gọi khi cần, `always` gọi cho mỗi lượt phân tích Hybrid |
 | `GEONAMES_MODE` | observe | off / observe |
 | `WOF_MODE` | observe | off / observe |
 | `WOF_INCLUDE_BOUNDARIES` | true | true / false, điều khiển import geometry WOF |
@@ -1031,7 +894,6 @@ Các biến dưới đây nằm trong `.env.example`. Tạo hoặc bổ sung và
 | `GEOCODE_CACHE_NEGATIVE_TTL_SECONDS` | 900 | TTL no-match/kết quả chưa xác định, 1–86400 giây |
 | `GEOCODE_CACHE_MAX_ENTRIES` | 20000 | 1–200000 bản ghi, gồm cả response và search; không phải số byte |
 | `GEOCODE_SOURCE_VERSION` | trống | bắt buộc cho cache OSM thật; mã nhận diện snapshot PBF/database đang dùng |
-| `ADDRESS_PARSER_VERSION` | trống | bắt buộc nếu bật cache và hybrid; mã model/build parser thực tế |
 | `NOMINATIM_PASSWORD` | trống | bắt buộc nếu Nominatim bật; giữ mật khẩu DB đã import |
 | `NOMINATIM_IMAGE` | mediagis/nominatim:5.3 | image provider |
 | `PBF_URL` | Vietnam latest Geofabrik | nguồn import lần đầu |
@@ -1039,7 +901,7 @@ Các biến dưới đây nằm trong `.env.example`. Tạo hoặc bổ sung và
 | `DEMO_PORT` | 3000 | cổng loopback host |
 | `DATA_INIT_USER` | 0:0 | uid:gid chạy job import |
 
-Biến runtime được Compose đặt sẵn: `NOMINATIM_URL=http://nominatim:8080`, `LIBPOSTAL_URL=http://address-parser:8081`, `GEONAMES_DB=/app/data/geonames.sqlite`, `WOF_DB=/app/data/whosonfirst.sqlite`, `ADMIN_DB=/app/data/admin.sqlite`, `GEOCODE_CACHE_DB=/app/cache/geocode.sqlite`. Khi chạy Node trực tiếp trên host, tự export các biến tương ứng (path SQLite mặc định dưới data/, cache data/cache/geocode.sqlite; PORT và HOST mặc định 3000 và 127.0.0.1).
+Biến runtime được Compose đặt sẵn: `NOMINATIM_URL=http://nominatim:8080`, `GEONAMES_DB=/app/data/geonames.sqlite`, `WOF_DB=/app/data/whosonfirst.sqlite`, `ADMIN_DB=/app/data/admin.sqlite`, `GEOCODE_CACHE_DB=/app/cache/geocode.sqlite`. Khi chạy Node trực tiếp trên host, tự export các biến tương ứng (path SQLite mặc định dưới data/, cache data/cache/geocode.sqlite; PORT và HOST mặc định 3000 và 127.0.0.1).
 
 ### Cấu hình PoC khuyến nghị
 
@@ -1055,7 +917,7 @@ ADDRESS_DEDUP_MODE=exact
 GEOCODE_CACHE_MODE=off
 ```
 
-Giai đoạn tối ưu sau khi nghiệm thu, đổi version minh họa thành snapshot/model **thực tế** đã kiểm chứng:
+Giai đoạn tối ưu sau khi nghiệm thu, đổi version minh họa thành snapshot **thực tế** đã kiểm chứng:
 
 ```dotenv
 ADMIN_RESOLVER_MODE=apply
@@ -1066,13 +928,12 @@ RURAL_SEARCH_MODE=apply
 ADDRESS_DEDUP_MODE=exact
 GEOCODE_CACHE_MODE=read_write
 GEOCODE_SOURCE_VERSION=your-osm-snapshot-id
-ADDRESS_PARSER_VERSION=your-libpostal-model-build-id
 GEOCODE_CACHE_TTL_SECONDS=86400
 GEOCODE_CACHE_NEGATIVE_TTL_SECONDS=900
 GEOCODE_CACHE_MAX_ENTRIES=20000
 ```
 
-Cache SQLite tách riêng khỏi DB nguồn, không mất khi restart container. Cache có hai tầng: response địa chỉ đầy đủ (tránh parser và geocoder) và search query (tái sử dụng truy vấn giống nhau giữa các biến thể, kể cả cũ/mới). Không merge số nhà, hẻm, tên đường hay địa bàn khác nhau bằng fuzzy matching. Không cache lỗi kết nối hoặc toàn bộ response chưa hoàn chỉnh. Namespace phụ thuộc provider/snapshot/parser, modes (bao gồm ba mode nâng cấp), phiên bản thuật toán và metadata nguồn; bản này dùng namespace v5 và tách cache theo LIBPOSTAL_POLICY; thay version khi OSM/model thay đổi. Nếu dùng replication liên tục mà chưa có quy trình đổi version theo snapshot thì giữ cache off. Cache off không đọc/ghi DB; read_only không tạo mới DB; cache miss ở geocoder off trả HTTP 503, API chuyển địa chỉ vẫn hoạt động.
+Cache SQLite tách riêng khỏi DB nguồn, không mất khi restart container. Cache có hai tầng: response địa chỉ đầy đủ (tránh parser và geocoder) và search query (tái sử dụng truy vấn giống nhau giữa các biến thể, kể cả cũ/mới). Không merge số nhà, hẻm, tên đường hay địa bàn khác nhau bằng fuzzy matching. Không cache lỗi kết nối hoặc toàn bộ response chưa hoàn chỉnh. Namespace phụ thuộc provider/snapshot/parser, modes (bao gồm ba mode nâng cấp), phiên bản thuật toán và metadata nguồn; namespace bao gồm phiên bản Rules Parser; thay version khi snapshot OSM thay đổi. Nếu dùng replication liên tục mà chưa có quy trình đổi version theo snapshot thì giữ cache off. Cache off không đọc/ghi DB; read_only không tạo mới DB; cache miss ở geocoder off trả HTTP 503, API chuyển địa chỉ vẫn hoạt động.
 
 Cache có địa chỉ dân sự và kết quả địa lý: chỉ dùng nội bộ, phân quyền volume, TTL phù hợp, backup được kiểm soát và không đưa cache vào Git. Khi cần xóa, dừng demo trước và xác minh đúng volume cache của Compose project; không xóa volume Nominatim. TTL được kiểm tra khi đọc; bản ghi hết hạn được dọn khi ghi mới, không phải cơ chế xóa vật lý đúng thời điểm TTL.
 
@@ -1108,7 +969,6 @@ Giữ file `.env` hiện tại (đặc biệt mật khẩu và volume Nominatim)
 
 ```dotenv
 GEOCODER_MODE=nominatim
-ADDRESS_PARSER_MODE=hybrid
 ADMIN_RESOLVER_MODE=apply
 ADMIN_BOUNDARY_MODE=off
 GEONAMES_MODE=observe
@@ -1122,7 +982,7 @@ GEOCODE_CACHE_MODE=off
 
 - **P1:** chuẩn hóa `P.05` → `phường 5`, `Q.08` → `quận 8`, giữ nguyên số nhà/hẻm và bỏ dấu gạch đứng riêng. Catalog xác nhận tên cấp tỉnh, huyện và xã/phường nếu đủ chuỗi. Sai loại xã/phường/thị trấn nhưng trùng tên và cha hành chính là `ambiguous` với reason `historical_ward_type_mismatch`, không có convertedAddress. Không tự bịa mapping cho phường đã biến mất trước snapshot 2025-06-30; cần nguồn lịch sử bổ sung cho các trường hợp này.
 - **P2:** `possible_admin_address` và `possible_admin_street` thử cả các đích chia tách khi có không quá 4 đích; `legacy_district_address/street` chỉ thử quận/huyện cũ đã được catalog nhận diện khi thiếu mapping phường. Mọi truy vấn mở rộng do quan hệ chưa chắc chắn đều gắn `reviewOnly: true`. Với catalog exact, dùng tên đường/alias do OSM trả (chỉ alias từ đối tượng đường và đủ chuỗi hành chính), hoặc `ward_biased_address/street` dùng viewbox mềm từ đối tượng boundary có tên phường và tỉnh khớp. Viewbox **không** phải kiểm tra polygon và không chứng minh vị trí nhà. GeoNames/WOF vẫn chỉ cung cấp quan sát, không chọn tọa độ.
-- **P3:** `addressParser.localities` giữ tên và loại thôn/ấp/khóm/tổ/khu phố; thử `rural_locality`, `rural_locality_name`, `rural_street` và giả thuyết `rural_unlabeled_locality` có ngữ cảnh hành chính. Không dùng số tổ/khóm do model nhận nhầm làm số nhà. Một điểm thôn phù hợp chỉ có thể là candidate cấp village nếu input thực sự chỉ yêu cầu thôn đó và đủ chuỗi hành chính; địa chỉ nhà, đường hoặc tổ nhỏ hơn vẫn cần review nếu chỉ tìm được điểm thôn.
+- **P3:** `addressParser.localities` giữ tên và loại thôn/ấp/khóm/tổ/khu phố; thử `rural_locality`, `rural_locality_name`, `rural_street` và giả thuyết `rural_unlabeled_locality` có ngữ cảnh hành chính. Không suy diễn số tổ/khóm thành số nhà. Một điểm thôn phù hợp chỉ có thể là candidate cấp village nếu input thực sự chỉ yêu cầu thôn đó và đủ chuỗi hành chính; địa chỉ nhà, đường hoặc tổ nhỏ hơn vẫn cần review nếu chỉ tìm được điểm thôn.
 
 Các mode độc lập: tắt P1 không tắt catalog gốc, tắt P2 không tắt các biến thể địa chỉ/hẻm/đường vốn có, tắt P3 không tắt parsing thôn/ấp cơ bản cũ. `ADMIN_RESOLVER_MODE=observe` không áp dụng mapping/giả thuyết catalog vào query; những cải thiện cú pháp và nông thôn độc lập vẫn có thể chạy nếu mode tương ứng bật. Ba mode mới xuất hiện trong `/api/health` và `queryFeatures` của geocode response. Giới hạn giữ nguyên tối đa 12 biến thể / 22 giây mỗi địa chỉ (8 giây mỗi search); ứng viên và các biến thể có thể bị bỏ qua do giới hạn hoặc sớm tìm đủ bằng chứng. `reviewOnly` và `routingEligible: false` bắt buộc giữ khi phía gọi xử lý kết quả.
 
@@ -1197,7 +1057,7 @@ Bật khi cần tái sử dụng lựa chọn đã được người vận hành
    ADDRESS_CONFIRMATION_TOKEN=<token ngẫu nhiên của bạn>
    ```
 
-2. Tạo lại demo: `docker compose --profile hybrid up -d --build --no-deps demo`. Không cần import lại OSM, GeoNames, WOF hay catalog hành chính.
+2. Tạo lại demo: `docker compose up -d --build --no-deps demo`. Không cần import lại OSM, GeoNames, WOF hay catalog hành chính.
 3. Kiểm tra `/api/health`: `addressConfirmation.status=ready`. Nếu token thiếu/ngắn hoặc không mở được SQLite, tính năng xác nhận không sẵn sàng; geocoding vẫn hoạt động. Fixture không cấp phiếu và không lưu điểm giả lập.
 4. Trong demo nhập token, chọn nút **Xác nhận** bên cạnh ứng viên đã kiểm tra. Có thể dùng **Tra lựa chọn đã lưu** để tra lại mà không gọi Nominatim.
 
