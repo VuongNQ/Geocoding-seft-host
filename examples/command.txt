@@ -1,6 +1,9 @@
+# Run from the repository root. Real addresses and results stay in data/private/ (not in Git).
 API_URL="http://127.0.0.1:3000"
-INPUT="examples/addresses-36.csv"
-OUTPUT="examples/geocoding-results-compact.json"
+INPUT="data/private/addresses-36.csv"
+ENDPOINT="/api/geocode/compact"   # or /api/geocode for the full response
+OUTPUT="data/private/geocoding-results-compact.json"
+# export GEOCODE_API_KEY=...      # only when the API requires a key
 
 tail -n +2 "$INPUT" | while IFS=, read -r id address; do
   address=$(printf '%s' "$address" | tr -d '\r')
@@ -11,29 +14,9 @@ tail -n +2 "$INPUT" | while IFS=, read -r id address; do
 
   jq -n --arg address "$address" '{address: $address}' |
     curl -sS --max-time 120 \
-      -X POST "$API_URL/api/geocode/compact" \
+      -X POST "$API_URL$ENDPOINT" \
       -H 'Content-Type: application/json' \
-      --data-binary @- |
-    jq -c --arg id "$id" \
-      '{id: $id} + .'
-
-done | jq -s '.' > "$OUTPUT"
-
-API_URL="http://127.0.0.1:3000"
-INPUT="examples/addresses-36.csv"
-OUTPUT="examples/geocoding-results.json"        
-
-tail -n +2 "$INPUT" | while IFS=, read -r id address; do
-  address=$(printf '%s' "$address" | tr -d '\r')
-  address="${address#\"}"
-  address="${address%\"}"
-
-  echo "Processing ID: $id" >&2
-
-  jq -n --arg address "$address" '{address: $address}' |
-    curl -sS --max-time 120 \
-      -X POST "$API_URL/api/geocode" \        
-      -H 'Content-Type: application/json' \
+      -H "X-API-Key: ${GEOCODE_API_KEY:-}" \
       --data-binary @- |
     jq -c --arg id "$id" \
       '{id: $id} + .'

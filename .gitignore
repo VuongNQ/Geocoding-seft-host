@@ -3,4 +3,7 @@ node_modules/
 data/
 output/
 *.osm.pbf
-examples/geocoding-results-compact.json
+# Real addresses and geocoding results stay local: keep them in data/private/.
+/addresses-input.csv
+examples/addresses-*.csv
+examples/geocoding-results*.json
