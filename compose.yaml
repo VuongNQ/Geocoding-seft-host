@@ -70,9 +70,6 @@ services:
   demo:
     build: .
     environment:
-      ADDRESS_PARSER_MODE: "${ADDRESS_PARSER_MODE:-rules}"
-      LIBPOSTAL_POLICY: "${LIBPOSTAL_POLICY:-conditional}"
-      LIBPOSTAL_URL: http://address-parser:8081
       GEONAMES_MODE: "${GEONAMES_MODE:-observe}"
       GEONAMES_DB: /app/data/geonames.sqlite
       REVERSE_VALIDATION_MODE: "${REVERSE_VALIDATION_MODE:-off}"
@@ -105,7 +102,6 @@ services:
       GEOCODE_CACHE_NEGATIVE_TTL_SECONDS: "${GEOCODE_CACHE_NEGATIVE_TTL_SECONDS:-900}"
       GEOCODE_CACHE_MAX_ENTRIES: "${GEOCODE_CACHE_MAX_ENTRIES:-20000}"
       GEOCODE_SOURCE_VERSION: "${GEOCODE_SOURCE_VERSION:-}"
-      ADDRESS_PARSER_VERSION: "${ADDRESS_PARSER_VERSION:-}"
       NOMINATIM_URL: http://nominatim:8080
     volumes:
       - ./data:/app/data:ro
@@ -121,20 +117,6 @@ services:
         condition: service_completed_successfully
       admin-init:
         condition: service_completed_successfully
-      address-parser:
-        condition: service_healthy
-        required: false
-
-  address-parser:
-    profiles: [hybrid]
-    build: ./parser
-    restart: unless-stopped
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8081/health', timeout=2).close()"]
-      interval: 30s
-      timeout: 3s
-      retries: 3
-      start_period: 60s
 
 volumes:
   nominatim-data:

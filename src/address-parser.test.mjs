@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createAddressParser, parseRules } from './address-parser.mjs';
-import { readConfig } from './config.mjs';
 import { geocode, queryPlan } from './geocode.mjs';
 
 const sample = '53/5a Đường Nhiêu Tứ, Phú Nhuận, Hồ Chí Minh';
@@ -23,50 +22,6 @@ test('handles explicit administrative levels and rural names', () => {
     house_number: null, road: null, hamlet: 'Mẫu', ward: 'Mẫu',
     district: 'Mẫu', city: 'Mẫu', country: 'Việt Nam',
   });
-});
-
-test('hybrid retains raw model predictions, explicit rules win', async () => {
-  const parser = createAddressParser({ mode: 'hybrid', policy: 'always', url: 'http://parser:8081',
-    fetcher: async (url, options) => {
-      assert.equal(url.pathname, '/parse');
-      assert.equal(JSON.parse(options.body).address, sample);
-      return Response.json({ components: [
-        { label: 'house_number', value: '53' },
-        { label: 'road', value: 'đường nhiêu tứ' },
-        { label: 'city_district', value: 'phú nhuận' },
-      ] });
-    } });
-  const result = await parser.parse(sample);
-  assert.equal(result.modelStatus, 'ok');
-  assert.equal(result.model.length, 3);
-  assert.equal(result.components.house_number, '53/5A');
-  assert.equal(result.components.district, null);
-});
-
-test('hybrid can recover literal detail in unstructured input but cannot invent it', async () => {
-  const parser = createAddressParser({ mode: 'hybrid', url: 'http://parser:8081',
-    fetcher: async () => Response.json({ components: [
-      { label: 'house_number', value: '5A' }, { label: 'house_number', value: '53/5a' },
-      { label: 'road', value: 'nhiêu tứ' }, { label: 'city', value: 'hcm' },
-    ] }) });
-  const result = await parser.parse('Căn 53/5a đường Nhiêu Tứ Phú Nhuận');
-  assert.equal(result.components.house_number, '53/5A');
-  assert.equal(result.sources.house_number, 'libpostal');
-  assert.equal(result.components.road, 'nhiêu tứ');
-  assert.equal(result.components.city, null);
-});
-
-test('model transport failure and invalid output fall back safely', async () => {
-  for (const fetcher of [
-    async () => { throw new Error('offline'); },
-    async () => Response.json({ components: [{}] }),
-    async () => new Response('', { status: 503 }),
-  ]) {
-    const parser = createAddressParser({ mode: 'hybrid', url: 'http://parser:8081', fetcher });
-    const result = await parser.parse('53/5A, Phú Nhuận, Hồ Chí Minh');
-    assert.equal(result.modelStatus, 'unavailable');
-    assert.equal(result.components.house_number, '53/5A');
-  }
 });
 
 test('original house query precedes road fallback and never enables routing', async () => {
@@ -117,35 +72,14 @@ test('old explicit ward and updated ward are separate full-address queries with 
   assert.equal(result.suggested, null);
 });
 
-test('conditional skips only documented cases and keeps raw model available in always mode', async () => {
-  assert.equal(readConfig({}).libpostalPolicy, 'conditional');
-  assert.equal(readConfig({LIBPOSTAL_POLICY:'always'}).libpostalPolicy, 'always');
-  assert.throws(() => readConfig({LIBPOSTAL_POLICY:'sometimes'}), /LIBPOSTAL_POLICY/);
-  let calls = 0;
-  const options = {mode:'hybrid', url:'http://model', fetcher:async () => {
-    calls++;
-    return Response.json({components:[{label:'house_number',value:'5'}]});
-  }};
-  const parser = createAddressParser(options);
-  const always = createAddressParser({...options, policy:'always'});
-  for (const [input, reason] of [
-    [sample, 'complete_detail'],
-    ['Tổ 5, Thôn Mẫu, Xã Mẫu, Tỉnh Mẫu', 'rural_locality'],
-    ['Phường 5, Quận 1, TP.HCM', 'administrative_only'],
-    ['Đường 3/2, Phường 5, TP.HCM', 'street_only'],
-  ]) {
-    const {normalized} = queryPlan(input);
-    const before = calls;
-    const result = await parser.parse(normalized);
-    assert.equal(calls, before);
-    assert.equal(result.modelStatus, 'skipped');
-    assert.equal(result.modelSkipReason, reason);
-    const full = await always.parse(normalized);
-    assert.equal(calls, before + 1);
-    assert.equal(full.modelStatus, 'ok');
-    assert.deepEqual(result.components, full.components);
-    assert.deepEqual(result.alley, full.alley);
-  }
+test('rules retain unknown details without inventing a road', async () => {
+  const parser = createAddressParser();
+  const result = await parser.parse('53/5A, Nhiêu Tứ, Hồ Chí Minh');
+  assert.equal(result.mode, 'rules');
+  assert.equal(result.components.house_number, '53/5A');
+  assert.equal(result.components.road, null);
+  assert.deepEqual(result.unclassified.map(p => p.value), ['Nhiêu Tứ']);
+  assert.equal(result.sources.house_number, 'rules');
 });
 
 test('normalization handles explicit house and ward markers without splitting street names', async () => {
@@ -166,31 +100,18 @@ test('normalization handles explicit house and ward markers without splitting st
   assert.equal(queryPlan('12 Nguyễn Huệ Phường 5 Quận 1', {vnNormalization:'off'}).parts.length, 1);
 });
 
-test('a suspicious embedded administrative suffix is review-only even with model output', async () => {
-  const parser = createAddressParser({mode:'hybrid',url:'http://model',
-    fetcher:async () => Response.json({components:[{label:'road',value:'Nguyễn Huệ'}]})});
+test('a suspicious embedded administrative suffix remains review-only', async () => {
   const provider = {mode:'fixture',async search() {
     return [{lat:10,lon:106,display_name:'Mẫu',addresstype:'house',
       address:{country_code:'vn',house_number:'12',road:'Nguyễn Huệ Quận 1',city:'Hồ Chí Minh'}}];
   }};
-  const result = await geocode('12 Nguyễn Huệ Quận 1, TP.HCM',provider,null,parser);
-  assert.equal(result.addressParser.modelStatus,'ok');
-  assert.equal(result.addressParser.modelConflict,'road');
+  const result = await geocode('12 Nguyễn Huệ Quận 1, TP.HCM',provider);
   assert.equal(result.addressParser.components.road,'Nguyễn Huệ Quận 1');
   assert.equal(result.addressParser.reviewReason,'possible_admin_in_road');
   assert.equal(result.status,'needs_review');
   assert.ok(result.candidates.length && result.candidates.every(c=>c.reviewOnly));
   assert.equal(result.suggested,null);
   assert.equal(result.routingEligible,false);
-});
-
-test('missing road triggers model and recomputes alley only for recovered detail', async () => {
-  const parser = createAddressParser({mode:'hybrid',url:'http://model',
-    fetcher:async () => Response.json({components:[{label:'road',value:'Nhiêu Tứ'}]})});
-  const result = await parser.parse('53/5A, Nhiêu Tứ, Hồ Chí Minh');
-  assert.equal(result.sources.road,'libpostal');
-  assert.equal(result.alley.number,'53');
-  assert.equal(result.alley.evidence,'hypothesis');
 });
 
 test('ward alone retains the full address without broad alley and street retries', async () => {

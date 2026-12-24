@@ -11,8 +11,6 @@ export function positiveInt(env, name, fallback, max) {
 export function readConfig(env = process.env) {
   return {
     provider: mode(env, 'GEOCODER_MODE', ['fixture', 'nominatim', 'off'], 'fixture'),
-    libpostalPolicy: mode(env, 'LIBPOSTAL_POLICY', ['conditional', 'always'], 'conditional'),
-    parser: mode(env, 'ADDRESS_PARSER_MODE', ['rules', 'hybrid'], 'rules'),
     geonames: mode(env, 'GEONAMES_MODE', ['off', 'observe'], 'observe'),
     wof: mode(env, 'WOF_MODE', ['off', 'observe'], 'observe'),
     vnPolygon: mode(env, 'VN_POLYGON_MODE', ['off', 'observe'], 'observe'),
@@ -35,6 +33,5 @@ export function readConfig(env = process.env) {
     negativeTtl: positiveInt(env, 'GEOCODE_CACHE_NEGATIVE_TTL_SECONDS', 900, 86400),
     maxEntries: positiveInt(env, 'GEOCODE_CACHE_MAX_ENTRIES', 20000, 200000),
     osmVersion: env.GEOCODE_SOURCE_VERSION?.trim() || '',
-    parserVersion: env.ADDRESS_PARSER_VERSION?.trim() || '',
   };
 }

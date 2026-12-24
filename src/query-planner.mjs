@@ -122,7 +122,7 @@ export function enrichPlan(plan, parsed) {
   }
   const high = existing.filter(variant => variant.scope !== 'area');
   const lower = [];
-  // Only strip detail portions confidently identified by rules. Libpostal-only
+  // Only strip detail portions confidently identified by rules. Unclassified
   // components do not establish which original tokens can safely be removed.
   if (road && parsed.sources.road === 'rules' && parsed.detailIndexes.length && context.length) {
     const exactDetail = [house, road].filter(Boolean).join(' ');
