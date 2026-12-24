@@ -10,38 +10,84 @@ import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
 
 const FIELDS = [
-  'id', 'status', 'reason', 'mode', 'coordinate_kind', 'match_level',
-  'lat', 'lon', 'candidate_count', 'routing_eligible', 'geonames_status', 'geonames_total',
-  'geonames_ids', 'geonames_term', 'geonames_parent_fallback', 'geonames_snapshot',
-  'wof_status', 'wof_total', 'wof_ids', 'wof_term', 'wof_parent_fallback', 'wof_snapshot',
+  'id',
+  'status',
+  'reason',
+  'mode',
+  'coordinate_kind',
+  'match_level',
+  'lat',
+  'lon',
+  'candidate_count',
+  'routing_eligible',
+  'geonames_status',
+  'geonames_total',
+  'geonames_ids',
+  'geonames_term',
+  'geonames_parent_fallback',
+  'geonames_snapshot',
+  'wof_status',
+  'wof_total',
+  'wof_ids',
+  'wof_term',
+  'wof_parent_fallback',
+  'wof_snapshot',
 ];
 
 // Parse UTF-8 CSV incrementally, including BOM, quoted commas, escaped quotes and multiline fields.
 export async function* readCsv(chunks) {
-  let row = [], field = '', state = 'start', skipLf = false, first = true;
+  let row = [],
+    field = '',
+    state = 'start',
+    skipLf = false,
+    first = true;
   let hasRecord = false;
   for await (const chunk of chunks) {
     for (const char of chunk) {
-      if (first) { first = false; if (char === '\uFEFF') continue; }
-      if (skipLf) { skipLf = false; if (char === '\n') continue; }
+      if (first) {
+        first = false;
+        if (char === '\uFEFF') continue;
+      }
+      if (skipLf) {
+        skipLf = false;
+        if (char === '\n') continue;
+      }
       if (state === 'quoted') {
         if (char === '"') state = 'closed';
         else field += char;
         continue;
       }
       if (state === 'closed' && char === '"') {
-        field += '"'; state = 'quoted'; continue;
+        field += '"';
+        state = 'quoted';
+        continue;
       }
       if (char === ',') {
-        row.push(field); field = ''; state = 'start'; hasRecord = true; continue;
+        row.push(field);
+        field = '';
+        state = 'start';
+        hasRecord = true;
+        continue;
       }
       if (char === '\r' || char === '\n') {
         if (hasRecord || row.length || field || state !== 'start') yield [...row, field];
-        row = []; field = ''; state = 'start'; hasRecord = false; skipLf = char === '\r'; continue;
+        row = [];
+        field = '';
+        state = 'start';
+        hasRecord = false;
+        skipLf = char === '\r';
+        continue;
       }
-      if (state === 'closed') throw new Error('Invalid CSV: unexpected character after closing quote');
-      if (char === '"' && state === 'start') { state = 'quoted'; hasRecord = true; }
-      else { field += char; state = 'plain'; hasRecord = true; }
+      if (state === 'closed')
+        throw new Error('Invalid CSV: unexpected character after closing quote');
+      if (char === '"' && state === 'start') {
+        state = 'quoted';
+        hasRecord = true;
+      } else {
+        field += char;
+        state = 'plain';
+        hasRecord = true;
+      }
     }
   }
   if (state === 'quoted') throw new Error('Invalid CSV: unterminated quoted field');
@@ -54,17 +100,24 @@ export function spreadsheetText(value) {
 }
 
 function csvRow(values) {
-  return values.map(value => {
-    const text = String(value ?? '');
-    return /[",\r\n]/.test(text) ? '"' + text.replaceAll('"', '""') + '"' : text;
-  }).join(',') + '\r\n';
+  return (
+    values
+      .map((value) => {
+        const text = String(value ?? '');
+        return /[",\r\n]/.test(text) ? '"' + text.replaceAll('"', '""') + '"' : text;
+      })
+      .join(',') + '\r\n'
+  );
 }
 
 async function geocode(endpoint, address) {
   try {
     const response = await fetch(endpoint.replace(/\/+$/, '') + '/api/geocode', {
-      method: 'POST', headers: { 'Content-Type': 'application/json', ...apiKeyHeader() }, redirect: 'error',
-      body: JSON.stringify({ address }), signal: AbortSignal.timeout(30_000),
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...apiKeyHeader() },
+      redirect: 'error',
+      body: JSON.stringify({ address }),
+      signal: AbortSignal.timeout(30_000),
     });
     if (!response.ok) return { status: 'error', reason: 'http_' + response.status };
     const result = await response.json();
@@ -75,17 +128,25 @@ async function geocode(endpoint, address) {
     const suggestion = result.suggested ?? {};
     const wof = result.whosonfirst ?? {};
     return {
-      status: result.status, reason: result.reason, mode: result.mode,
-      coordinate_kind: result.coordinateKind, match_level: suggestion.matchLevel,
-      lat: suggestion.lat, lon: suggestion.lon, candidate_count: result.candidates.length,
+      status: result.status,
+      reason: result.reason,
+      mode: result.mode,
+      coordinate_kind: result.coordinateKind,
+      match_level: suggestion.matchLevel,
+      lat: suggestion.lat,
+      lon: suggestion.lon,
+      candidate_count: result.candidates.length,
       routing_eligible: result.routingEligible == null ? '' : String(result.routingEligible),
-      geonames_status: observation.status, geonames_total: observation.total,
-      geonames_ids: (observation.candidates ?? []).map(c => c.id).join('|'),
+      geonames_status: observation.status,
+      geonames_total: observation.total,
+      geonames_ids: (observation.candidates ?? []).map((c) => c.id).join('|'),
       geonames_term: spreadsheetText(observation.term),
-      geonames_parent_fallback: observation.parentFallback == null ? '' : String(observation.parentFallback),
+      geonames_parent_fallback:
+        observation.parentFallback == null ? '' : String(observation.parentFallback),
       geonames_snapshot: observation.snapshot?.sha256,
-      wof_status: wof.status, wof_total: wof.total,
-      wof_ids: (wof.candidates ?? []).map(c => c.id).join('|'),
+      wof_status: wof.status,
+      wof_total: wof.total,
+      wof_ids: (wof.candidates ?? []).map((c) => c.id).join('|'),
       wof_term: spreadsheetText(wof.term),
       wof_parent_fallback: wof.parentFallback == null ? '' : String(wof.parentFallback),
       wof_snapshot: wof.snapshot?.sha256,
@@ -96,7 +157,7 @@ async function geocode(endpoint, address) {
 }
 
 export async function runBatch(input, output, endpoint = 'http://127.0.0.1:3000') {
-  const dedup = mode(process.env, 'ADDRESS_DEDUP_MODE', ['off','exact'], 'off') === 'exact';
+  const dedup = mode(process.env, 'ADDRESS_DEDUP_MODE', ['off', 'exact'], 'off') === 'exact';
   let jobDir, db;
   const source = createReadStream(input, { encoding: 'utf8' });
   const rows = readCsv(source);
@@ -127,7 +188,9 @@ export async function runBatch(input, output, endpoint = 'http://127.0.0.1:3000'
           db.prepare('INSERT INTO result VALUES (?,?)').run(key, JSON.stringify(result));
         }
       }
-      await destination.writeFile(csvRow(FIELDS.map(field => field === 'id' ? id : result[field])));
+      await destination.writeFile(
+        csvRow(FIELDS.map((field) => (field === 'id' ? id : result[field]))),
+      );
       if (result.status === 'error') errors++;
     }
   } finally {
@@ -135,18 +198,24 @@ export async function runBatch(input, output, endpoint = 'http://127.0.0.1:3000'
     source.destroy();
     await destination?.close();
     db?.close();
-    if (jobDir) await rm(jobDir,{recursive:true,force:true});
+    if (jobDir) await rm(jobDir, { recursive: true, force: true });
   }
   return errors;
 }
 
 async function main() {
   const { values, positionals } = parseArgs({
-    options: { url: { type: 'string', default: 'http://127.0.0.1:3000' }, help: { type: 'boolean', short: 'h' } },
+    options: {
+      url: { type: 'string', default: 'http://127.0.0.1:3000' },
+      help: { type: 'boolean', short: 'h' },
+    },
     allowPositionals: true,
   });
   const usage = 'Usage: npm run batch -- <input.csv> <output.csv> [--url http://127.0.0.1:3000]';
-  if (values.help) { console.log(usage); return; }
+  if (values.help) {
+    console.log(usage);
+    return;
+  }
   if (positionals.length !== 2) throw new Error(usage);
   const errors = await runBatch(...positionals, values.url);
   if (errors) {
@@ -156,5 +225,8 @@ async function main() {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  main().catch(error => { console.error(error.message); process.exitCode = 1; });
+  main().catch((error) => {
+    console.error(error.message);
+    process.exitCode = 1;
+  });
 }

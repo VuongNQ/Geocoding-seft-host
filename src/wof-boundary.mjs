@@ -5,7 +5,9 @@ const EPS = 1e-10;
 export const MAX_BOUNDARY_POSITIONS = 500_000;
 
 export function validPoint(lat, lon) {
-  return Number.isFinite(lat) && Number.isFinite(lon) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180;
+  return (
+    Number.isFinite(lat) && Number.isFinite(lon) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180
+  );
 }
 
 function polygonsOf(geometry) {
@@ -35,7 +37,8 @@ export function prepareBoundary(geometry) {
     if (!Array.isArray(polygon) || !polygon.length) return null;
     const rings = [];
     for (const ring of polygon) {
-      if (!Array.isArray(ring) || ring.length < 4 || count + ring.length > MAX_BOUNDARY_POSITIONS) return null;
+      if (!Array.isArray(ring) || ring.length < 4 || count + ring.length > MAX_BOUNDARY_POSITIONS)
+        return null;
       count += ring.length;
       const positions = [];
       for (const point of ring) {
@@ -53,8 +56,9 @@ export function prepareBoundary(geometry) {
       const [x0, y0] = positions[0];
       let area2 = 0;
       for (let i = 1; i + 1 < positions.length; i++) {
-        area2 += (positions[i][0] - x0) * (positions[i + 1][1] - y0)
-          - (positions[i + 1][0] - x0) * (positions[i][1] - y0);
+        area2 +=
+          (positions[i][0] - x0) * (positions[i + 1][1] - y0) -
+          (positions[i + 1][0] - x0) * (positions[i][1] - y0);
       }
       if (!Number.isFinite(area2) || area2 === 0) return null;
       rings.push(positions);
@@ -69,21 +73,28 @@ export function prepareBoundary(geometry) {
 }
 
 function onSegment(x, y, a, b) {
-  const dx = b[0] - a[0], dy = b[1] - a[1];
+  const dx = b[0] - a[0],
+    dy = b[1] - a[1];
   if (dx === 0 && dy === 0) return Math.abs(x - a[0]) <= EPS && Math.abs(y - a[1]) <= EPS;
-  if (x < Math.min(a[0], b[0]) - EPS || x > Math.max(a[0], b[0]) + EPS ||
-      y < Math.min(a[1], b[1]) - EPS || y > Math.max(a[1], b[1]) + EPS) return false;
+  if (
+    x < Math.min(a[0], b[0]) - EPS ||
+    x > Math.max(a[0], b[0]) + EPS ||
+    y < Math.min(a[1], b[1]) - EPS ||
+    y > Math.max(a[1], b[1]) + EPS
+  )
+    return false;
   return Math.abs(dx * (y - a[1]) - dy * (x - a[0])) <= EPS * Math.hypot(dx, dy);
 }
 
 function ringRelation(ring, lat, lon) {
   let inside = false;
   for (let i = 1; i < ring.length; i++) {
-    const a = ring[i - 1], b = ring[i];
+    const a = ring[i - 1],
+      b = ring[i];
     if (onSegment(lon, lat, a, b)) return 'boundary';
     // Half-open crossings avoid counting a shared vertex twice.
-    if ((a[1] > lat) !== (b[1] > lat) &&
-        lon < a[0] + (b[0] - a[0]) * (lat - a[1]) / (b[1] - a[1])) inside = !inside;
+    if (a[1] > lat !== b[1] > lat && lon < a[0] + ((b[0] - a[0]) * (lat - a[1])) / (b[1] - a[1]))
+      inside = !inside;
   }
   return inside ? 'inside' : 'outside';
 }
@@ -103,14 +114,15 @@ function polygonRelation(polygon, lat, lon) {
 /** Classify a point relative to the union of the stored polygons. */
 export function pointRelation(geometry, lat, lon) {
   if (!validPoint(lat, lon)) return 'unavailable';
-  return preparedPointRelation(prepareBoundary(geometry),lat,lon);
+  return preparedPointRelation(prepareBoundary(geometry), lat, lon);
 }
 
 // Reuse a validated immutable shape for repeated queries in the same area.
 export function preparedPointRelation(prepared, lat, lon) {
-  if (!prepared || !validPoint(lat,lon)) return 'unavailable';
+  if (!prepared || !validPoint(lat, lon)) return 'unavailable';
   const [minLon, minLat, maxLon, maxLat] = prepared.bbox;
-  if (lon < minLon - EPS || lat < minLat - EPS || lon > maxLon + EPS || lat > maxLat + EPS) return 'outside';
+  if (lon < minLon - EPS || lat < minLat - EPS || lon > maxLon + EPS || lat > maxLat + EPS)
+    return 'outside';
   let boundary = false;
   for (const polygon of polygonsOf(prepared.geometry)) {
     const relation = polygonRelation(polygon, lat, lon);

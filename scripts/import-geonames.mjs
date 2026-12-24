@@ -29,9 +29,12 @@ async function build(archive, destination) {
   if (!entry || entry.isDirectory) throw new Error('Archive does not contain VN.txt');
   const time = entry.header.time;
   const date = [time.getFullYear(), time.getMonth() + 1, time.getDate()]
-    .map((part) => String(part).padStart(2, '0')).join('-');
+    .map((part) => String(part).padStart(2, '0'))
+    .join('-');
   const records = [];
-  for (const line of new TextDecoder('utf-8', { fatal: true }).decode(entry.getData()).split(/\r?\n/u)) {
+  for (const line of new TextDecoder('utf-8', { fatal: true })
+    .decode(entry.getData())
+    .split(/\r?\n/u)) {
     if (!line) continue;
     const row = line.split('\t');
     if (row.length !== 19 || !/^\d+$/u.test(row[0])) throw new Error('Invalid GeoNames record');

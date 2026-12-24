@@ -1,10 +1,23 @@
 import { DatabaseSync } from 'node:sqlite';
 
 export function key(value) {
-  const exact = value.normalize('NFC').toLowerCase().trim().replace(/\s+/gu, ' ')
-    .replace(/^(thành phố|thị xã|thị trấn|đặc khu|khu phố|phường|huyện|quận|tỉnh|xã|thôn|ấp|làng|bản|xóm)\s+/u, '');
-  const folded = exact.normalize('NFD').replace(/\p{Mn}/gu, '').replaceAll('đ', 'd')
-    .replace(/^(thanh pho|thi xa|thi tran|dac khu|khu pho|phuong|huyen|quan|tinh|xa|thon|ap|lang|ban|xom)\s+/u, '');
+  const exact = value
+    .normalize('NFC')
+    .toLowerCase()
+    .trim()
+    .replace(/\s+/gu, ' ')
+    .replace(
+      /^(thành phố|thị xã|thị trấn|đặc khu|khu phố|phường|huyện|quận|tỉnh|xã|thôn|ấp|làng|bản|xóm)\s+/u,
+      '',
+    );
+  const folded = exact
+    .normalize('NFD')
+    .replace(/\p{Mn}/gu, '')
+    .replaceAll('đ', 'd')
+    .replace(
+      /^(thanh pho|thi xa|thi tran|dac khu|khu pho|phuong|huyen|quan|tinh|xa|thon|ap|lang|ban|xom)\s+/u,
+      '',
+    );
   return { exact, folded };
 }
 
@@ -28,7 +41,13 @@ export function createObserver(path, enabled = true) {
   }
 
   function observe(plan) {
-    const empty = { mode: 'observe', status: 'no_match', snapshot: snapshot ?? null, candidates: [], total: 0 };
+    const empty = {
+      mode: 'observe',
+      status: 'no_match',
+      snapshot: snapshot ?? null,
+      candidates: [],
+      total: 0,
+    };
     if (!enabled) return { ...empty, mode: 'off', status: 'disabled' };
     if (!db) return { ...empty, status: 'unavailable' };
     try {
@@ -42,20 +61,44 @@ export function createObserver(path, enabled = true) {
         if (plan.areas) contexts.push(...plan.areas.current);
         const contextKey = (name) => {
           const folded = key(name).folded;
-          return ['ho chi minh', 'ho chi minh city', 'ho chi minh city (hcmc)', 'hcm', 'tphcm', 'tp hcm'].includes(folded)
-            ? 'ho chi minh' : folded;
+          return [
+            'ho chi minh',
+            'ho chi minh city',
+            'ho chi minh city (hcmc)',
+            'hcm',
+            'tphcm',
+            'tp hcm',
+          ].includes(folded)
+            ? 'ho chi minh'
+            : folded;
         };
         const expected = new Set(contexts.map(contextKey));
         const candidates = rows.map((row) => {
           const parents = JSON.parse(row.parents);
           const matchedParents = parents.filter((name) => expected.has(contextKey(name)));
-          return { id: row.id, name: row.name, featureCode: row.code, parents, matchedParents,
-            nameMatch: row.exactMatch ? 'name_or_alias' : 'accent_folded' };
+          return {
+            id: row.id,
+            name: row.name,
+            featureCode: row.code,
+            parents,
+            matchedParents,
+            nameMatch: row.exactMatch ? 'name_or_alias' : 'accent_folded',
+          };
         });
-        candidates.sort((a, b) => b.matchedParents.length - a.matchedParents.length
-          || Number(b.nameMatch === 'name_or_alias') - Number(a.nameMatch === 'name_or_alias') || a.id - b.id);
-        return { ...empty, status: rows.length > 1 ? 'ambiguous' : 'found',
-          term, parentFallback: index > 0, total: rows.length, candidates: candidates.slice(0, 5) };
+        candidates.sort(
+          (a, b) =>
+            b.matchedParents.length - a.matchedParents.length ||
+            Number(b.nameMatch === 'name_or_alias') - Number(a.nameMatch === 'name_or_alias') ||
+            a.id - b.id,
+        );
+        return {
+          ...empty,
+          status: rows.length > 1 ? 'ambiguous' : 'found',
+          term,
+          parentFallback: index > 0,
+          total: rows.length,
+          candidates: candidates.slice(0, 5),
+        };
       }
       return empty;
     } catch {
@@ -63,5 +106,13 @@ export function createObserver(path, enabled = true) {
     }
   }
 
-  return { observe, status: () => ({ mode: enabled ? 'observe' : 'off', status: !enabled ? 'disabled' : db ? 'ready' : 'unavailable', snapshot: snapshot ?? null }), close: () => db?.close() };
+  return {
+    observe,
+    status: () => ({
+      mode: enabled ? 'observe' : 'off',
+      status: !enabled ? 'disabled' : db ? 'ready' : 'unavailable',
+      snapshot: snapshot ?? null,
+    }),
+    close: () => db?.close(),
+  };
 }

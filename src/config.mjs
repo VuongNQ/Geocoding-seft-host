@@ -17,7 +17,8 @@ export function nonNegativeInt(env, name, fallback, max) {
 function redisUrl(env) {
   const value = env.REDIS_URL?.trim() || 'redis://127.0.0.1:6379';
   // The value stays out of the error, it may contain a password.
-  if (!URL.canParse(value) || !['redis:', 'rediss:'].includes(new URL(value).protocol)) throw new Error('Invalid REDIS_URL');
+  if (!URL.canParse(value) || !['redis:', 'rediss:'].includes(new URL(value).protocol))
+    throw new Error('Invalid REDIS_URL');
   return value;
 }
 export function readConfig(env = process.env) {
@@ -26,7 +27,12 @@ export function readConfig(env = process.env) {
     geonames: mode(env, 'GEONAMES_MODE', ['off', 'observe'], 'observe'),
     wof: mode(env, 'WOF_MODE', ['off', 'observe'], 'observe'),
     vnPolygon: mode(env, 'VN_POLYGON_MODE', ['off', 'observe'], 'observe'),
-    wofPoint: mode(env, 'WOF_POINT_CHECK_MODE', ['off', 'observe'], env.WOF_INCLUDE_BOUNDARIES === 'false' ? 'off' : 'observe'),
+    wofPoint: mode(
+      env,
+      'WOF_POINT_CHECK_MODE',
+      ['off', 'observe'],
+      env.WOF_INCLUDE_BOUNDARIES === 'false' ? 'off' : 'observe',
+    ),
     reverse: mode(env, 'REVERSE_VALIDATION_MODE', ['off', 'observe'], 'off'),
     admin: mode(env, 'ADMIN_RESOLVER_MODE', ['off', 'legacy', 'observe', 'apply'], 'legacy'),
     boundary: mode(env, 'ADMIN_BOUNDARY_MODE', ['off', 'observe', 'apply'], 'off'),

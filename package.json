@@ -15,10 +15,15 @@
     "sync:wof": "node scripts/import-whosonfirst.mjs",
     "sync:vn-polygon": "node scripts/import-vn-polygon.mjs",
     "benchmark:parser": "node scripts/benchmark-parser.mjs",
-    "benchmark:geocode": "node scripts/benchmark-geocode.mjs"
+    "benchmark:geocode": "node scripts/benchmark-geocode.mjs",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
   },
   "dependencies": {
     "@redis/client": "6.4.0",
     "adm-zip": "0.6.1"
+  },
+  "devDependencies": {
+    "prettier": "3.10.3"
   }
 }

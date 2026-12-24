@@ -1,92 +1,152 @@
 <!doctype html>
 <html lang="vi">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Geocoding · DRS</title>
-  <link rel="stylesheet" href="/styles.css">
-  <script src="/app.js" defer></script>
-</head>
-<body>
-  <header class="top"><div class="top-inner">
-    <div class="brand"><span class="mark">DRS</span><span>Geocoding</span></div>
-    <span class="mode" id="mode" role="status">Đang kiểm tra dịch vụ</span>
-  </div></header>
-  <main>
-    <h1>Tra cứu địa chỉ</h1>
-    <p class="intro">Kiểm tra ứng viên tọa độ và cấp khớp của địa chỉ trước khi phân công địa bàn.</p>
-    <div class="workspace">
-      <section class="panel">
-        <form id="query">
-          <label for="address">Địa chỉ gốc</label>
-          <textarea id="address" rows="3" maxlength="500" required placeholder="Nhập thôn, xã, huyện, tỉnh…"></textarea>
-          <button class="primary" id="submit">Tìm tọa độ</button>
-        </form>
-        <div id="api-key-controls" hidden>
-          <label for="api-key">API key</label>
-          <input type="password" id="api-key" autocomplete="off" spellcheck="false">
-        </div>
-        <div id="confirmation-controls" hidden>
-          <label for="confirmation-token">Token xác nhận địa chỉ</label>
-          <input type="password" id="confirmation-token" autocomplete="off" spellcheck="false">
-          <button type="button" class="secondary" id="lookup-confirmation">Tra lựa chọn đã lưu</button>
-          <p id="confirmation-status" role="status"></p>
-        </div>
-        <div class="samples">
-          <h2>Địa chỉ mẫu</h2>
-          <div id="samples"></div>
-        </div>
-      </section>
-      <section class="panel results" aria-labelledby="results-heading">
-        <h2 id="results-heading">Kết quả tra cứu</h2>
-        <p id="status" class="notice" role="status">Chọn một địa chỉ mẫu hoặc nhập địa chỉ để bắt đầu.</p>
-        <div id="details" hidden>
-          <dl class="meta">
-            <dt>Địa chỉ đã chuẩn hóa</dt><dd id="normalized"></dd>
-          </dl>
-          <h3>Phân tích địa chỉ</h3>
-          <p id="parser-status"></p>
-          <dl id="parser-fields" class="meta"></dl>
-          <p id="admin-mapping"></p>
-          <h3>Gợi ý GeoNames</h3>
-          <p id="geonames-status"></p>
-          <ul id="geonames-list"></ul>
-          <small><a href="https://www.geonames.org/" rel="noreferrer">GeoNames</a> · <a href="https://creativecommons.org/licenses/by/4.0/" rel="noreferrer">CC BY 4.0</a></small>
-          <h3>Gợi ý Who’s On First</h3>
-          <p id="wof-status"></p>
-          <ul id="wof-list"></ul>
-          <small><a href="https://github.com/whosonfirst-data/whosonfirst-data-admin-vn" rel="noreferrer">Who’s On First</a> · <a href="https://github.com/whosonfirst-data/whosonfirst-data-admin-vn/blob/master/LICENSE.md" rel="noreferrer">License / nguồn dữ liệu</a> · Có dữ liệu từ GeoNames, Yahoo! GeoPlanet và các nguồn trong License · Tọa độ đại diện, không phải số nhà.</small>
-          <h3>Truy vấn đã thử</h3>
-          <ul id="attempts"></ul>
-          <h3>Đối chiếu không gian</h3>
-          <p id="reverse-status"></p>
-          <p id="boundary-status"></p>
-          <section id="vn-polygon" hidden>
-            <h3>Địa giới Việt Nam</h3>
-            <p id="vn-polygon-status"></p>
-            <ul id="vn-polygon-list"></ul>
-            <small><a href="https://github.com/thanglequoc/vietnamese-provinces-database/tree/v5.2.0" rel="noreferrer">Vietnamese Provinces Database GIS v5.2.0</a> · <a href="https://sapnhap.bando.com.vn/" rel="noreferrer">Bản đồ nguồn</a> · Chỉ tham khảo địa bàn. Chưa xác minh số nhà hoặc sai số 500 m.</small>
-          </section>
-          <h3>Ứng viên</h3>
-          <p id="selection-status"></p>
-          <div class="table-wrap">
-            <table>
-              <thead><tr><th>Địa danh / cấp đối tượng</th><th>Đối chiếu địa bàn</th><th>Tọa độ</th></tr></thead>
-              <tbody id="candidates"></tbody>
-            </table>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Geocoding · DRS</title>
+    <link rel="stylesheet" href="/styles.css" />
+    <script src="/app.js" defer></script>
+  </head>
+  <body>
+    <header class="top">
+      <div class="top-inner">
+        <div class="brand"><span class="mark">DRS</span><span>Geocoding</span></div>
+        <span class="mode" id="mode" role="status">Đang kiểm tra dịch vụ</span>
+      </div>
+    </header>
+    <main>
+      <h1>Tra cứu địa chỉ</h1>
+      <p class="intro">
+        Kiểm tra ứng viên tọa độ và cấp khớp của địa chỉ trước khi phân công địa bàn.
+      </p>
+      <div class="workspace">
+        <section class="panel">
+          <form id="query">
+            <label for="address">Địa chỉ gốc</label>
+            <textarea
+              id="address"
+              rows="3"
+              maxlength="500"
+              required
+              placeholder="Nhập thôn, xã, huyện, tỉnh…"
+            ></textarea>
+            <button class="primary" id="submit">Tìm tọa độ</button>
+          </form>
+          <div id="api-key-controls" hidden>
+            <label for="api-key">API key</label>
+            <input type="password" id="api-key" autocomplete="off" spellcheck="false" />
           </div>
-        </div>
-        <section id="json-panel" class="json-panel" aria-labelledby="json-heading" hidden>
-          <div class="json-header">
-            <h3 id="json-heading">JSON tra cứu đầy đủ</h3>
-            <button type="button" id="copy-json" class="secondary">Sao chép JSON</button>
+          <div id="confirmation-controls" hidden>
+            <label for="confirmation-token">Token xác nhận địa chỉ</label>
+            <input type="password" id="confirmation-token" autocomplete="off" spellcheck="false" />
+            <button type="button" class="secondary" id="lookup-confirmation">
+              Tra lựa chọn đã lưu
+            </button>
+            <p id="confirmation-status" role="status"></p>
           </div>
-          <p id="copy-feedback" class="copy-feedback" role="status"></p>
-          <textarea id="json-content" aria-label="Dữ liệu JSON tra cứu" readonly spellcheck="false" rows="14" wrap="off"></textarea>
+          <div class="samples">
+            <h2>Địa chỉ mẫu</h2>
+            <div id="samples"></div>
+          </div>
         </section>
-      </section>
-    </div>
-    <footer><a href="https://www.openstreetmap.org/copyright" rel="noreferrer">© OpenStreetMap contributors</a> <span>· Dữ liệu bản đồ của chế độ Nominatim</span></footer>
-  </main>
-</body>
+        <section class="panel results" aria-labelledby="results-heading">
+          <h2 id="results-heading">Kết quả tra cứu</h2>
+          <p id="status" class="notice" role="status">
+            Chọn một địa chỉ mẫu hoặc nhập địa chỉ để bắt đầu.
+          </p>
+          <div id="details" hidden>
+            <dl class="meta">
+              <dt>Địa chỉ đã chuẩn hóa</dt>
+              <dd id="normalized"></dd>
+            </dl>
+            <h3>Phân tích địa chỉ</h3>
+            <p id="parser-status"></p>
+            <dl id="parser-fields" class="meta"></dl>
+            <p id="admin-mapping"></p>
+            <h3>Gợi ý GeoNames</h3>
+            <p id="geonames-status"></p>
+            <ul id="geonames-list"></ul>
+            <small
+              ><a href="https://www.geonames.org/" rel="noreferrer">GeoNames</a> ·
+              <a href="https://creativecommons.org/licenses/by/4.0/" rel="noreferrer"
+                >CC BY 4.0</a
+              ></small
+            >
+            <h3>Gợi ý Who’s On First</h3>
+            <p id="wof-status"></p>
+            <ul id="wof-list"></ul>
+            <small
+              ><a
+                href="https://github.com/whosonfirst-data/whosonfirst-data-admin-vn"
+                rel="noreferrer"
+                >Who’s On First</a
+              >
+              ·
+              <a
+                href="https://github.com/whosonfirst-data/whosonfirst-data-admin-vn/blob/master/LICENSE.md"
+                rel="noreferrer"
+                >License / nguồn dữ liệu</a
+              >
+              · Có dữ liệu từ GeoNames, Yahoo! GeoPlanet và các nguồn trong License · Tọa độ đại
+              diện, không phải số nhà.</small
+            >
+            <h3>Truy vấn đã thử</h3>
+            <ul id="attempts"></ul>
+            <h3>Đối chiếu không gian</h3>
+            <p id="reverse-status"></p>
+            <p id="boundary-status"></p>
+            <section id="vn-polygon" hidden>
+              <h3>Địa giới Việt Nam</h3>
+              <p id="vn-polygon-status"></p>
+              <ul id="vn-polygon-list"></ul>
+              <small
+                ><a
+                  href="https://github.com/thanglequoc/vietnamese-provinces-database/tree/v5.2.0"
+                  rel="noreferrer"
+                  >Vietnamese Provinces Database GIS v5.2.0</a
+                >
+                · <a href="https://sapnhap.bando.com.vn/" rel="noreferrer">Bản đồ nguồn</a> · Chỉ
+                tham khảo địa bàn. Chưa xác minh số nhà hoặc sai số 500 m.</small
+              >
+            </section>
+            <h3>Ứng viên</h3>
+            <p id="selection-status"></p>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Địa danh / cấp đối tượng</th>
+                    <th>Đối chiếu địa bàn</th>
+                    <th>Tọa độ</th>
+                  </tr>
+                </thead>
+                <tbody id="candidates"></tbody>
+              </table>
+            </div>
+          </div>
+          <section id="json-panel" class="json-panel" aria-labelledby="json-heading" hidden>
+            <div class="json-header">
+              <h3 id="json-heading">JSON tra cứu đầy đủ</h3>
+              <button type="button" id="copy-json" class="secondary">Sao chép JSON</button>
+            </div>
+            <p id="copy-feedback" class="copy-feedback" role="status"></p>
+            <textarea
+              id="json-content"
+              aria-label="Dữ liệu JSON tra cứu"
+              readonly
+              spellcheck="false"
+              rows="14"
+              wrap="off"
+            ></textarea>
+          </section>
+        </section>
+      </div>
+      <footer>
+        <a href="https://www.openstreetmap.org/copyright" rel="noreferrer"
+          >© OpenStreetMap contributors</a
+        >
+        <span>· Dữ liệu bản đồ của chế độ Nominatim</span>
+      </footer>
+    </main>
+  </body>
 </html>

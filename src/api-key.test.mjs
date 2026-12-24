@@ -14,11 +14,18 @@ test('no key leaves the API open, a short key is refused', () => {
   assert.deepEqual(apiKeyHeader(key), { 'X-API-Key': key });
 });
 
-test('address endpoints require the key, health and page stay reachable', async t => {
+test('address endpoints require the key, health and page stay reachable', async (t) => {
   const child = spawn(process.execPath, ['src/server.mjs'], {
     cwd: new URL('../', import.meta.url),
-    env: { PATH: process.env.PATH, PORT: '0', GEOCODER_MODE: 'fixture', GEONAMES_MODE: 'off', WOF_MODE: 'off',
-      VN_POLYGON_MODE: 'off', GEOCODE_API_KEY: key },
+    env: {
+      PATH: process.env.PATH,
+      PORT: '0',
+      GEOCODER_MODE: 'fixture',
+      GEONAMES_MODE: 'off',
+      WOF_MODE: 'off',
+      VN_POLYGON_MODE: 'off',
+      GEOCODE_API_KEY: key,
+    },
     stdio: ['ignore', 'pipe', 'inherit'],
   });
   t.after(async () => {
@@ -27,12 +34,19 @@ test('address endpoints require the key, health and page stay reachable', async 
     child.kill();
     await exited;
   });
-  const [line] = await Promise.race([once(child.stdout.setEncoding('utf8'), 'data'),
-    once(child, 'exit').then(() => { throw new Error('server exited'); })]);
+  const [line] = await Promise.race([
+    once(child.stdout.setEncoding('utf8'), 'data'),
+    once(child, 'exit').then(() => {
+      throw new Error('server exited');
+    }),
+  ]);
   const base = 'http://127.0.0.1:' + line.match(/port (\d+)/)[1];
-  const post = (path, headers) => fetch(base + path, { method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...headers },
-    body: JSON.stringify({ address: 'Phường Bồng Sơn, Gia Lai' }) });
+  const post = (path, headers) =>
+    fetch(base + path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...headers },
+      body: JSON.stringify({ address: 'Phường Bồng Sơn, Gia Lai' }),
+    });
   for (const path of ['/api/geocode', '/api/geocode/compact', '/api/address/convert']) {
     assert.equal((await post(path)).status, 401, path);
     assert.equal((await post(path, { 'X-API-Key': key + 'x' })).status, 401, path);
