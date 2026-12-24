@@ -1,21 +1,11 @@
 import { DatabaseSync } from 'node:sqlite';
 import { normalizeAdminNumber, expandAdminPrefix } from './vietnam-address.mjs';
 import { getAdministrativeMapping } from './admin-mapping.mjs';
+import { foldText, normalizeText } from './text.mjs';
 
-const lower = (value) =>
-  String(value ?? '')
-    .normalize('NFC')
-    .trim()
-    .replace(/\s+/gu, ' ')
-    .toLocaleLowerCase('vi');
 const type = /^(thành phố|tỉnh|quận|huyện|thị xã|phường|xã|thị trấn|đặc khu)\s+/u;
-const folded = (value) =>
-  lower(value)
-    .normalize('NFD')
-    .replace(/\p{Mn}/gu, '')
-    .replaceAll('đ', 'd');
 function name(value) {
-  const s = lower(value)
+  const s = normalizeText(value)
     .replace(/^tp\.?\s*/u, '')
     .replace(type, '');
   return ['hcm', 'tphcm', 'tp hcm', 'ho chi minh', 'hồ chí minh city'].includes(s)
@@ -23,8 +13,8 @@ function name(value) {
     : s;
 }
 function sameName(input, expected, { relaxedWard = false, enhanced = false } = {}) {
-  const a = lower(enhanced ? normalizeAdminNumber(input) : input),
-    b = lower(enhanced ? normalizeAdminNumber(expected) : expected);
+  const a = normalizeText(enhanced ? normalizeAdminNumber(input) : input),
+    b = normalizeText(enhanced ? normalizeAdminNumber(expected) : expected);
   const aType = a.match(type)?.[1],
     bType = b.match(type)?.[1];
   if (aType && bType && aType !== bType) {
@@ -35,7 +25,7 @@ function sameName(input, expected, { relaxedWard = false, enhanced = false } = {
     y = name(b);
   // Unaccented text is only accepted against the entire chain, retaining all
   // homonyms as candidates. An explicitly accented mismatch is not repaired.
-  return Boolean(x && y && (x === y || (x === folded(x) && x === folded(y))));
+  return Boolean(x && y && (x === y || (x === foldText(x) && x === foldText(y))));
 }
 function matchChain(parts, chain, options) {
   return (
@@ -99,7 +89,7 @@ export function createAdminResolver({
   const oldByProvince = new Map(),
     wardByProvince = new Map();
   function index(map, province, row) {
-    const k = folded(name(province));
+    const k = foldText(name(province));
     if (!map.has(k)) map.set(k, []);
     map.get(k).push(row);
   }
@@ -122,7 +112,7 @@ export function createAdminResolver({
     boundary: boundary?.status() ?? { mode: 'off', status: 'disabled' },
   });
   function lookup(parts) {
-    const provinceKey = folded(name(parts.at(-1)));
+    const provinceKey = foldText(name(parts.at(-1)));
     const oldRows = oldByProvince.get(provinceKey) ?? [];
     const modernRows = wardByProvince.get(provinceKey) ?? [];
     const provinceRows = oldRows.filter((r) => r.old_code && r.old_district && r.old_province);
@@ -320,7 +310,7 @@ export function createAdminResolver({
     const modern = modernRows.filter((w) => sameName(province, w.province, { enhanced }));
     const districts = unique(
       old.filter((r) => r.old_district && sameName(parts.at(-2), r.old_district, { enhanced })),
-      (r) => lower(r.old_district),
+      (r) => normalizeText(r.old_district),
     );
     if (districts.length === 1)
       return {
@@ -331,7 +321,7 @@ export function createAdminResolver({
       return { chain: [current[0].name, current[0].province], levels: ['ward', 'city'] };
     const provinces = unique(
       [...old.map((r) => r.old_province), ...modern.map((w) => w.province)],
-      (v) => folded(name(v)),
+      (v) => foldText(name(v)),
     );
     if (provinces.length === 1) return { chain: provinces, levels: ['city'] };
     return null;

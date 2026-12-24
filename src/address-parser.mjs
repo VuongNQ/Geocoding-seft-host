@@ -1,4 +1,6 @@
+import { foldText } from './text.mjs';
 import { hamletPrefix, adminTypes } from './vietnam-address.mjs';
+
 // Explicit Vietnamese syntax takes precedence over statistical predictions.
 const fields = ['house_number', 'road', 'hamlet', 'ward', 'district', 'city', 'country'];
 const prefixes = [
@@ -7,16 +9,9 @@ const prefixes = [
   ['city', /^(tỉnh|thành phố)\s+(.+)$/iu],
   ['hamlet', /^(thôn|ấp|làng|khu phố|xóm|bản)\s+(.+)$/iu],
 ];
-const fold = (s) =>
-  s
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/\p{Mn}/gu, '')
-    .replaceAll('đ', 'd')
-    .trim();
 const isHcm = (s) =>
   ['ho chi minh', 'ho chi minh city', 'hcm', 'tphcm', 'tp hcm'].includes(
-    fold(s).replace(/^thanh pho\s+/, ''),
+    foldText(s).replace(/^thanh pho\s+/, ''),
   );
 const house = /^(?:số\s+)?(\d+[\p{L}]?(?:[/-](?:\d+[\p{L}]?|[\p{L}]))*)(?:\s+|$)(.*)$/iu;
 const alleyRoad =

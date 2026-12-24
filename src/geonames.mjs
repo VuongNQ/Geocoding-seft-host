@@ -21,6 +21,14 @@ export function key(value) {
   return { exact, folded };
 }
 
+// Compare parent names across sources, which spell Hồ Chí Minh City differently.
+export function contextKey(name) {
+  const { folded } = key(name);
+  return ['ho chi minh city', 'ho chi minh city (hcmc)', 'hcm', 'tphcm', 'tp hcm'].includes(folded)
+    ? 'ho chi minh'
+    : folded;
+}
+
 // The database is immutable for the lifetime of the server; restart after an import.
 export function createObserver(path, enabled = true) {
   let db;
@@ -59,19 +67,6 @@ export function createObserver(path, enabled = true) {
         if (!rows.length) continue;
         const contexts = parts.slice(index + 1);
         if (plan.areas) contexts.push(...plan.areas.current);
-        const contextKey = (name) => {
-          const folded = key(name).folded;
-          return [
-            'ho chi minh',
-            'ho chi minh city',
-            'ho chi minh city (hcmc)',
-            'hcm',
-            'tphcm',
-            'tp hcm',
-          ].includes(folded)
-            ? 'ho chi minh'
-            : folded;
-        };
         const expected = new Set(contexts.map(contextKey));
         const candidates = rows.map((row) => {
           const parents = JSON.parse(row.parents);

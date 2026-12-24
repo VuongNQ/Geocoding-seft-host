@@ -1,3 +1,5 @@
+import { foldText } from './text.mjs';
+
 // Verified full-chain aliases only. Never infer a 2025 ward from the old district
 // alone. A locality split across wards (for example old Ward 15) is not a mapping.
 const SOURCE_1664 = {
@@ -26,16 +28,11 @@ const formerPhuNhuan = [
   { wards: ['4', '5', '9'], current: 'phường Đức Nhuận', clause: 53 },
   { wards: ['8', '10', '11', '13'], current: 'phường Phú Nhuận', clause: 55 },
 ];
-const fold = (value) =>
-  String(value ?? '')
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/\p{Mn}/gu, '')
-    .replaceAll('đ', 'd')
-    .trim()
-    .replace(/\s+/g, ' ');
 function key(value) {
-  const text = fold(value).replace(/^(thi xa|thi tran|thanh pho|tinh|huyen|quan|phuong|xa)\s+/, '');
+  const text = foldText(value).replace(
+    /^(thi xa|thi tran|thanh pho|tinh|huyen|quan|phuong|xa)\s+/,
+    '',
+  );
   return ['ho chi minh', 'ho chi minh city', 'hcm', 'tphcm', 'tp hcm'].includes(text)
     ? 'ho chi minh'
     : text;
@@ -88,8 +85,8 @@ export function getAdministrativeMapping(parts) {
   if (
     !hasSuffix(parts, ['Phú Nhuận', 'Hồ Chí Minh']) ||
     parts.length < 3 ||
-    !/^phuong\s+\d+$/.test(fold(parts.at(-3))) ||
-    !['phu nhuan', 'quan phu nhuan'].includes(fold(parts.at(-2)))
+    !/^phuong\s+\d+$/.test(foldText(parts.at(-3))) ||
+    !['phu nhuan', 'quan phu nhuan'].includes(foldText(parts.at(-2)))
   )
     return null;
   const oldWard = key(parts.at(-3));
@@ -104,9 +101,9 @@ export function getAdministrativeMapping(parts) {
 }
 
 const currentWards = formerPhuNhuan.map(({ current }) => current);
-const isExplicitWard = (value) => /^(phuong|xa|thi tran)\s+/.test(fold(value));
-const isExplicitDistrict = (value) => /^(quan|huyen|thi xa)\s+/.test(fold(value));
-const isExplicitCity = (value) => /^(thanh pho|tinh)\s+/.test(fold(value));
+const isExplicitWard = (value) => /^(phuong|xa|thi tran)\s+/.test(foldText(value));
+const isExplicitDistrict = (value) => /^(quan|huyen|thi xa)\s+/.test(foldText(value));
+const isExplicitCity = (value) => /^(thanh pho|tinh)\s+/.test(foldText(value));
 function hasCity(address, city) {
   return valuesFor(address, CITY_FIELDS).some(
     (value) => !isExplicitWard(value) && !isExplicitDistrict(value) && key(value) === key(city),
@@ -139,9 +136,9 @@ function conflictingDistrict(address) {
 // Legacy district and unqualified homonymous locality are different hypotheses.
 function phuNhuanContext(parts) {
   if (!hasSuffix(parts, ['Phú Nhuận', 'Hồ Chí Minh'])) return null;
-  const preceding = fold(parts.at(-3));
+  const preceding = foldText(parts.at(-3));
   if (/^(phuong|xa|thi tran)\s+/.test(preceding)) return 'legacy_ward';
-  const district = fold(parts.at(-2));
+  const district = foldText(parts.at(-2));
   if (district === 'quan phu nhuan') return 'legacy_district';
   if (district === 'phu nhuan') return 'ambiguous_ward_or_district';
   return null; // Explicit current "phường Phú Nhuận" is not old district context.

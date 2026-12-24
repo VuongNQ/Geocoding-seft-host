@@ -1,4 +1,5 @@
 import {
+  adminTypes,
   hamletPrefix,
   localityName,
   normalizeAdminNumber,
@@ -6,24 +7,19 @@ import {
 } from './vietnam-address.mjs';
 import { parsedAlley, parseAlleyRoad } from './address-parser.mjs';
 import { adminContextEvidence } from './admin-mapping.mjs';
+import { normalizeText, roadKey } from './text.mjs';
 
-const adminPrefix = /^(thị xã|thị trấn|thành phố|tỉnh|huyện|quận|phường|xã|đặc khu)\s+/iu;
 const villagePrefix = /^(thôn|ấp|làng|khu phố|xóm|bản|khóm|tổ(?: dân phố)?)\s+/iu;
-const clean = (value) =>
-  String(value ?? '')
-    .normalize('NFC')
-    .trim()
-    .replace(/\s+/g, ' ')
-    .toLocaleLowerCase('vi');
 function nameKey(value) {
-  const key = clean(expandAdminPrefix(value)).replace(adminPrefix, '').replace(villagePrefix, '');
+  const key = normalizeText(expandAdminPrefix(value))
+    .replace(adminTypes, '')
+    .replace(villagePrefix, '');
   return ['hcm', 'tphcm', 'tp hcm', 'ho chi minh', 'ho chi minh city', 'hồ chí minh'].includes(key)
     ? 'hồ chí minh'
     : key;
 }
-const roadKey = (value) => clean(value).replace(/^(đường|phố)\s+/iu, '');
 const houseKey = (value) =>
-  clean(value)
+  normalizeText(value)
     .replace(/^số\s+/iu, '')
     .replace(/\s*([/-])\s*/g, '$1');
 const validName = (a, b, key = nameKey) => Boolean(key(a) && key(a) === key(b));
@@ -38,9 +34,9 @@ const cityFields = ['city', 'state', 'province', 'region'];
 const districtFields = ['district', 'county', 'city_district'];
 const wardFields = ['ward', 'suburb', 'quarter', 'borough', 'municipality', 'town', 'village'];
 const adminFields = [...cityFields, ...districtFields, ...wardFields, 'neighbourhood'];
-const isWard = (value) => /^(phường|xã|thị trấn|đặc khu)\s+/iu.test(clean(value));
-const isDistrict = (value) => /^(quận|huyện|thị xã)\s+/iu.test(clean(value));
-const isCity = (value) => /^(tỉnh|thành phố)\s+/iu.test(clean(value));
+const isWard = (value) => /^(phường|xã|thị trấn|đặc khu)\s+/iu.test(normalizeText(value));
+const isDistrict = (value) => /^(quận|huyện|thị xã)\s+/iu.test(normalizeText(value));
+const isCity = (value) => /^(tỉnh|thành phố)\s+/iu.test(normalizeText(value));
 const fieldsIn = (address, fields) => [
   ...new Set(
     fields
@@ -69,7 +65,7 @@ function matchesAdministrativeTier(expected, level, entries) {
       )
     )
       return false;
-    const wardType = (v) => clean(v).match(/^(phường|xã|thị trấn|đặc khu)\s+/u)?.[1];
+    const wardType = (v) => normalizeText(v).match(/^(phường|xã|thị trấn|đặc khu)\s+/u)?.[1];
     if (
       level === 'ward' &&
       wardType(expected) &&
@@ -283,7 +279,7 @@ export function candidateFrom(row, kind, plan, variant = {}) {
     streetMatches &&
     validName(expectedAlley.number, actualAlley.number, houseKey) &&
     (expectedAlley.evidence !== 'explicit' ||
-      clean(expectedAlley.prefix) === clean(actualAlley.prefix)),
+      normalizeText(expectedAlley.prefix) === normalizeText(actualAlley.prefix)),
   );
   const alley = evidence(
     !expectedAlley
@@ -363,7 +359,8 @@ export function candidateFrom(row, kind, plan, variant = {}) {
     Boolean(
       localityName(requested.name) &&
       localityName(requested.name) === localityName(actual) &&
-      (!hamletPrefix.test(actual) || clean(actual).match(hamletPrefix)?.[1] === requested.type),
+      (!hamletPrefix.test(actual) ||
+        normalizeText(actual).match(hamletPrefix)?.[1] === requested.type),
     );
   const matchedLocalities = localities.filter((l) =>
     [...literalLocalities, row.name ?? ''].some((v) => isSameLocality(l, v)),

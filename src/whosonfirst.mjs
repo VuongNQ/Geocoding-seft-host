@@ -1,16 +1,9 @@
 import { DatabaseSync } from 'node:sqlite';
-import { key } from './geonames.mjs';
+import { contextKey, key } from './geonames.mjs';
 import { pointRelation, validPoint } from './wof-boundary.mjs';
 
 export const WOF_SOURCE = 'https://github.com/whosonfirst-data/whosonfirst-data-admin-vn';
 export const WOF_LICENSE = WOF_SOURCE + '/blob/master/LICENSE.md';
-
-function contextKey(name) {
-  const folded = key(name).folded;
-  return ['ho chi minh city', 'ho chi minh city (hcmc)', 'hcm', 'tphcm', 'tp hcm'].includes(folded)
-    ? 'ho chi minh'
-    : folded;
-}
 
 export function createWofObserver(path, enabled = true) {
   let db, snapshot, lookup, boundaryLookup;

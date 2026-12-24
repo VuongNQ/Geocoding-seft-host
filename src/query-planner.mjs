@@ -2,15 +2,9 @@ import { expandAdminPrefix } from './vietnam-address.mjs';
 import { verifiedAdminChain } from './candidate-validation.mjs';
 import { parsedAlley, parseAlleyRoad } from './address-parser.mjs';
 import { adminContextEvidence } from './admin-mapping.mjs';
+import { normalizeText, roadKey } from './text.mjs';
 
 export const MAX_QUERY_VARIANTS = 12;
-const normalize = (value) =>
-  String(value ?? '')
-    .normalize('NFC')
-    .toLocaleLowerCase('vi')
-    .trim()
-    .replace(/\s+/g, ' ');
-const roadKey = (value) => normalize(value).replace(/^(đường|phố)\s+/u, '');
 const planParts = (plan) => plan.parts ?? plan.normalized.split(', ');
 const contextOf = (plan, parsed) =>
   planParts(plan).flatMap((part, index) =>
@@ -24,7 +18,7 @@ const variantKey = (variant) =>
     ? 'structured:' +
       JSON.stringify(Object.entries(variant.structured).sort()) +
       JSON.stringify(variant.viewbox ?? null)
-    : 'free:' + normalize(variant.query) + JSON.stringify(variant.viewbox ?? null);
+    : 'free:' + normalizeText(variant.query) + JSON.stringify(variant.viewbox ?? null);
 function dedupe(variants) {
   const seen = new Set();
   return variants
@@ -343,7 +337,7 @@ function wardViewbox(row, plan) {
     ].includes(row.addresstype)
   )
     return null;
-  if (!row.name || normalize(row.name) !== normalize(plan.areas.current[0])) return null;
+  if (!row.name || normalizeText(row.name) !== normalizeText(plan.areas.current[0])) return null;
   if (
     !verifiedAdminChain(row, plan) ||
     !Array.isArray(row.boundingbox) ||
@@ -423,7 +417,10 @@ export function discoverVariants(plan, rawRows) {
       catalogVerified &&
       observedRoadAliases(row).some((value) => roadKey(value) === roadKey(baseRoad));
     if (!baseMatches && !observedAlias) continue;
-    if (observedAlley && (!alley || normalize(observedAlley.number) !== normalize(alley.number)))
+    if (
+      observedAlley &&
+      (!alley || normalizeText(observedAlley.number) !== normalizeText(alley.number))
+    )
       continue;
     if (alley?.evidence === 'explicit' && observedAlley && observedAlley.prefix !== alley.prefix)
       continue;

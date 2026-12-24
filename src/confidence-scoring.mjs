@@ -102,8 +102,8 @@ export function chooseCandidate(
     runner = distinct[1] ?? (!distinct.length ? results[1] : null) ?? null;
   const margin =
     distinct.length > 1 && top && runner ? top.confidenceScore - runner.confidenceScore : null;
-  let reason = 'no_candidate',
-    suggested = null;
+  let reason;
+  let suggested = null;
   if (searchStatus !== 'complete') reason = 'search_incomplete';
   else if (!distinct.length) reason = top ? 'no_verified_detail' : 'no_candidate';
   else if (top.confidenceScore < minScore) reason = 'below_min_score';
