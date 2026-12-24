@@ -13,9 +13,13 @@ import { createCache, cachedProvider, createDeduplicator, digest } from './geoco
 import { createLocalAddressPoints } from './local-address-points.mjs';
 import { inputKey } from './address-key.mjs';
 import { createAddressConfirmations } from './address-confirmations.mjs';
+import { createApiKey } from './api-key.mjs';
 import { compactGeocodeResponse } from './geocode-compact.mjs';
 
 const config = readConfig();
+const apiKey = createApiKey(process.env.GEOCODE_API_KEY);
+// These have their own bearer token.
+const confirmationPaths = ['/api/geocode/confirm','/api/geocode/confirmed'];
 const confirmations=createAddressConfirmations({mode:config.addressConfirmation,providerMode:config.provider,
   token:process.env.ADDRESS_CONFIRMATION_TOKEN,path:process.env.ADDRESS_CONFIRMATION_DB??'data/cache/address-confirmations.sqlite'});
 const localPoints=createLocalAddressPoints({mode:config.localPoints,path:process.env.LOCAL_ADDRESS_POINTS_FILE??'data/address-points.jsonl'});
@@ -33,7 +37,7 @@ const namespace = (sourceName==='fixture'||config.osmVersion)
     localPoints.status(),config.confidenceScoring,config.confidenceMinScore,config.confidenceMinMargin,config.wofPoint,config.adaptiveSearch,config.vnNormalization,config.contextSearch,config.ruralSearch,observer.status(),wofObserver.status(),adminResolver.status()]) : null;
 const cache=createCache({mode:config.cache,path:process.env.GEOCODE_CACHE_DB??'data/cache/geocode.sqlite',
   ttl:config.ttl,negativeTtl:config.negativeTtl,maxEntries:config.maxEntries,namespace});
-const dedup=createDeduplicator(config.dedup==='exact');
+const dedup=createDeduplicator(config.dedup==='exact',config.maxConcurrent,{maxQueued:config.maxQueued,queueTimeoutMs:config.queueTimeoutMs});
 const measured={...provider,async search(...args){metrics.searchCalls++;return provider.search(...args);}};
 if(provider.reverse)measured.reverse=async (...args)=>{metrics.reverseCalls++;return provider.reverse(...args);};
 const measuredParser = {...parser, async parse(...args) {
@@ -52,6 +56,10 @@ const assets = new Map(await Promise.all([
 function send(response, status, data) {
   response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
   response.end(JSON.stringify(data));
+}
+function sendBusy(response) {
+  response.setHeader('Retry-After','2');
+  return send(response,429,{error:'busy'});
 }
 function sendFailure(response, error, extra = {}) {
   if (error instanceof NominatimError) return send(response,503,{...extra,error:error.details.reason==='geocoder_disabled'?'geocoder_disabled':'geocoder_unavailable',...error.details});
@@ -85,6 +93,8 @@ async function execute(address,key){
   if(cacheable(result))cache.put('response',key,result,result.status!=='candidate');
   return {...result,cache:{status:config.cache==='off'?'disabled':'miss'}};
 }
+// Bodies being read and requests joined to an identical one also count here.
+const maxRequests=config.maxConcurrent+config.maxQueued+16;
 let active=0;
 const server=createServer(async (request,response)=>{
   response.setHeader('Cache-Control','no-store');
@@ -97,7 +107,7 @@ const server=createServer(async (request,response)=>{
     return response.end(asset.data);
   }
   if(request.method==='GET'&&path==='/api/health'){
-    const health={mode:provider.mode,addressParserMode:parser.mode,reverseValidationMode:config.reverse,
+    const health={apiKeyRequired:apiKey.required,mode:provider.mode,addressParserMode:parser.mode,reverseValidationMode:config.reverse,
       wofPointCheckMode:config.wofPoint,confidenceScoringMode:config.confidenceScoring,confidenceMinScore:config.confidenceMinScore,
       confidenceMinMargin:config.confidenceMinMargin,addressConfirmation:confirmations.status(),localAddressPoints:localPoints.status(),adaptiveSearchMode:config.adaptiveSearch,vnNormalizationMode:config.vnNormalization,contextSearchMode:config.contextSearch,ruralSearchMode:config.ruralSearch,geonames:observer.status(),whosonfirst:wofObserver.status(),
       vnPolygon:vnPolygon.status(),administrative:adminResolver.status(),cache:cache.status(),dedup:dedup.status(),metrics};
@@ -106,15 +116,16 @@ const server=createServer(async (request,response)=>{
     catch(error){return sendFailure(response,error,{ready:false,...health});}
   }
   if(request.method!=='POST'||!['/api/geocode','/api/geocode/compact','/api/address/convert','/api/geocode/confirm','/api/geocode/confirmed'].includes(path))return send(response,404,{error:'not_found'});
+  if(!confirmationPaths.includes(path)&&!apiKey.authorized(request.headers['x-api-key']))return send(response,401,{error:'invalid_api_key'});
   if(request.headers['content-type']?.split(';')[0].trim().toLowerCase()!=='application/json')return send(response,415,{error:'expected_json'});
-  if(active>=32)return send(response,429,{error:'busy'});
+  if(active>=maxRequests)return sendBusy(response);
   active++;
   try{
     const {data,error}=await readJson(request);
     if(error)return send(response,error,{error:error===413?'request_too_large':'invalid_json'});
     const address=data?.address;
     if(typeof address!=='string'||!/[\p{L}\p{N}]/u.test(address)||address.length>500)return send(response,400,{error:'invalid_address'});
-    if(['/api/geocode/confirm','/api/geocode/confirmed'].includes(path)){
+    if(confirmationPaths.includes(path)){
       if(confirmations.status().status!=='ready')return send(response,409,{error:'confirmation_unavailable'});
       if(!confirmations.authorized(request.headers.authorization))return send(response,401,{error:'unauthorized'});
       if(path==='/api/geocode/confirmed')return send(response,200,confirmations.lookup(address));
@@ -135,7 +146,7 @@ const server=createServer(async (request,response)=>{
     metrics.requests++;
     const key=inputKey(address);
     const result=await dedup.run(key,()=>execute(address,key));
-    if(result===null)return send(response,429,{error:'busy'});
+    if(result===null)return sendBusy(response);
     if(path==='/api/geocode/compact')return send(response,200,compactGeocodeResponse(address,result,{adminMode:config.admin}));
     // Receipts and confirmations are request-time metadata; never persist them
     // in the response cache or share them through the deduplicator.

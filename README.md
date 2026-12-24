@@ -54,6 +54,10 @@ df -h .
 
 Trên Docker Desktop, kiểm tra giới hạn RAM/CPU/disk của VM Docker, không chỉ thông số MacBook. Với host giới hạn RAM (ví dụ 16 GB), nên theo dõi tài nguyên khi import Nominatim. Đồng bộ SQLite là tác vụ độc lập, có thể chuẩn bị song song nếu đủ tài nguyên.
 
+Nếu Docker chỉ có khoảng 8 GB RAM, đặt trong `.env`: `POSTGRES_SHARED_BUFFERS=1GB`, `POSTGRES_MAINTENANCE_WORK_MEM=512MB`, `POSTGRES_EFFECTIVE_CACHE_SIZE=4GB`. Đổi các biến này sẽ tạo lại container Nominatim ở lần `up` tiếp theo nhưng giữ volume. Import lần đầu vẫn nên có 16 GB: tăng ở Docker Desktop → Settings → Resources → Memory.
+
+`--remove-orphans` (có sẵn trong `start-stack.sh`) xóa container của service không còn trong `compose.yaml`, ví dụ `address-parser` của bản dùng Libpostal; không xóa volume.
+
 ### Cài công cụ theo hệ điều hành
 
 | Nền tảng | Chuẩn bị | Shell thực hiện |
@@ -174,7 +178,7 @@ Windows PowerShell, sau khi đặt `GEOCODER_MODE=nominatim` như bước 2:
 ```powershell
 docker compose config --quiet
 if ($LASTEXITCODE -ne 0) { throw 'Compose config không hợp lệ' }
-docker compose up -d --build demo nominatim
+docker compose up -d --build --remove-orphans demo nominatim
 if ($LASTEXITCODE -ne 0) { throw 'Khởi động thất bại; kiểm tra log Docker' }
 ```
 
@@ -284,7 +288,7 @@ docker compose ps -a geonames-init wof-init admin-init vn-polygon-init
 docker compose up -d --build --no-deps demo
 ```
 
-Nếu Nominatim đang dừng, dùng `bash scripts/start-stack.sh` hoặc `docker compose up -d --build demo nominatim`. SQLite hợp lệ tại ./data sẽ được tái sử dụng.
+Nếu Nominatim đang dừng, dùng `bash scripts/start-stack.sh` hoặc `docker compose up -d --build --remove-orphans demo nominatim`. SQLite hợp lệ tại ./data sẽ được tái sử dụng.
 
 Kiểm tra lại bước 7. Không chạy `docker compose down -v`, `docker volume rm` hoặc dùng project khác nếu muốn giữ dữ liệu đã import. `docker compose down` không có `-v` sẽ giữ named volume, nhưng vẫn gây gián đoạn.
 
@@ -368,7 +372,7 @@ Sửa `.env` bằng editor trước, sau đó chọn đúng dòng. Các lệnh C
 
 | `GEOCODER_MODE` | Khởi động / cập nhật | Dừng Nominatim khi không dùng |
 |---|---|---|
-| `nominatim` | `docker compose up -d --build demo nominatim` | |
+| `nominatim` | `docker compose up -d --build --remove-orphans demo nominatim` | |
 | `off` hoặc `fixture` | `docker compose up -d --build demo` | `docker compose stop nominatim` |
 
 `off` chỉ tắt geocoder. Có thể đặt các mode nguồn dữ liệu thành off độc lập khi chỉ cần chuyển đổi hành chính.
@@ -888,12 +892,17 @@ Các biến dưới đây nằm trong `.env.example`. Tạo hoặc bổ sung và
 | `ADDRESS_CONFIRMATION_MODE` | off | off / apply: lưu và tra lại lựa chọn của người vận hành |
 | `ADDRESS_CONFIRMATION_TOKEN` | rỗng | Secret tối thiểu 24 ký tự khi bật lưu xác nhận; không commit vào Git |
 | `ADDRESS_CONFIRMATION_DB` | /app/cache/address-confirmations.sqlite (Docker) | SQLite dùng volume geocode-cache; host mặc định data/cache/address-confirmations.sqlite |
-| `ADDRESS_DEDUP_MODE` | off | off / exact, gộp request đồng thời trùng chính xác và hỗ trợ batch |
-| `GEOCODE_CACHE_MODE` | off | off / read_only / read_write |
+| `GEOCODE_API_KEY` | trống | Khóa dùng chung, tối thiểu 24 ký tự. Khi đặt, `/api/geocode`, `/api/geocode/compact` và `/api/address/convert` yêu cầu header `X-API-Key`, sai hoặc thiếu trả 401. `npm run batch` và `benchmark:geocode` đọc cùng biến này từ shell. Bắt buộc đặt trước khi cho máy khác truy cập API |
+| `GEOCODE_MAX_CONCURRENT` | 4 | Số địa chỉ xử lý cùng lúc, 1–32. Tăng thì phải đo lại tải Nominatim |
+| `GEOCODE_MAX_QUEUE` | 16 | Số request được chờ khi đã đủ lượt xử lý, 0–256; 0 = trả 429 ngay |
+| `GEOCODE_QUEUE_TIMEOUT_MS` | 5000 | Thời gian chờ tối đa trong hàng đợi, 1–30000; quá hạn trả 429 kèm `Retry-After` |
+| `POSTGRES_SHARED_BUFFERS`, `POSTGRES_MAINTENANCE_WORK_MEM`, `POSTGRES_EFFECTIVE_CACHE_SIZE` | 2GB, 1GB, 8GB | Bộ nhớ Postgres của Nominatim, xem mục 2 |
+| `ADDRESS_DEDUP_MODE` | exact (Docker), off (host) | off / exact, gộp request đồng thời trùng chính xác và hỗ trợ batch |
+| `GEOCODE_CACHE_MODE` | off (`.env.example`: read_write) | off / read_only / read_write; chưa hoạt động khi thiếu `GEOCODE_SOURCE_VERSION` |
 | `GEOCODE_CACHE_TTL_SECONDS` | 86400 | TTL kết quả dương, 1–31536000 giây |
 | `GEOCODE_CACHE_NEGATIVE_TTL_SECONDS` | 900 | TTL no-match/kết quả chưa xác định, 1–86400 giây |
 | `GEOCODE_CACHE_MAX_ENTRIES` | 20000 | 1–200000 bản ghi, gồm cả response và search; không phải số byte |
-| `GEOCODE_SOURCE_VERSION` | trống | bắt buộc cho cache OSM thật; mã nhận diện snapshot PBF/database đang dùng |
+| `GEOCODE_SOURCE_VERSION` | trống | bắt buộc cho cache OSM thật; mã nhận diện snapshot PBF/database đang dùng, gợi ý `vietnam-<dataUpdated trong /api/health>`; đổi khi dữ liệu OSM đổi |
 | `NOMINATIM_PASSWORD` | trống | bắt buộc nếu Nominatim bật; giữ mật khẩu DB đã import |
 | `NOMINATIM_IMAGE` | mediagis/nominatim:5.3 | image provider |
 | `PBF_URL` | Vietnam latest Geofabrik | nguồn import lần đầu |
@@ -988,11 +997,11 @@ Các mode độc lập: tắt P1 không tắt catalog gốc, tắt P2 không t�
 
 ```bash
 curl -fsS http://127.0.0.1:3000/api/health
-ADDRESS_DEDUP_MODE=exact npm run batch -- addresses-input.csv results-p123.csv
+ADDRESS_DEDUP_MODE=exact npm run batch -- data/private/addresses-input.csv data/private/results-p123.csv
 npm test
 ```
 
-Chạy lại cùng bộ input, tắt cache khi so sánh chất lượng cold giữa các cấu hình. So sánh candidate, needs_review, unresolved, precision, attempts/resultCount, chi phí và thời gian. Mapping exact chỉ xác nhận quan hệ hành chính trong catalog tham khảo, không phản ánh độ chính xác số nhà. Không gửi địa chỉ dân sự / kết quả thực lên Git; dùng fixture giả lập cho unit test.
+Chạy lại cùng bộ input, tắt cache khi so sánh chất lượng cold giữa các cấu hình. So sánh candidate, needs_review, unresolved, precision, attempts/resultCount, chi phí và thời gian. Mapping exact chỉ xác nhận quan hệ hành chính trong catalog tham khảo, không phản ánh độ chính xác số nhà. Không gửi địa chỉ dân sự / kết quả thực lên Git: để trong `data/private/` (đã ignore); dùng fixture giả lập cho unit test.
 
 ### Tối ưu sau kiểm thử 36 địa chỉ
 

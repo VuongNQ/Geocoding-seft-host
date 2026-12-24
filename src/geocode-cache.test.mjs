@@ -67,3 +67,41 @@ test('query cache separates namedetails and viewbox while reusing identical sear
   }
   assert.equal(calls,3);
 });
+
+const deferred = () => { let release; const promise = new Promise(r => { release = r; }); return { promise, release }; };
+test('requests past the limit wait in order, a full queue is busy', async () => {
+  const slots=createDeduplicator(false,1,{maxQueued:2,queueTimeoutMs:5000});
+  const first=deferred(), order=[];
+  const a=slots.run('a',()=>first.promise);
+  const b=slots.run('b',()=>{order.push('b');return 'b';});
+  const c=slots.run('c',()=>{order.push('c');throw new Error('failed');});
+  assert.equal(slots.status().queued,2);
+  assert.equal(await slots.run('d',()=>'d'),null);
+  first.release('a');
+  assert.equal(await a,'a');
+  assert.equal(await b,'b');
+  await assert.rejects(c,/failed/);
+  assert.deepEqual(order,['b','c']);
+  assert.equal(slots.status().active,0);
+  assert.equal(slots.status().queued,0);
+});
+test('an expired wait is busy, never runs and frees its place', async () => {
+  const slots=createDeduplicator(true,1,{maxQueued:1,queueTimeoutMs:10});
+  const first=deferred();
+  let ran=false;
+  const a=slots.run('a',()=>first.promise);
+  const b=slots.run('b',()=>{ran=true;}), joined=slots.run('b',()=>{ran=true;});
+  assert.deepEqual(await Promise.all([b,joined]),[null,null]);
+  assert.equal(slots.status().queued,0);
+  first.release('a');
+  assert.equal(await a,'a');
+  assert.equal(ran,false);
+  assert.equal(slots.status().active,0);
+  assert.equal(await slots.run('b',()=>'b'),'b');
+});
+test('limits are validated, zero disables only the queue', () => {
+  assert.equal(readConfig({}).maxConcurrent,4);
+  assert.equal(readConfig({GEOCODE_MAX_QUEUE:'0'}).maxQueued,0);
+  for(const env of [{GEOCODE_MAX_CONCURRENT:'0'},{GEOCODE_MAX_QUEUE:'-1'},{GEOCODE_MAX_QUEUE:''},{GEOCODE_QUEUE_TIMEOUT_MS:'x'}])
+    assert.throws(()=>readConfig(env));
+});

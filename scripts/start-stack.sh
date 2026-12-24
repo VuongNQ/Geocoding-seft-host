@@ -21,4 +21,8 @@ if [[ "$provider" == nominatim ]]; then
 else
   docker compose stop nominatim
 fi
-docker compose up -d --build "${services[@]}"
+if [[ "$provider" == nominatim && "$(config_value GEOCODE_CACHE_MODE off)" != off && -z "$(config_value GEOCODE_SOURCE_VERSION '')" ]]; then
+  echo 'Cache inactive: set GEOCODE_SOURCE_VERSION in .env' >&2
+fi
+# Also remove containers of services that are no longer in compose.yaml.
+docker compose up -d --build --remove-orphans "${services[@]}"

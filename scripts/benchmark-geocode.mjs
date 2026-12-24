@@ -1,4 +1,5 @@
 import { inputKey } from '../src/address-key.mjs';
+import { apiKeyHeader } from '../src/api-key.mjs';
 import { readFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
@@ -209,7 +210,7 @@ export async function runBenchmark(rows, {
     try {
       const response = await fetch(endpoint, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...apiKeyHeader() },
         body: JSON.stringify({ address: row.address }),
         redirect: 'error',
         signal,

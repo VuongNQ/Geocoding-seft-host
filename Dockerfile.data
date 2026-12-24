@@ -4,7 +4,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends git ca-certific
     && rm -rf /var/lib/apt/lists/*
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --no-audit --no-fund
-COPY src/geonames.mjs src/whosonfirst.mjs src/wof-boundary.mjs src/config.mjs src/address-key.mjs ./src/
+COPY src/geonames.mjs src/whosonfirst.mjs src/wof-boundary.mjs src/config.mjs src/address-key.mjs src/api-key.mjs ./src/
 COPY src/vn-polygon.mjs ./src/
 COPY scripts/import-vn-polygon.mjs ./scripts/
 COPY scripts/init-data.mjs scripts/import-geonames.mjs scripts/import-whosonfirst.mjs scripts/import-admin.mjs scripts/batch.mjs ./scripts/

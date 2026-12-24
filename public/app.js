@@ -47,6 +47,7 @@ async function status() {
     if (id !== healthRequest) return;
     $('mode').textContent = result.mode === 'fixture' ? 'Dữ liệu giả lập'
       : result.ready ? 'Nominatim nội bộ' : failureText(result, response.status);
+    $('api-key-controls').hidden = !result.apiKeyRequired;
     $('confirmation-controls').hidden = result.addressConfirmation?.status !== 'ready';
     if (!result.ready) healthTimer = setTimeout(status, 10000);
   } catch {
@@ -299,11 +300,12 @@ $('query').addEventListener('submit', async (event) => {
   $('json-content').value = '';
   $('copy-feedback').textContent = '';
   const request = { address: $('address').value };
+  const apiKey = $('api-key').value.trim();
   notice('Đang tra cứu…');
   try {
     const response = await fetch('/api/geocode', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...(apiKey && { 'X-API-Key': apiKey }) },
       body: JSON.stringify(request),
     });
     const body = await response.text();
@@ -317,6 +319,7 @@ $('query').addEventListener('submit', async (event) => {
     }
     showJson({ request, httpStatus: response.status, response: result });
     if (response.status === 400) notice('Nhập địa chỉ có nội dung, tối đa 500 ký tự.', 'error');
+    else if (response.status === 401) notice('API key chưa đúng. Nhập API key rồi thử lại.', 'error');
     else if (response.status === 429) notice('Dịch vụ đang bận. Hãy thử lại sau.', 'error');
     else if (!response.ok) notice(failureText(result, response.status), 'error');
     else render(result, request.address);

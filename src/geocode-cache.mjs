@@ -72,20 +72,46 @@ export function cachedProvider(provider, cache) {
 }
 
 // Share only identical execution contexts, release slots on failure and success.
-export function createDeduplicator(enabled, maxActive = 4) {
+// Past maxActive, requests wait in arrival order; a full queue or an expired
+// wait returns null, which the API reports as busy.
+export function createDeduplicator(enabled, maxActive = 4, { maxQueued = 0, queueTimeoutMs = 5000 } = {}) {
   const pending = new Map();
+  const queue = [];
   let count = 0;
   let joined = 0;
+  function acquire() {
+    if (count < maxActive) { count++; return true; }
+    if (queue.length >= maxQueued) return false;
+    return new Promise(resolve => {
+      const waiter = { resolve };
+      waiter.timer = setTimeout(() => {
+        queue.splice(queue.indexOf(waiter), 1);
+        resolve(false);
+      }, queueTimeoutMs);
+      queue.push(waiter);
+    });
+  }
+  function release() {
+    const next = queue.shift();
+    if (!next) { count--; return; }
+    // Hand the slot over directly, so that a new request cannot overtake it.
+    clearTimeout(next.timer);
+    next.resolve(true);
+  }
+  async function runInSlot(execute) {
+    if (!await acquire()) return null;
+    try { return await execute(); }
+    finally { release(); }
+  }
   return {
     async run(key, execute) {
-      if (enabled && pending.has(key)) { joined++; return pending.get(key); }
-      if (count >= maxActive) return null;
-      count++;
-      const promise = Promise.resolve().then(execute);
-      if (enabled) pending.set(key,promise);
+      if (!enabled) return runInSlot(execute);
+      if (pending.has(key)) { joined++; return pending.get(key); }
+      const promise = runInSlot(execute);
+      pending.set(key, promise);
       try { return await promise; }
-      finally { count--; pending.delete(key); }
+      finally { pending.delete(key); }
     },
-    status: () => ({ enabled, active: count, joined }),
+    status: () => ({ enabled, active: count, queued: queue.length, maxActive, maxQueued, joined }),
   };
 }
