@@ -14,6 +14,12 @@ export function nonNegativeInt(env, name, fallback, max) {
   if (!Number.isSafeInteger(value) || value < 0 || value > max) throw new Error('Invalid ' + name);
   return value;
 }
+function redisUrl(env) {
+  const value = env.REDIS_URL?.trim() || 'redis://127.0.0.1:6379';
+  // The value stays out of the error, it may contain a password.
+  if (!URL.canParse(value) || !['redis:', 'rediss:'].includes(new URL(value).protocol)) throw new Error('Invalid REDIS_URL');
+  return value;
+}
 export function readConfig(env = process.env) {
   return {
     provider: mode(env, 'GEOCODER_MODE', ['fixture', 'nominatim', 'off'], 'fixture'),
@@ -37,7 +43,7 @@ export function readConfig(env = process.env) {
     cache: mode(env, 'GEOCODE_CACHE_MODE', ['off', 'read_only', 'read_write'], 'off'),
     ttl: positiveInt(env, 'GEOCODE_CACHE_TTL_SECONDS', 86400, 31536000),
     negativeTtl: positiveInt(env, 'GEOCODE_CACHE_NEGATIVE_TTL_SECONDS', 900, 86400),
-    maxEntries: positiveInt(env, 'GEOCODE_CACHE_MAX_ENTRIES', 20000, 200000),
+    redisUrl: redisUrl(env),
     maxConcurrent: positiveInt(env, 'GEOCODE_MAX_CONCURRENT', 4, 32),
     maxQueued: nonNegativeInt(env, 'GEOCODE_MAX_QUEUE', 16, 256),
     queueTimeoutMs: positiveInt(env, 'GEOCODE_QUEUE_TIMEOUT_MS', 5000, 30000),

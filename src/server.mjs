@@ -35,8 +35,8 @@ const sourceName=config.provider==='fixture'?'fixture':'nominatim';
 const namespace = (sourceName==='fixture'||config.osmVersion)
   ? digest(['drs-cache-v7', vnPolygon.status(),sourceName,config.osmVersion,'vn-rules-v1',config.reverse,
     localPoints.status(),config.confidenceScoring,config.confidenceMinScore,config.confidenceMinMargin,config.wofPoint,config.adaptiveSearch,config.vnNormalization,config.contextSearch,config.ruralSearch,observer.status(),wofObserver.status(),adminResolver.status()]) : null;
-const cache=createCache({mode:config.cache,path:process.env.GEOCODE_CACHE_DB??'data/cache/geocode.sqlite',
-  ttl:config.ttl,negativeTtl:config.negativeTtl,maxEntries:config.maxEntries,namespace});
+const cache=createCache({mode:config.cache,url:config.redisUrl,
+  ttl:config.ttl,negativeTtl:config.negativeTtl,namespace});
 const dedup=createDeduplicator(config.dedup==='exact',config.maxConcurrent,{maxQueued:config.maxQueued,queueTimeoutMs:config.queueTimeoutMs});
 const measured={...provider,async search(...args){metrics.searchCalls++;return provider.search(...args);}};
 if(provider.reverse)measured.reverse=async (...args)=>{metrics.reverseCalls++;return provider.reverse(...args);};
@@ -84,13 +84,13 @@ function cacheable(result){
     && result.administrativeConversion?.reason!=='catalog_unavailable';
 }
 async function execute(address,key){
-  const hit=cache.get('response',key);
+  const hit=await cache.get('response',key);
   if(hit){metrics.responseHits++;return {...hit,cache:{status:'hit'}};}
   if(provider.mode==='off')throw new NominatimError('geocoder_disabled');
   metrics.executions++;
   const result=await geocode(address,cached,observer,measuredParser,wofObserver,{reverseMode:config.reverse,wofPointMode:config.wofPoint,adminResolver,localPoints,adaptiveSearch:config.adaptiveSearch,vnNormalization:config.vnNormalization,contextSearch:config.contextSearch,ruralSearch:config.ruralSearch,confidenceScoring:config.confidenceScoring,
     vnPolygon,confidenceMinScore:config.confidenceMinScore,confidenceMinMargin:config.confidenceMinMargin});
-  if(cacheable(result))cache.put('response',key,result,result.status!=='candidate');
+  if(cacheable(result))void cache.put('response',key,result,result.status!=='candidate');
   return {...result,cache:{status:config.cache==='off'?'disabled':'miss'}};
 }
 // Bodies being read and requests joined to an identical one also count here.

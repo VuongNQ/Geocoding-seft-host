@@ -193,7 +193,8 @@ Không cần `npm ci`, `npm run sync:geonames`, `npm run sync:wof` hoặc `npm r
 | `wof-init` | WOF Việt Nam (kèm boundary mặc định) | `./data/whosonfirst.sqlite` |
 | `vn-polygon-init` | Vietnamese Provinces Database GIS v5.2.0 | `./data/vn-boundaries.sqlite` |
 | `admin-init` | Danh mục mã hành chính và quan hệ cũ–mới | `./data/admin.sqlite` (observe/apply) |
-| `demo` | Node.js, API/UI | Image demo; mount `./data` chỉ đọc; volume `geocode-cache` ghi được |
+| `redis` | Cache kết quả geocode | Volume `redis-cache`; không publish port |
+| `demo` | Node.js, API/UI | Image demo; mount `./data` chỉ đọc; volume `geocode-cache` (lựa chọn xác nhận) ghi được |
 
 Bốn job init dùng cùng cấu hình `Dockerfile.data` (Node 24, Git, `npm ci` từ lockfile), chạy một lần và có thể thực thi song song. Mỗi job kiểm tra metadata/schema và các bảng cần thiết của SQLite hiện có; chỉ tải khi thiếu/không đọc được hoặc WOF thiếu geometry khi bật boundary. Đây là kiểm tra readiness nhanh, không phải kiểm định toàn bộ tính toàn vẹn/độ phủ dữ liệu. Dữ liệu cũ được giữ nguyên nếu import hoặc kiểm tra bản mới thất bại. Job exit 0 khi import thành công, reuse hoặc nguồn bị tắt; exit khác 0 sẽ chặn khởi động mới demo. Riêng `vn-polygon-init --init` ghi cảnh báo và cho phép demo chạy nếu không tải hoặc nhập được GIS. Kiểm tra `vnPolygon.status` trong health. Không chạy hai lần import cùng một nguồn đồng thời.
 
@@ -509,7 +510,8 @@ docker compose up -d demo nominatim
 |---|---|---|
 | OSM/PostgreSQL | named volume `nominatim-data` của Compose project | Backup DB/volume nhất quán khi Nominatim đã dừng, hoặc dùng quy trình backup PostgreSQL phù hợp; không copy file DB đang ghi |
 | GeoNames / WOF / catalog / GIS / điểm nội bộ | `./data` trên host | Dừng các job import và demo trước khi sao chép cả thư mục; giữ metadata nguồn/snapshot |
-| Cache và lựa chọn đã lưu | named volume `geocode-cache` | Dừng demo trước khi backup volume; lựa chọn xác nhận là dữ liệu cần giữ, không chỉ cache có thể tạo lại |
+| Lựa chọn xác nhận đã lưu | named volume `geocode-cache` | Dừng demo trước khi backup volume; đây là dữ liệu cần giữ, không phải cache dù tên volume là vậy |
+| Cache geocode | named volume `redis-cache` | Không cần backup, tự tạo lại khi có request |
 | Cấu hình | `.env`, revision Git, image/version nguồn | Lưu ở nơi riêng có kiểm soát truy cập; không commit secret |
 
 Named volume không nằm trong checkout Git và không tự đi theo bản sao `./data`. Xác định đúng tên volume thực tế bằng `docker volume ls` và mount của `docker inspect` cho container dự án; xem [backup/restore Docker volumes](https://docs.docker.com/engine/storage/volumes/#back-up-restore-or-migrate-data-volumes). Kiểm thử restore ở project độc lập trước khi thay môi trường đang chạy. Không chạy `docker compose down -v`: lệnh này xóa cả DB OSM và dữ liệu lựa chọn đã lưu. `docker compose down` giữ named volumes nhưng dừng/xóa container và network.
@@ -901,7 +903,9 @@ Các biến dưới đây nằm trong `.env.example`. Tạo hoặc bổ sung và
 | `GEOCODE_CACHE_MODE` | off (`.env.example`: read_write) | off / read_only / read_write; chưa hoạt động khi thiếu `GEOCODE_SOURCE_VERSION` |
 | `GEOCODE_CACHE_TTL_SECONDS` | 86400 | TTL kết quả dương, 1–31536000 giây |
 | `GEOCODE_CACHE_NEGATIVE_TTL_SECONDS` | 900 | TTL no-match/kết quả chưa xác định, 1–86400 giây |
-| `GEOCODE_CACHE_MAX_ENTRIES` | 20000 | 1–200000 bản ghi, gồm cả response và search; không phải số byte |
+| `GEOCODE_CACHE_MAX_MEMORY` | 256mb | `maxmemory` của Redis trong Compose, gồm cả response và search; khi đầy, Redis loại bản ghi lâu không dùng nhất |
+| `REDIS_URL` | redis://redis:6379 (Docker), redis://127.0.0.1:6379 (host) | `redis://` hoặc `rediss://`; chỉ đổi khi dùng Redis khác. Khi đó `GEOCODE_CACHE_MAX_MEMORY` không có tác dụng, tự cấu hình `maxmemory` và policy bên Redis đó |
+| `REDIS_IMAGE` | redis:7-alpine | image Redis |
 | `GEOCODE_SOURCE_VERSION` | trống | bắt buộc cho cache OSM thật; mã nhận diện snapshot PBF/database đang dùng, gợi ý `vietnam-<dataUpdated trong /api/health>`; đổi khi dữ liệu OSM đổi |
 | `NOMINATIM_PASSWORD` | trống | bắt buộc nếu Nominatim bật; giữ mật khẩu DB đã import |
 | `NOMINATIM_IMAGE` | mediagis/nominatim:5.3 | image provider |
@@ -910,7 +914,7 @@ Các biến dưới đây nằm trong `.env.example`. Tạo hoặc bổ sung và
 | `DEMO_PORT` | 3000 | cổng loopback host |
 | `DATA_INIT_USER` | 0:0 | uid:gid chạy job import |
 
-Biến runtime được Compose đặt sẵn: `NOMINATIM_URL=http://nominatim:8080`, `GEONAMES_DB=/app/data/geonames.sqlite`, `WOF_DB=/app/data/whosonfirst.sqlite`, `ADMIN_DB=/app/data/admin.sqlite`, `GEOCODE_CACHE_DB=/app/cache/geocode.sqlite`. Khi chạy Node trực tiếp trên host, tự export các biến tương ứng (path SQLite mặc định dưới data/, cache data/cache/geocode.sqlite; PORT và HOST mặc định 3000 và 127.0.0.1).
+Biến runtime được Compose đặt sẵn: `NOMINATIM_URL=http://nominatim:8080`, `GEONAMES_DB=/app/data/geonames.sqlite`, `WOF_DB=/app/data/whosonfirst.sqlite`, `ADMIN_DB=/app/data/admin.sqlite`. Khi chạy Node trực tiếp trên host, tự export các biến tương ứng (path SQLite mặc định dưới data/, cache Redis tại `REDIS_URL`; PORT và HOST mặc định 3000 và 127.0.0.1).
 
 ### Cấu hình PoC khuyến nghị
 
@@ -939,12 +943,14 @@ GEOCODE_CACHE_MODE=read_write
 GEOCODE_SOURCE_VERSION=your-osm-snapshot-id
 GEOCODE_CACHE_TTL_SECONDS=86400
 GEOCODE_CACHE_NEGATIVE_TTL_SECONDS=900
-GEOCODE_CACHE_MAX_ENTRIES=20000
+GEOCODE_CACHE_MAX_MEMORY=256mb
 ```
 
-Cache SQLite tách riêng khỏi DB nguồn, không mất khi restart container. Cache có hai tầng: response địa chỉ đầy đủ (tránh parser và geocoder) và search query (tái sử dụng truy vấn giống nhau giữa các biến thể, kể cả cũ/mới). Không merge số nhà, hẻm, tên đường hay địa bàn khác nhau bằng fuzzy matching. Không cache lỗi kết nối hoặc toàn bộ response chưa hoàn chỉnh. Namespace phụ thuộc provider/snapshot/parser, modes (bao gồm ba mode nâng cấp), phiên bản thuật toán và metadata nguồn; namespace bao gồm phiên bản Rules Parser; thay version khi snapshot OSM thay đổi. Nếu dùng replication liên tục mà chưa có quy trình đổi version theo snapshot thì giữ cache off. Cache off không đọc/ghi DB; read_only không tạo mới DB; cache miss ở geocoder off trả HTTP 503, API chuyển địa chỉ vẫn hoạt động.
+Cache nằm trong Redis, tách riêng khỏi DB nguồn, dùng chung được giữa nhiều instance demo. Redis lưu snapshot vào volume `redis-cache` khi dừng bình thường và mỗi 300 giây nếu có thay đổi; nếu bị kill đột ngột có thể mất phần ghi gần nhất. Redis lỗi không làm hỏng geocoding: request bỏ qua cache, `cache.status` trong health là `unavailable` và tự kết nối lại. Redis treo làm mỗi lượt đọc chờ tối đa 500 ms, sau đó cache tạm bỏ qua 5 giây. Cache có hai tầng: response địa chỉ đầy đủ (tránh parser và geocoder) và search query (tái sử dụng truy vấn giống nhau giữa các biến thể, kể cả cũ/mới). Không merge số nhà, hẻm, tên đường hay địa bàn khác nhau bằng fuzzy matching. Không cache lỗi kết nối hoặc toàn bộ response chưa hoàn chỉnh. Namespace phụ thuộc provider/snapshot/parser, modes (bao gồm ba mode nâng cấp), phiên bản thuật toán và metadata nguồn; namespace bao gồm phiên bản Rules Parser; thay version khi snapshot OSM thay đổi. Nếu dùng replication liên tục mà chưa có quy trình đổi version theo snapshot thì giữ cache off. Cache off không kết nối Redis; read_only chỉ đọc; cache miss ở geocoder off trả HTTP 503, API chuyển địa chỉ vẫn hoạt động.
 
-Cache có địa chỉ dân sự và kết quả địa lý: chỉ dùng nội bộ, phân quyền volume, TTL phù hợp, backup được kiểm soát và không đưa cache vào Git. Khi cần xóa, dừng demo trước và xác minh đúng volume cache của Compose project; không xóa volume Nominatim. TTL được kiểm tra khi đọc; bản ghi hết hạn được dọn khi ghi mới, không phải cơ chế xóa vật lý đúng thời điểm TTL.
+Cache có địa chỉ dân sự và kết quả địa lý: chỉ dùng nội bộ, phân quyền volume, TTL phù hợp, backup được kiểm soát và không đưa cache vào Git. Redis của Compose không đặt mật khẩu và chỉ mở trong mạng Compose, không publish port 6379. Khi cần xóa cache, chạy `docker compose exec redis redis-cli FLUSHDB`; không xóa volume `geocode-cache` (lựa chọn xác nhận) hay volume Nominatim. Redis tự xóa bản ghi hết TTL.
+
+Nâng cấp từ bản dùng cache SQLite: cache cũ không được chuyển sang, Redis bắt đầu trống. `GEOCODE_CACHE_DB` và `GEOCODE_CACHE_MAX_ENTRIES` không còn tác dụng, có thể bỏ khỏi `.env`. File `/app/cache/geocode.sqlite` (kèm `-wal`, `-shm`) trong volume `geocode-cache` không còn được dùng nhưng vẫn chứa địa chỉ; xóa riêng các file này sau khi nâng cấp, giữ `address-confirmations.sqlite`.
 
 ### Nguồn chuyển đổi hành chính Việt Nam
 

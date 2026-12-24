@@ -1,40 +1,92 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { createCache, cachedProvider, createDeduplicator } from './geocode-cache.mjs';
 import { inputKey } from './address-key.mjs';
 import { readConfig } from './config.mjs';
+import { fakeRedis } from './fake-redis.mjs';
 
 test('exact key keeps distinct houses, slash, suffix and administrative chain', () => {
   assert.equal(inputKey(' 53/5A,  Phường 5 '), inputKey('53/5A, Phường 5'));
   for (const address of ['53/5, Phường 5','53/5B, Phường 5','535A, Phường 5','53/5A, Phường 6'])
     assert.notEqual(inputKey(address),inputKey('53/5A, Phường 5'));
 });
-test('cache persists, namespaces isolate and read-only does not write', async () => {
-  const dir=mkdtempSync(join(tmpdir(),'drs-cache-'));
-  const path=join(dir,'cache.sqlite');
-  const config={path,namespace:'osm-v1'};
-  try {
-    const off=createCache({...config,mode:'off'});
-    off.put('response','a',{data:1});
-    assert.equal(existsSync(path),false);
-    let cache=createCache({...config,mode:'read_write'});
-    let calls=0;
-    const provider=cachedProvider({async search(){calls++;return [{id:1}];}},cache);
-    assert.deepEqual(await provider.search('same query'),[{id:1}]);
-    assert.deepEqual(await provider.search('same query'),[{id:1}]);
-    assert.equal(calls,1);
-    cache.put('response','a',{data:1}); cache.close();
-    cache=createCache({...config,mode:'read_only'});
-    assert.deepEqual(cache.get('response','a'),{data:1});
-    cache.put('response','b',{data:2});
-    assert.equal(cache.get('response','b'),undefined);
+async function waitFor(cache, status) {
+  for (let i = 0; i < 300 && cache.status().status !== status; i++) await new Promise(r => setTimeout(r, 10));
+  assert.equal(cache.status().status, status);
+}
+async function openCache(t, options) {
+  const cache = createCache({ namespace: 'osm-v1', mode: 'read_write', ...options });
+  t.after(() => cache.close());
+  await waitFor(cache, 'ready');
+  return cache;
+}
+test('cache is shared between clients, namespaces isolate and read-only does not write', async t => {
+  const { url, store } = await fakeRedis(t);
+  const first = await openCache(t, { url });
+  let calls = 0;
+  const provider = cachedProvider({ async search() { calls++; return [{ id: 1 }]; } }, first);
+  assert.deepEqual(await provider.search('same query'), [{ id: 1 }]);
+  assert.deepEqual(await provider.search('same query'), [{ id: 1 }]);
+  assert.equal(calls, 1);
+  await first.put('response', 'a', { data: 'Phường 5' });
+  const readOnly = await openCache(t, { url, mode: 'read_only' });
+  assert.deepEqual(await readOnly.get('response', 'a'), { data: 'Phường 5' });
+  await readOnly.put('response', 'b', { data: 2 });
+  assert.equal(await readOnly.get('response', 'b'), undefined);
+  assert.equal(store.size, 2);
+  const other = await openCache(t, { url, namespace: 'osm-v2' });
+  assert.equal(await other.get('response', 'a'), undefined);
+});
+test('entries expire by result kind and keys do not reveal the address', async t => {
+  const { url, store } = await fakeRedis(t);
+  const cache = await openCache(t, { url, ttl: 100, negativeTtl: 7 });
+  await cache.put('response', '53/5A Phuong 5', { data: 1 });
+  await cache.put('response', 'none', { data: 2 }, true);
+  assert.deepEqual([...store.values()].map(e => [e.ex, e.seconds]), [['EX', '100'], ['EX', '7']]);
+  for (const key of store.keys()) assert.match(key, /^geocode:[0-9a-f]{64}$/);
+  await cache.put('response', 'large', 'x'.repeat(512 * 1024));
+  assert.equal(store.size, 2);
+});
+test('disabled cache or missing version never connects', async () => {
+  for (const [options, status] of [[{ mode: 'off', namespace: 'v1' }, 'disabled'], [{ mode: 'read_write', namespace: null }, 'version_missing']]) {
+    const cache = createCache({ url: 'redis://127.0.0.1:1', ...options });
+    await cache.put('response', 'a', 1);
+    assert.equal(await cache.get('response', 'a'), undefined);
+    assert.equal(cache.status().status, status);
+    assert.equal(cache.status().errors, 0);
     cache.close();
-    cache=createCache({...config,mode:'read_only',namespace:'osm-v2'});
-    assert.equal(cache.get('response','a'),undefined); cache.close();
-  } finally {rmSync(dir,{recursive:true,force:true});}
+  }
+});
+test('geocoding continues while Redis is down and the cache returns by itself', async t => {
+  t.mock.method(console, 'error', () => {});
+  const redis = await fakeRedis(t);
+  const cache = await openCache(t, { url: redis.url });
+  await redis.stop();
+  await waitFor(cache, 'unavailable');
+  const provider = cachedProvider({ async search() { return [{ id: 1 }]; } }, cache);
+  assert.deepEqual(await provider.search('query'), [{ id: 1 }]);
+  assert.equal(cache.status().errors, 2);
+  assert.equal(console.error.mock.callCount(), 1);
+  await fakeRedis(t, redis.port);
+  await waitFor(cache, 'ready');
+  await cache.put('response', 'a', 1);
+  assert.equal(await cache.get('response', 'a'), 1);
+});
+test('a hanging Redis delays one lookup, then is skipped for a while', async t => {
+  const { url, state } = await fakeRedis(t);
+  const cache = await openCache(t, { url, timeoutMs: 50, pauseMs: 60000 });
+  state.hang = true;
+  assert.equal(await cache.get('response', 'a'), undefined);
+  assert.equal(cache.status().status, 'unavailable');
+  const start = performance.now();
+  for (let i = 0; i < 20; i++) await cache.get('response', 'a');
+  assert.ok(performance.now() - start < 50);
+});
+test('REDIS_URL is validated without revealing it', () => {
+  assert.equal(readConfig({}).redisUrl, 'redis://127.0.0.1:6379');
+  assert.equal(readConfig({ REDIS_URL: 'rediss://u:p@host:6380/1' }).redisUrl, 'rediss://u:p@host:6380/1');
+  for (const REDIS_URL of ['host:6379', 'http://u:secret@host'])
+    assert.throws(() => readConfig({ REDIS_URL }), { message: 'Invalid REDIS_URL' });
 });
 test('concurrent exact requests share work and failures release the slot', async () => {
   const dedup=createDeduplicator(true,1);
@@ -56,9 +108,7 @@ test('invalid modes fail fast, new modes default to compatible', () => {
 });
 
 test('query cache separates namedetails and viewbox while reusing identical searches', async t=>{
-  const dir=mkdtempSync(join(tmpdir(),'drs-cache-names-'));
-  const cache=createCache({path:join(dir,'cache.sqlite'),namespace:'v2',mode:'read_write'});
-  t.after(()=>{cache.close();rmSync(dir,{recursive:true,force:true});});
+  const cache=await openCache(t,{url:(await fakeRedis(t)).url});
   let calls=0;
   const provider=cachedProvider({async search(){return [{id:++calls}];}},cache);
   for(const options of [{},{includeNames:true},{includeNames:true,viewbox:[106,10,106.1,10.1]}]){

@@ -1,58 +1,68 @@
-import { DatabaseSync } from 'node:sqlite';
-import { mkdirSync } from 'node:fs';
-import { dirname } from 'node:path';
 import { createHash } from 'node:crypto';
+import { createClient, TimeoutError, TimeoutReadError } from '@redis/client';
 import { inputKey } from './address-key.mjs';
 
 export const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
-export function createCache({ mode = 'off', path, ttl = 86400, negativeTtl = 900, maxEntries = 20000, namespace }) {
-  let db;
-  let failure = false;
-  if (mode !== 'off' && namespace) {
-    try {
-      if (mode === 'read_write') mkdirSync(dirname(path), { recursive: true });
-      db = new DatabaseSync(path, { readOnly: mode === 'read_only' });
-      db.exec('PRAGMA busy_timeout=1000');
-      if (mode === 'read_write') db.exec(`
-        PRAGMA journal_mode=WAL;
-        CREATE TABLE IF NOT EXISTS cache (
-          key TEXT PRIMARY KEY, value TEXT NOT NULL, expires INTEGER NOT NULL, written INTEGER NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS cache_written ON cache(written);
-      `);
-      db.prepare('SELECT value FROM cache LIMIT 1').get();
-    } catch {
-      db?.close(); db = null; failure = true;
-    }
-  }
+const KEY_PREFIX = 'geocode:';
+
+// The cache is optional at run time: a Redis problem is a miss, never a failed request.
+// After a timeout, skip Redis for pauseMs instead of delaying every lookup.
+export function createCache({ mode = 'off', url, ttl = 86400, negativeTtl = 900, namespace, timeoutMs = 500, pauseMs = 5000 }) {
   const stats = { hits: 0, misses: 0, writes: 0, errors: 0 };
-  const key = (kind, value) => digest([namespace, kind, value]);
-  function get(kind, value) {
-    if (!db) return undefined;
+  let client;
+  let reported = false;
+  let pausedUntil = 0;
+  if (mode !== 'off' && namespace) {
+    client = createClient({
+      url,
+      disableOfflineQueue: true,
+      commandOptions: { timeout: timeoutMs, rejectInFlight: true },
+      socket: { connectTimeout: 2000, reconnectStrategy: retries => Math.min(100 * 2 ** Math.min(retries, 6), 5000) },
+    });
+    // One line per outage, not one per reconnect attempt.
+    client.on('error', error => {
+      if (!reported) console.error('Geocode cache unavailable: ' + (error.code ?? error.message));
+      reported = true;
+    });
+    client.on('ready', () => { reported = false; });
+    // Connects in the background, so that the API starts without Redis.
+    client.connect().catch(() => {});
+  }
+  const key = (kind, value) => KEY_PREFIX + digest([namespace, kind, value]);
+  const available = () => client.isReady && Date.now() >= pausedUntil;
+  function failed(error) {
+    stats.errors++;
+    if (error instanceof TimeoutError || error instanceof TimeoutReadError) pausedUntil = Date.now() + pauseMs;
+  }
+  async function get(kind, value) {
+    if (!client) return undefined;
+    if (!available()) { stats.errors++; return undefined; }
     try {
-      const row = db.prepare('SELECT value FROM cache WHERE key=? AND expires>?').get(key(kind, value), Date.now());
-      if (row) { stats.hits++; return JSON.parse(row.value); }
-      stats.misses++;
-    } catch { stats.errors++; }
+      const payload = await client.get(key(kind, value));
+      if (payload === null) { stats.misses++; return undefined; }
+      const result = JSON.parse(payload);
+      stats.hits++;
+      return result;
+    } catch (error) { failed(error); }
     return undefined;
   }
-  function put(kind, value, result, negative = false) {
-    if (!db || mode !== 'read_write') return;
+  // Never rejects, so callers do not need to wait for the write.
+  async function put(kind, value, result, negative = false) {
+    if (!client || mode !== 'read_write') return;
+    if (!available()) { stats.errors++; return; }
     try {
       const payload = JSON.stringify(result);
       if (Buffer.byteLength(payload) > 512 * 1024) return;
-      const now = Date.now();
-      db.exec('BEGIN IMMEDIATE');
-      try {
-        db.prepare('DELETE FROM cache WHERE expires<=?').run(now);
-        db.prepare('INSERT OR REPLACE INTO cache VALUES (?,?,?,?)').run(key(kind,value),payload,now+1000*(negative?negativeTtl:ttl),now);
-        db.prepare('DELETE FROM cache WHERE key IN (SELECT key FROM cache ORDER BY written DESC, key DESC LIMIT -1 OFFSET ?)').run(maxEntries);
-        db.exec('COMMIT'); stats.writes++;
-      } catch (error) { db.exec('ROLLBACK'); throw error; }
-    } catch { stats.errors++; }
+      await client.set(key(kind, value), payload, { expiration: { type: 'EX', value: negative ? negativeTtl : ttl } });
+      stats.writes++;
+    } catch (error) { failed(error); }
   }
-  return { get, put, status: () => ({ mode, status: mode === 'off' ? 'disabled' : db ? 'ready' : failure ? 'unavailable' : 'version_missing', ...stats }), close: () => db?.close() };
+  return {
+    get, put,
+    status: () => ({ mode, status: mode === 'off' ? 'disabled' : !client ? 'version_missing' : available() ? 'ready' : 'unavailable', ...stats }),
+    close: () => { if (client?.isOpen) client.destroy(); },
+  };
 }
 
 export function cachedProvider(provider, cache) {
@@ -62,10 +72,10 @@ export function cachedProvider(provider, cache) {
       const key = options.structured
         ? ['structured', Object.entries(options.structured).sort(), options.viewbox ?? null, options.includeNames === true]
         : ['free', inputKey(query), options.viewbox ?? null, options.includeNames === true];
-      const cached = cache.get('search', key);
+      const cached = await cache.get('search', key);
       if (cached !== undefined) return cached;
       const result = await provider.search(query, options);
-      cache.put('search', key, result, result.length === 0);
+      void cache.put('search', key, result, result.length === 0);
       return result;
     },
   };

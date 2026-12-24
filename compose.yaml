@@ -68,6 +68,25 @@ services:
       ADMIN_RESOLVER_MODE: "${ADMIN_RESOLVER_MODE:-legacy}"
       ADMIN_SOURCE_DIR: "${ADMIN_SOURCE_DIR:-}"
 
+  # Geocode cache only. It holds addresses and has no password: do not publish its port.
+  redis:
+    image: "${REDIS_IMAGE:-redis:7-alpine}"
+    command:
+      - redis-server
+      - --maxmemory
+      - "${GEOCODE_CACHE_MAX_MEMORY:-256mb}"
+      - --maxmemory-policy
+      - allkeys-lru
+      - --save
+      - "300 1"
+    volumes:
+      - redis-cache:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
   demo:
     build: .
     environment:
@@ -102,10 +121,9 @@ services:
       GEOCODE_MAX_QUEUE: "${GEOCODE_MAX_QUEUE:-16}"
       GEOCODE_QUEUE_TIMEOUT_MS: "${GEOCODE_QUEUE_TIMEOUT_MS:-5000}"
       GEOCODE_CACHE_MODE: "${GEOCODE_CACHE_MODE:-off}"
-      GEOCODE_CACHE_DB: /app/cache/geocode.sqlite
+      REDIS_URL: "${REDIS_URL:-redis://redis:6379}"
       GEOCODE_CACHE_TTL_SECONDS: "${GEOCODE_CACHE_TTL_SECONDS:-86400}"
       GEOCODE_CACHE_NEGATIVE_TTL_SECONDS: "${GEOCODE_CACHE_NEGATIVE_TTL_SECONDS:-900}"
-      GEOCODE_CACHE_MAX_ENTRIES: "${GEOCODE_CACHE_MAX_ENTRIES:-20000}"
       GEOCODE_SOURCE_VERSION: "${GEOCODE_SOURCE_VERSION:-}"
       NOMINATIM_URL: http://nominatim:8080
     volumes:
@@ -114,6 +132,8 @@ services:
     ports:
       - "127.0.0.1:${DEMO_PORT:-3000}:3000"
     depends_on:
+      redis:
+        condition: service_started
       geonames-init:
         condition: service_completed_successfully
       wof-init:
@@ -125,5 +145,7 @@ services:
 
 volumes:
   nominatim-data:
+  # Operator confirmations (address-confirmations.sqlite): not disposable.
   geocode-cache:
+  redis-cache:
 

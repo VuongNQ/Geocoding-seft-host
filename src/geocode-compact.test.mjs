@@ -7,6 +7,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { compactGeocodeResponse } from './geocode-compact.mjs';
+import { fakeRedis } from './fake-redis.mjs';
 
 const raw = '  12/3 Đường Mẫu, Tổ 2, P.1, Q. Mẫu, HCM  ';
 const normalizedAddress = '12/3 Đường Mẫu, Tổ 2, phường 1, quận Mẫu, HCM';
@@ -142,6 +143,7 @@ test('HTTP compact endpoint shares the full endpoint cache and returns the origi
   for (let i = 3; i < 10618; i++) relation.run('19999','Xã giả','Huyện giả','Tỉnh giả','00003','toàn bộ',null);
   db.exec('COMMIT');
   db.close();
+  const redis = await fakeRedis(t);
   const child = spawn(process.execPath, ['src/server.mjs'], {
     cwd: new URL('../', import.meta.url),
     env: { ...process.env, HOST: '127.0.0.1', PORT: '0', GEOCODER_MODE: 'fixture',
@@ -149,7 +151,7 @@ test('HTTP compact endpoint shares the full endpoint cache and returns the origi
       CONFIDENCE_SCORING_MODE: 'apply', CONFIDENCE_MIN_SCORE: '80', CONFIDENCE_MIN_MARGIN: '10',
       ADMIN_BOUNDARY_MODE: 'off', LOCAL_ADDRESS_POINTS_MODE: 'off', ADDRESS_CONFIRMATION_MODE: 'off',
       VN_NORMALIZATION_MODE: 'apply', CONTEXT_SEARCH_MODE: 'apply', RURAL_SEARCH_MODE: 'apply',
-      GEOCODE_CACHE_MODE: 'read_write', GEOCODE_CACHE_DB: join(dir, 'cache.sqlite'), ADDRESS_DEDUP_MODE: 'exact' },
+      GEOCODE_CACHE_MODE: 'read_write', REDIS_URL: redis.url, ADDRESS_DEDUP_MODE: 'exact' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   t.after(async () => {
@@ -176,6 +178,7 @@ test('HTTP compact endpoint shares the full endpoint cache and returns the origi
   const post = (path, address) => fetch(base + path, { method: 'POST',
     headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ address }) });
   const getHealth = async () => (await fetch(base + '/api/health')).json();
+  while ((await getHealth()).cache.status !== 'ready') await new Promise(resolve => setTimeout(resolve, 10));
   const address = 'Lộc Giang, X. Ân Tường Đông, H. Hoài Ân, Bình Định';
   const original = await post('/api/geocode', address);
   assert.equal(original.status, 200);
