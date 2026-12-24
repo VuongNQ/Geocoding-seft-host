@@ -631,6 +631,8 @@ Demo có ba ánh xạ địa giới Bình Định cũ → Gia Lai theo Nghị qu
 
 ## Kiểm tra và tài liệu
 
+Trước khi commit: `npm run format` định dạng code bằng Prettier, `npm run format:check` chỉ kiểm tra. Markdown và thư mục `examples/` không được định dạng tự động.
+
 `npm test` kiểm tra parser, alias địa giới, query planner, xếp hạng, Nominatim Search/Reverse qua HTTP mô phỏng, GeoNames/WOF, boundary và benchmark. Không thay thế kiểm thử import/độ chính xác trên dữ liệu thực tế.
 
 - [Geofabrik Việt Nam](https://download.geofabrik.de/asia/vietnam/)

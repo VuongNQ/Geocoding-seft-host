@@ -1,15 +1,9 @@
 import { DatabaseSync } from 'node:sqlite';
-import { key } from './geonames.mjs';
+import { contextKey, key } from './geonames.mjs';
 import { pointRelation, validPoint } from './wof-boundary.mjs';
 
 export const WOF_SOURCE = 'https://github.com/whosonfirst-data/whosonfirst-data-admin-vn';
 export const WOF_LICENSE = WOF_SOURCE + '/blob/master/LICENSE.md';
-
-function contextKey(name) {
-  const folded = key(name).folded;
-  return ['ho chi minh city', 'ho chi minh city (hcmc)', 'hcm', 'tphcm', 'tp hcm'].includes(folded)
-    ? 'ho chi minh' : folded;
-}
 
 export function createWofObserver(path, enabled = true) {
   let db, snapshot, lookup, boundaryLookup;
@@ -22,26 +16,40 @@ export function createWofObserver(path, enabled = true) {
       lookup = db.prepare(`SELECT p.*, max(a.exact = ?) AS exactMatch
         FROM alias a JOIN place p ON p.id = a.place_id WHERE a.folded = ? GROUP BY p.id`);
     } catch {
-      db?.close(); db = null; snapshot = null;
+      db?.close();
+      db = null;
+      snapshot = null;
     }
     // Older indexes remain usable; boundaries are opt-in and separate from
     // the name/hierarchy observer. Avoid loading geometry for bbox misses.
     if (db) {
       try {
         boundaryRecords = db.prepare('SELECT count(*) AS n FROM boundary').get().n;
-        if (boundaryRecords > 0) boundaryLookup = db.prepare(`SELECT p.name, p.placetype, p.lifecycle, p.geometry_source,
+        if (boundaryRecords > 0)
+          boundaryLookup = db.prepare(`SELECT p.name, p.placetype, p.lifecycle, p.geometry_source,
           b.place_id AS boundary_id, CASE WHEN
             ? BETWEEN b.min_lon - 0.0000000001 AND b.max_lon + 0.0000000001 AND
             ? BETWEEN b.min_lat - 0.0000000001 AND b.max_lat + 0.0000000001
             THEN b.geometry ELSE NULL END AS geometry
           FROM place p LEFT JOIN boundary b ON b.place_id = p.id WHERE p.id = ?`);
-      } catch { boundaryRecords = 0; boundaryLookup = null; }
+      } catch {
+        boundaryRecords = 0;
+        boundaryLookup = null;
+      }
     }
   }
   function status() {
-    return { mode: enabled ? 'observe' : 'off', status: !enabled ? 'disabled' : db ? 'ready' : 'unavailable',
-      snapshot: snapshot ?? null, source: WOF_SOURCE, license: WOF_LICENSE,
-      boundaries: { status: !enabled ? 'disabled' : boundaryLookup ? 'ready' : 'unavailable', records: boundaryRecords } };
+    return {
+      mode: enabled ? 'observe' : 'off',
+      status: !enabled ? 'disabled' : db ? 'ready' : 'unavailable',
+      snapshot: snapshot ?? null,
+      source: WOF_SOURCE,
+      license: WOF_LICENSE,
+      boundaries: {
+        status: !enabled ? 'disabled' : boundaryLookup ? 'ready' : 'unavailable',
+        records: boundaryRecords,
+      },
+    };
   }
   function observe(plan) {
     const base = { ...status(), candidates: [], total: 0 };
@@ -51,8 +59,11 @@ export function createWofObserver(path, enabled = true) {
       const parts = plan.parts ?? plan.normalized.split(', ').filter(Boolean);
       for (const [index, term] of parts.entries()) {
         // WOF indexes places, not house/street details. Keep embedded hamlets.
-        if (plan.parsed?.detailIndexes?.includes(index) &&
-            !plan.parsed.localities?.some(l => l.index === index)) continue;
+        if (
+          plan.parsed?.detailIndexes?.includes(index) &&
+          !plan.parsed.localities?.some((l) => l.index === index)
+        )
+          continue;
         const search = key(term);
         const rows = lookup.all(search.exact, search.folded);
         if (!rows.length) continue;
@@ -60,31 +71,57 @@ export function createWofObserver(path, enabled = true) {
         // Compare original and mapped administrative chains separately.
         const contexts = [parts.slice(index + 1)];
         if (plan.areas) contexts.push(plan.areas.current);
-        const expected = contexts.map(chain => new Set(chain.map(contextKey)));
-        const candidates = rows.map(row => {
+        const expected = contexts.map((chain) => new Set(chain.map(contextKey)));
+        const candidates = rows.map((row) => {
           const hierarchies = JSON.parse(row.hierarchies);
-          let parents = [], matchedParents = [];
+          let parents = [],
+            matchedParents = [];
           for (const hierarchy of hierarchies) {
-            const names = hierarchy.map(p => p.name);
+            const names = hierarchy.map((p) => p.name);
             for (const context of expected) {
-              const matched = hierarchy.filter(p => p.names.some(n => context.has(contextKey(n)))).map(p => p.name);
+              const matched = hierarchy
+                .filter((p) => p.names.some((n) => context.has(contextKey(n))))
+                .map((p) => p.name);
               if (matched.length > matchedParents.length || (!parents.length && names.length)) {
-                parents = names; matchedParents = matched;
+                parents = names;
+                matchedParents = matched;
               }
             }
           }
-          return { id: row.id, name: row.name, placetype: row.placetype, lifecycle: row.lifecycle,
-            parents, matchedParents, hierarchies: hierarchies.map(chain => chain.map(({id, name, placetype}) => ({id, name, placetype}))),
+          return {
+            id: row.id,
+            name: row.name,
+            placetype: row.placetype,
+            lifecycle: row.lifecycle,
+            parents,
+            matchedParents,
+            hierarchies: hierarchies.map((chain) =>
+              chain.map(({ id, name, placetype }) => ({ id, name, placetype })),
+            ),
             nameMatch: row.exactMatch ? 'name_or_alias' : 'accent_folded',
-            lat: row.lat, lon: row.lon, coordinateKind: row.coordinate_kind,
-            geometrySource: row.geometry_source, routingEligible: false };
+            lat: row.lat,
+            lon: row.lon,
+            coordinateKind: row.coordinate_kind,
+            geometrySource: row.geometry_source,
+            routingEligible: false,
+          };
         });
         const lifecycleRank = { current: 2, unknown: 1, historical: 0 };
-        candidates.sort((a,b) => b.matchedParents.length - a.matchedParents.length
-          || lifecycleRank[b.lifecycle] - lifecycleRank[a.lifecycle]
-          || Number(b.nameMatch === 'name_or_alias') - Number(a.nameMatch === 'name_or_alias') || a.id - b.id);
-        return { ...empty, status: rows.length > 1 ? 'ambiguous' : 'found', term,
-          parentFallback: index > 0, total: rows.length, candidates: candidates.slice(0,5) };
+        candidates.sort(
+          (a, b) =>
+            b.matchedParents.length - a.matchedParents.length ||
+            lifecycleRank[b.lifecycle] - lifecycleRank[a.lifecycle] ||
+            Number(b.nameMatch === 'name_or_alias') - Number(a.nameMatch === 'name_or_alias') ||
+            a.id - b.id,
+        );
+        return {
+          ...empty,
+          status: rows.length > 1 ? 'ambiguous' : 'found',
+          term,
+          parentFallback: index > 0,
+          total: rows.length,
+          candidates: candidates.slice(0, 5),
+        };
       }
       return empty;
     } catch {
@@ -99,38 +136,69 @@ export function createWofObserver(path, enabled = true) {
    */
   function checkPoint(observation, lat, lon) {
     const observed = Array.isArray(observation?.candidates) ? observation.candidates : [];
-    const base = { scope: 'contextual_wof_candidates', candidates: [],
+    const base = {
+      scope: 'contextual_wof_candidates',
+      candidates: [],
       observationTruncated: observation?.total > observed.length || observed.length > 5,
-      routingEligible: false };
+      routingEligible: false,
+    };
     if (!enabled) return { ...base, status: 'disabled' };
-    if (!boundaryLookup) return { ...base, status: 'unavailable', reason: 'boundary_index_unavailable' };
-    if (!validPoint(lat, lon)) return { ...base, status: 'unavailable', reason: 'invalid_coordinate' };
-    if (!observation || !['found', 'ambiguous'].includes(observation.status) ||
-        observation.snapshot?.sha256 !== snapshot.sha256) return { ...base, status: 'no_context' };
+    if (!boundaryLookup)
+      return { ...base, status: 'unavailable', reason: 'boundary_index_unavailable' };
+    if (!validPoint(lat, lon))
+      return { ...base, status: 'unavailable', reason: 'invalid_coordinate' };
+    if (
+      !observation ||
+      !['found', 'ambiguous'].includes(observation.status) ||
+      observation.snapshot?.sha256 !== snapshot.sha256
+    )
+      return { ...base, status: 'no_context' };
     const seen = new Set();
-    const contextual = observed.slice(0,5).filter(c => {
-      if (!Number.isSafeInteger(c?.id) || c.id <= 0 || seen.has(c.id) ||
-          !Array.isArray(c.matchedParents) || !c.matchedParents.length) return false;
+    const contextual = observed.slice(0, 5).filter((c) => {
+      if (
+        !Number.isSafeInteger(c?.id) ||
+        c.id <= 0 ||
+        seen.has(c.id) ||
+        !Array.isArray(c.matchedParents) ||
+        !c.matchedParents.length
+      )
+        return false;
       seen.add(c.id);
       return true;
     });
     if (!contextual.length) return { ...base, status: 'no_context' };
     for (const candidate of contextual) {
       const { id } = candidate;
-      let row, relation = 'unavailable';
+      let row,
+        relation = 'unavailable';
       try {
         row = boundaryLookup.get(lon, lat, id);
-        if (row?.boundary_id != null) relation = row.geometry == null ?
-          'outside' : pointRelation(JSON.parse(row.geometry), lat, lon);
-      } catch { /* corrupt or unavailable geometry is not a negative match */ }
-      base.candidates.push({ id, name: row?.name ?? candidate.name, placetype: row?.placetype ?? candidate.placetype,
-        lifecycle: row?.lifecycle ?? candidate.lifecycle, relation,
-        geometrySource: row?.geometry_source ?? candidate.geometrySource ?? null });
+        if (row?.boundary_id != null)
+          relation =
+            row.geometry == null ? 'outside' : pointRelation(JSON.parse(row.geometry), lat, lon);
+      } catch {
+        /* corrupt or unavailable geometry is not a negative match */
+      }
+      base.candidates.push({
+        id,
+        name: row?.name ?? candidate.name,
+        placetype: row?.placetype ?? candidate.placetype,
+        lifecycle: row?.lifecycle ?? candidate.lifecycle,
+        relation,
+        geometrySource: row?.geometry_source ?? candidate.geometrySource ?? null,
+      });
     }
-    const known = base.candidates.filter(c => c.relation !== 'unavailable');
-    const intersects = known.filter(c => c.relation === 'inside' || c.relation === 'boundary');
-    const status = !known.length ? 'no_geometry' : intersects.length > 1 ? 'ambiguous' :
-      known.length !== base.candidates.length ? 'partial' : intersects.length === 1 ? intersects[0].relation : 'outside';
+    const known = base.candidates.filter((c) => c.relation !== 'unavailable');
+    const intersects = known.filter((c) => c.relation === 'inside' || c.relation === 'boundary');
+    const status = !known.length
+      ? 'no_geometry'
+      : intersects.length > 1
+        ? 'ambiguous'
+        : known.length !== base.candidates.length
+          ? 'partial'
+          : intersects.length === 1
+            ? intersects[0].relation
+            : 'outside';
     return { ...base, status };
   }
   return { status, observe, checkPoint, close: () => db?.close() };

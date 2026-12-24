@@ -2,21 +2,31 @@
 // Keep the full geocode result/cache unchanged and never choose a fallback here.
 function formatAdministrativeAddress(result, adminMode) {
   const conversion = result.administrativeConversion;
-  const unresolved = administrativeStatus => ({ updatedAddress: null, administrativeStatus });
+  const unresolved = (administrativeStatus) => ({ updatedAddress: null, administrativeStatus });
 
   if (adminMode === 'off') return unresolved('disabled');
-  if (adminMode === 'observe') return unresolved('observed_' + (conversion?.status ?? 'unresolved'));
+  if (adminMode === 'observe')
+    return unresolved('observed_' + (conversion?.status ?? 'unresolved'));
 
-  const administrativeStatus = adminMode === 'legacy'
-    ? (result.administrativeMapping ? 'legacy' : 'unresolved')
-    : (conversion?.status ?? 'unresolved');
-  if (!['legacy', 'exact', 'current'].includes(administrativeStatus)) return unresolved(administrativeStatus);
+  const administrativeStatus =
+    adminMode === 'legacy'
+      ? result.administrativeMapping
+        ? 'legacy'
+        : 'unresolved'
+      : (conversion?.status ?? 'unresolved');
+  if (!['legacy', 'exact', 'current'].includes(administrativeStatus))
+    return unresolved(administrativeStatus);
 
   const mapping = result.administrativeMapping;
   const parts = result.normalizedAddress.split(', ');
-  if (!Array.isArray(mapping?.former) || !mapping.former.length ||
-      !Array.isArray(mapping.current) || mapping.current.length !== 2 ||
-      parts.length < mapping.former.length) return unresolved('unresolved');
+  if (
+    !Array.isArray(mapping?.former) ||
+    !mapping.former.length ||
+    !Array.isArray(mapping.current) ||
+    mapping.current.length !== 2 ||
+    parts.length < mapping.former.length
+  )
+    return unresolved('unresolved');
 
   // Replace only the verified administrative suffix; retain every detail,
   // including slash house numbers and rural locality/group names.
@@ -27,8 +37,13 @@ function formatAdministrativeAddress(result, adminMode) {
 }
 
 function hasCoordinates(candidate) {
-  return candidate && Number.isFinite(candidate.lat) && Math.abs(candidate.lat) <= 90 &&
-    Number.isFinite(candidate.lon) && Math.abs(candidate.lon) <= 180;
+  return (
+    candidate &&
+    Number.isFinite(candidate.lat) &&
+    Math.abs(candidate.lat) <= 90 &&
+    Number.isFinite(candidate.lon) &&
+    Math.abs(candidate.lon) <= 180
+  );
 }
 
 // Review is presentation only: prefer the scoring engine's top reference,
@@ -53,14 +68,22 @@ function formatReviewCandidate(result) {
 export function compactGeocodeResponse(rawAddress, result, { adminMode = 'legacy' } = {}) {
   const scoring = result.selection;
   const suggested = result.suggested;
-  const picked = scoring?.mode === 'apply' && result.searchStatus === 'complete' &&
-    result.status === 'candidate' && suggested &&
+  const picked =
+    scoring?.mode === 'apply' &&
+    result.searchStatus === 'complete' &&
+    result.status === 'candidate' &&
+    suggested &&
     ['single_verified_candidate', 'score_margin_passed'].includes(scoring.reason) &&
     Number.isFinite(suggested.confidenceScore) &&
     hasCoordinates(suggested)
-    ? suggested : null;
+      ? suggested
+      : null;
 
-  const status = picked ? 'candidate' : result.status === 'unresolved' ? 'unresolved' : 'needs_review';
+  const status = picked
+    ? 'candidate'
+    : result.status === 'unresolved'
+      ? 'unresolved'
+      : 'needs_review';
   return {
     rawAddress,
     normalizedAddress: result.normalizedAddress,
@@ -72,9 +95,16 @@ export function compactGeocodeResponse(rawAddress, result, { adminMode = 'legacy
     coordinateKind: picked ? result.coordinateKind : null,
     status,
     reviewCandidate: status === 'needs_review' ? formatReviewCandidate(result) : null,
-    reason: scoring?.mode !== 'apply' ? 'confidence_scoring_disabled'
-      : result.searchStatus !== 'complete' ? 'search_incomplete'
-      : picked ? scoring.reason : result.status === 'candidate' ? 'invalid_selected_candidate' : scoring.reason ?? result.reason,
+    reason:
+      scoring?.mode !== 'apply'
+        ? 'confidence_scoring_disabled'
+        : result.searchStatus !== 'complete'
+          ? 'search_incomplete'
+          : picked
+            ? scoring.reason
+            : result.status === 'candidate'
+              ? 'invalid_selected_candidate'
+              : (scoring.reason ?? result.reason),
     routingEligible: false,
   };
 }

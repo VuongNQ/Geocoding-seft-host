@@ -7,7 +7,10 @@ export class NominatimError extends Error {
 
 function mockPlace(name, hierarchy, lat, lon, addresstype) {
   return {
-    name, lat, lon, addresstype,
+    name,
+    lat,
+    lon,
+    addresstype,
     display_name: [name, ...Object.values(hierarchy), 'Việt Nam'].join(', '),
     address: { ...hierarchy, country_code: 'vn' },
   };
@@ -15,15 +18,26 @@ function mockPlace(name, hierarchy, lat, lon, addresstype) {
 
 // Synthetic coordinates and responses for demonstrating the UI and matching logic.
 const fixtures = new Map([
-  ['lộc giang, xã hoài ân, gia lai', [
-    mockPlace('Lộc Giang', { municipality: 'Xã Hoài Ân', state: 'Gia Lai' }, 14.28, 108.95, 'hamlet'),
-  ]],
-  ['phường bồng sơn, gia lai', [
-    mockPlace('Phường Bồng Sơn', { state: 'Gia Lai' }, 14.43, 109.04, 'town'),
-  ]],
-  ['thôn tân phú, xã phù mỹ bắc, gia lai', [
-    mockPlace('Tân Phú', { municipality: 'Xã khác', state: 'Gia Lai' }, 14.17, 108.91, 'hamlet'),
-  ]],
+  [
+    'lộc giang, xã hoài ân, gia lai',
+    [
+      mockPlace(
+        'Lộc Giang',
+        { municipality: 'Xã Hoài Ân', state: 'Gia Lai' },
+        14.28,
+        108.95,
+        'hamlet',
+      ),
+    ],
+  ],
+  [
+    'phường bồng sơn, gia lai',
+    [mockPlace('Phường Bồng Sơn', { state: 'Gia Lai' }, 14.43, 109.04, 'town')],
+  ],
+  [
+    'thôn tân phú, xã phù mỹ bắc, gia lai',
+    [mockPlace('Tân Phú', { municipality: 'Xã khác', state: 'Gia Lai' }, 14.17, 108.91, 'hamlet')],
+  ],
 ]);
 
 const MAX_TIMEOUT_MS = 8000;
@@ -55,19 +69,24 @@ function validateViewbox(viewbox) {
   const parts = typeof viewbox === 'string' ? viewbox.split(',') : viewbox;
   if (!Array.isArray(parts) || parts.length !== 4) throw invalid('viewbox');
   const [west, south, east, north] = parts.map((part, i) =>
-    coordinate(part, i % 2 ? -90 : -180, i % 2 ? 90 : 180, 'viewbox'));
+    coordinate(part, i % 2 ? -90 : -180, i % 2 ? 90 : 180, 'viewbox'),
+  );
   if (west >= east || south >= north) throw invalid('viewbox');
   return [west, south, east, north].join(',');
 }
 
 function searchParameters(query, { structured, viewbox, includeNames } = {}) {
   const parameters = {
-    format: 'jsonv2', countrycodes: 'vn', addressdetails: '1',
-    limit: '5', 'accept-language': 'vi',
+    format: 'jsonv2',
+    countrycodes: 'vn',
+    addressdetails: '1',
+    limit: '5',
+    'accept-language': 'vi',
   };
   if (includeNames === true) parameters.namedetails = '1';
   if (structured !== undefined) {
-    if (!structured || typeof structured !== 'object' || Array.isArray(structured)) throw invalid('structured');
+    if (!structured || typeof structured !== 'object' || Array.isArray(structured))
+      throw invalid('structured');
     let count = 0;
     for (const [key, value] of Object.entries(structured)) {
       if (!STRUCTURED_FIELDS.has(key)) throw invalid('structured');
@@ -91,12 +110,24 @@ function reverseParameters(lat, lon, { zoom = 18 } = {}) {
   return {
     lat: coordinate(lat, -90, 90, 'lat'),
     lon: coordinate(lon, -180, 180, 'lon'),
-    zoom, format: 'jsonv2', addressdetails: '1', 'accept-language': 'vi',
+    zoom,
+    format: 'jsonv2',
+    addressdetails: '1',
+    'accept-language': 'vi',
   };
 }
 
 export function createProvider({ mode = 'fixture', baseUrl }) {
-  if (mode === 'off') return { mode, async search() { throw new NominatimError('geocoder_disabled'); }, async status() { return { status: 'disabled' }; } };
+  if (mode === 'off')
+    return {
+      mode,
+      async search() {
+        throw new NominatimError('geocoder_disabled');
+      },
+      async status() {
+        return { status: 'disabled' };
+      },
+    };
   if (mode === 'fixture') {
     return {
       mode,
@@ -111,10 +142,15 @@ export function createProvider({ mode = 'fixture', baseUrl }) {
         validateTimeout(options.timeoutMs);
         const parameters = reverseParameters(lat, lon, options);
         // Fixture-mode coordinates are synthetic, not real reverse geocoding.
-        return [...fixtures.values()].flat().find(row =>
-          row.lat === parameters.lat && row.lon === parameters.lon) ?? null;
+        return (
+          [...fixtures.values()]
+            .flat()
+            .find((row) => row.lat === parameters.lat && row.lon === parameters.lon) ?? null
+        );
       },
-      async status() { return { dataUpdated: null }; },
+      async status() {
+        return { dataUpdated: null };
+      },
     };
   }
   if (mode !== 'nominatim' || !baseUrl) throw new Error('Invalid geocoder configuration');
@@ -127,9 +163,12 @@ export function createProvider({ mode = 'fixture', baseUrl }) {
     const signal = AbortSignal.timeout(validateTimeout(timeoutMs));
     try {
       const response = await fetch(url, {
-        headers: { Accept: 'application/json' }, redirect: 'error', signal,
+        headers: { Accept: 'application/json' },
+        redirect: 'error',
+        signal,
       });
-      if (!response.ok) throw new NominatimError('upstream_http', { upstreamStatus: response.status });
+      if (!response.ok)
+        throw new NominatimError('upstream_http', { upstreamStatus: response.status });
       return await response.json();
     } catch (error) {
       if (error instanceof NominatimError) throw error;
@@ -148,8 +187,15 @@ export function createProvider({ mode = 'fixture', baseUrl }) {
     },
     async reverse(lat, lon, options = {}) {
       const result = await get('/reverse', reverseParameters(lat, lon, options), options.timeoutMs);
-      if (!result || typeof result !== 'object' || Array.isArray(result) || result.error ||
-          !result.address || typeof result.address !== 'object' || Array.isArray(result.address)) {
+      if (
+        !result ||
+        typeof result !== 'object' ||
+        Array.isArray(result) ||
+        result.error ||
+        !result.address ||
+        typeof result.address !== 'object' ||
+        Array.isArray(result.address)
+      ) {
         throw new NominatimError('invalid_response');
       }
       // Nominatim reverse finds a nearby suitable OSM object, not necessarily
@@ -159,7 +205,8 @@ export function createProvider({ mode = 'fixture', baseUrl }) {
     async status() {
       const result = await get('/status', { format: 'json' });
       if (!Number.isInteger(result?.status)) throw new NominatimError('invalid_response');
-      if (result.status !== 0) throw new NominatimError('database_not_ready', { statusCode: result.status });
+      if (result.status !== 0)
+        throw new NominatimError('database_not_ready', { statusCode: result.status });
       return { dataUpdated: result.data_updated ?? null, version: result.software_version ?? null };
     },
   };

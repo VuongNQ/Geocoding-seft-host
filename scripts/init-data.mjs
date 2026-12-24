@@ -22,23 +22,39 @@ export function inspectIndex(source, destination, includeBoundaries = true) {
   let db;
   try {
     db = new DatabaseSync(destination, { readOnly: true });
-    const snapshot = db.prepare(source === 'wof'
-      ? 'SELECT date, sha256, revision, records FROM snapshot LIMIT 1'
-      : 'SELECT date, sha256 FROM snapshot LIMIT 1').get();
-    if (!snapshot || !/^\d{4}-\d{2}-\d{2}$/.test(snapshot.date) || !/^[a-f0-9]{64}$/i.test(snapshot.sha256)
-        || (source === 'wof' && !(snapshot.records > 0))) {
+    const snapshot = db
+      .prepare(
+        source === 'wof'
+          ? 'SELECT date, sha256, revision, records FROM snapshot LIMIT 1'
+          : 'SELECT date, sha256 FROM snapshot LIMIT 1',
+      )
+      .get();
+    if (
+      !snapshot ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(snapshot.date) ||
+      !/^[a-f0-9]{64}$/i.test(snapshot.sha256) ||
+      (source === 'wof' && !(snapshot.records > 0))
+    ) {
       return { ready: false, reason: 'invalid_snapshot' };
     }
-    const place = db.prepare(source === 'wof'
-      ? 'SELECT id, name, placetype, lifecycle, hierarchies, lat, lon, coordinate_kind, geometry_source FROM place LIMIT 1'
-      : 'SELECT id, name, code, parents FROM place LIMIT 1').get();
+    const place = db
+      .prepare(
+        source === 'wof'
+          ? 'SELECT id, name, placetype, lifecycle, hierarchies, lat, lon, coordinate_kind, geometry_source FROM place LIMIT 1'
+          : 'SELECT id, name, code, parents FROM place LIMIT 1',
+      )
+      .get();
     const alias = db.prepare('SELECT folded, exact, place_id FROM alias LIMIT 1').get();
     if (!place || !alias) return { ready: false, reason: 'empty_index' };
     // Require geometry only when explicitly requested. A name-only run can
     // reuse a DB with boundaries rather than downloading a smaller replacement.
     if (source === 'wof' && includeBoundaries) {
       try {
-        const boundary = db.prepare('SELECT place_id, min_lon, min_lat, max_lon, max_lat, geometry FROM boundary LIMIT 1').get();
+        const boundary = db
+          .prepare(
+            'SELECT place_id, min_lon, min_lat, max_lon, max_lat, geometry FROM boundary LIMIT 1',
+          )
+          .get();
         if (!boundary) return { ready: false, reason: 'boundary_index_unavailable' };
       } catch {
         return { ready: false, reason: 'boundary_index_unavailable' };
@@ -71,8 +87,15 @@ async function runImporter(source, output, { includeBoundaries, zip, localSource
 }
 
 export async function initializeData({
-  source, output, mode = 'observe', includeBoundaries = true, force = false,
-  zip, localSource, importData = runImporter, log = console.log,
+  source,
+  output,
+  mode = 'observe',
+  includeBoundaries = true,
+  force = false,
+  zip,
+  localSource,
+  importData = runImporter,
+  log = console.log,
 }) {
   const config = configFor(source);
   if (!['observe', 'off'].includes(mode)) throw new Error(config.mode + ' must be observe or off');
@@ -129,20 +152,28 @@ async function main() {
     },
   });
   if (values.help) {
-    console.log('node scripts/init-data.mjs <geonames|wof> [--force] [--zip VN.zip | --source /path/to/wof] [--output path]');
+    console.log(
+      'node scripts/init-data.mjs <geonames|wof> [--force] [--zip VN.zip | --source /path/to/wof] [--output path]',
+    );
     return;
   }
   if (positionals.length !== 1) throw new Error('Specify geonames or wof (use --help)');
-  const source = positionals[0], config = configFor(source);
+  const source = positionals[0],
+    config = configFor(source);
   await initializeData({
-    source, output: values.output, mode: process.env[config.mode] ?? 'observe',
-    includeBoundaries: source === 'wof' ? boundarySetting(process.env.WOF_INCLUDE_BOUNDARIES) : false,
-    force: values.force ?? false, zip: values.zip, localSource: values.source,
+    source,
+    output: values.output,
+    mode: process.env[config.mode] ?? 'observe',
+    includeBoundaries:
+      source === 'wof' ? boundarySetting(process.env.WOF_INCLUDE_BOUNDARIES) : false,
+    force: values.force ?? false,
+    zip: values.zip,
+    localSource: values.source,
   });
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  main().catch(error => {
+  main().catch((error) => {
     console.error(error.message);
     process.exitCode = 1;
   });

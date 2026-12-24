@@ -20,7 +20,10 @@ function testObserver(t) {
     INSERT INTO alias VALUES ('tan phu','tân phú',1), ('tan phu','tân phú',2);`);
   db.close();
   const observer = createObserver(path);
-  t.after(() => { observer.close(); rmSync(dir, { recursive: true }); });
+  t.after(() => {
+    observer.close();
+    rmSync(dir, { recursive: true });
+  });
   return observer;
 }
 
@@ -47,8 +50,10 @@ test('observations leave all Nominatim request and result fields unchanged', asy
   ]) {
     const { geonames, ...actual } = await geocode(address, provider, observer);
     assert.equal(geonames.status, expected);
-    assert.deepEqual({ ...actual, addressParser: { ...actual.addressParser, durationMs: 0 } },
-      { ...baseline, addressParser: { ...baseline.addressParser, durationMs: 0 } });
+    assert.deepEqual(
+      { ...actual, addressParser: { ...actual.addressParser, durationMs: 0 } },
+      { ...baseline, addressParser: { ...baseline.addressParser, durationMs: 0 } },
+    );
   }
 });
 
@@ -70,9 +75,14 @@ test('skips a street or house term and reconciles HCMC parent labels', (t) => {
     INSERT INTO alias VALUES ('phu nhuan','phú nhuận',1), ('phu nhuan','phú nhuận',2);`);
   db.close();
   const observer = createObserver(path);
-  t.after(() => { observer.close(); rmSync(dir, { recursive: true }); });
-  const result = observer.observe({ ...queryPlan('53/5a Đường Nhiêu Tứ, Phú Nhuận, Hồ Chí Minh'),
-    parsed: { detailIndexes: [0] } });
+  t.after(() => {
+    observer.close();
+    rmSync(dir, { recursive: true });
+  });
+  const result = observer.observe({
+    ...queryPlan('53/5a Đường Nhiêu Tứ, Phú Nhuận, Hồ Chí Minh'),
+    parsed: { detailIndexes: [0] },
+  });
   assert.equal(result.term, 'Phú Nhuận');
   assert.equal(result.candidates[0].id, 2);
 });

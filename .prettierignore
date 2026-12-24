@@ -1,0 +1,3 @@
+# Hand-aligned documentation and sample data. Files in .gitignore are skipped as well.
+*.md
+examples/
