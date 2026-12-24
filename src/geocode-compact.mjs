@@ -1,3 +1,6 @@
+import { hasCoordinates } from './coordinates.mjs';
+import { withGoogleMapsUrl } from './google-maps.mjs';
+
 // A presentation-only adapter for consumers that do not need candidate evidence.
 // Keep the full geocode result/cache unchanged and never choose a fallback here.
 function formatAdministrativeAddress(result, adminMode) {
@@ -36,14 +39,17 @@ function formatAdministrativeAddress(result, adminMode) {
   };
 }
 
-function hasCoordinates(candidate) {
-  return (
-    candidate &&
-    Number.isFinite(candidate.lat) &&
-    Math.abs(candidate.lat) <= 90 &&
-    Number.isFinite(candidate.lon) &&
-    Math.abs(candidate.lon) <= 180
-  );
+// Names where lat/lon came from. Only the geocoder supplies coordinates: GeoNames,
+// WOF and the GIS polygons are cross-checks and never replace them.
+function formatCoordinateSource(result, candidate) {
+  if (result.mode === 'fixture') return { provider: 'fixture', dataset: 'synthetic' };
+  if (result.mode !== 'nominatim') return null;
+  return {
+    provider: 'nominatim',
+    dataset: 'openstreetmap',
+    osmType: candidate.osmType ?? null,
+    osmId: candidate.osmId ?? null,
+  };
 }
 
 // Review is presentation only: prefer the scoring engine's top reference,
@@ -61,11 +67,16 @@ function formatReviewCandidate(result) {
     confidenceScore: Number.isFinite(score) ? score : null,
     matchLevel: candidate.matchLevel ?? null,
     coordinateKind: result.coordinateKind ?? null,
+    coordinateSource: formatCoordinateSource(result, candidate),
     routingEligible: false,
   };
 }
 
-export function compactGeocodeResponse(rawAddress, result, { adminMode = 'legacy' } = {}) {
+export function compactGeocodeResponse(
+  rawAddress,
+  result,
+  { adminMode = 'legacy', includeGoogleMapsUrl = false } = {},
+) {
   const scoring = result.selection;
   const suggested = result.suggested;
   const picked =
@@ -84,7 +95,8 @@ export function compactGeocodeResponse(rawAddress, result, { adminMode = 'legacy
     : result.status === 'unresolved'
       ? 'unresolved'
       : 'needs_review';
-  return {
+  const reviewCandidate = status === 'needs_review' ? formatReviewCandidate(result) : null;
+  const response = {
     rawAddress,
     normalizedAddress: result.normalizedAddress,
     ...formatAdministrativeAddress(result, adminMode),
@@ -93,8 +105,9 @@ export function compactGeocodeResponse(rawAddress, result, { adminMode = 'legacy
     confidenceScore: picked?.confidenceScore ?? null,
     matchLevel: picked?.matchLevel ?? null,
     coordinateKind: picked ? result.coordinateKind : null,
+    coordinateSource: picked ? formatCoordinateSource(result, picked) : null,
     status,
-    reviewCandidate: status === 'needs_review' ? formatReviewCandidate(result) : null,
+    reviewCandidate: includeGoogleMapsUrl ? withGoogleMapsUrl(reviewCandidate) : reviewCandidate,
     reason:
       scoring?.mode !== 'apply'
         ? 'confidence_scoring_disabled'
@@ -107,4 +120,5 @@ export function compactGeocodeResponse(rawAddress, result, { adminMode = 'legacy
               : (scoring.reason ?? result.reason),
     routingEligible: false,
   };
+  return includeGoogleMapsUrl ? withGoogleMapsUrl(response) : response;
 }

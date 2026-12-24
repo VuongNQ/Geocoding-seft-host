@@ -4,7 +4,7 @@ import { getAdministrativeMapping } from './admin-mapping.mjs';
 import { enrichPlan, discoverVariants, MAX_QUERY_VARIANTS } from './query-planner.mjs';
 import { candidateFrom, compareCandidates } from './candidate-validation.mjs';
 import { NominatimError } from './provider.mjs';
-import { scoreCandidate, chooseCandidate } from './confidence-scoring.mjs';
+import { scoreCandidate, chooseCandidate, compareScores } from './confidence-scoring.mjs';
 
 const adminPrefix = /^(thị xã|thị trấn|thành phố|tỉnh|huyện|quận|phường|xã)\s+/iu;
 const villagePrefix = /^(thôn|ấp|làng|khu phố|xóm|bản)\s+/iu;
@@ -267,19 +267,22 @@ export async function geocode(
 
   const localAddressPoints = options.localPoints?.lookup(address);
   const scoring = options.confidenceScoring ?? 'apply';
-  const results = [...candidates.values()]
+  // Selection and reverse checks use the evidence ranking, so a broad area with a high
+  // score cannot displace verified detail. The response lists candidates by score.
+  const ranked = [...candidates.values()]
     .map((c) =>
       scoring === 'apply'
         ? scoreCandidate(c, plan, provider.mode === 'fixture' ? null : localAddressPoints)
         : c,
     )
     .sort(compareCandidates);
-  const { suggested, selection } = chooseCandidate(results, {
+  const { suggested, selection } = chooseCandidate(ranked, {
     searchStatus,
     mode: scoring,
     minScore: options.confidenceMinScore,
     minMargin: options.confidenceMinMargin,
   });
+  const results = scoring === 'apply' ? ranked.toSorted(compareScores) : ranked;
   // The point-in-polygon and reverse evidence is observational. It cannot
   // upgrade a result or silently select a different candidate.
   if (
@@ -288,14 +291,14 @@ export async function geocode(
     typeof wofObserver.checkPoint === 'function' &&
     provider.mode !== 'fixture'
   ) {
-    whosonfirst.pointChecks = results.slice(0, 3).map((c) => ({
+    whosonfirst.pointChecks = ranked.slice(0, 3).map((c) => ({
       candidateRef: { osmType: c.osmType, osmId: c.osmId, lat: c.lat, lon: c.lon },
       ...wofObserver.checkPoint(whosonfirst, c.lat, c.lon),
     }));
   }
   const reverseValidation = await observeReverse(
     provider,
-    results[0],
+    ranked[0],
     plan,
     options.reverseMode,
     remaining(),

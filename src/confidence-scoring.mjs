@@ -77,6 +77,9 @@ export function scoreCandidate(candidate, plan, localPoints) {
   };
 }
 
+// Highest score first; a stable sort keeps the evidence ranking between equal scores.
+export const compareScores = (a, b) => b.confidenceScore - a.confidenceScore;
+
 export function chooseCandidate(
   results,
   { searchStatus = 'complete', mode = 'apply', minScore = 80, minMargin = 10 } = {},
@@ -89,7 +92,7 @@ export function chooseCandidate(
     return { suggested: searchStatus === 'complete' && pool.length === 1 ? pool[0] : null };
   // Compare evidence only within the strongest eligible precision class. The
   // best broad fallback is never a competing verified house or village.
-  const ranked = [...pool].sort((a, b) => b.confidenceScore - a.confidenceScore);
+  const ranked = [...pool].sort(compareScores);
   const samePoint = (a, b) =>
     a.lat === b.lat &&
     a.lon === b.lon &&

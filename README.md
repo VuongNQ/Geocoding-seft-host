@@ -561,6 +561,7 @@ Ví dụ response từ fixture (tọa độ giả lập, catalog hardcode legacy
   "confidenceScore": 89,
   "matchLevel": "village",
   "coordinateKind": "synthetic",
+  "coordinateSource": { "provider": "fixture", "dataset": "synthetic" },
   "status": "candidate",
   "reviewCandidate": null,
   "reason": "single_verified_candidate",
@@ -572,6 +573,7 @@ Ví dụ response từ fixture (tọa độ giả lập, catalog hardcode legacy
 - `normalizedAddress` là chuỗi đầu vào đã được chuẩn hóa theo pipeline trước khi đổi địa giới; giữ nguyên các chi tiết số nhà, hẻm, thôn/ấp/tổ.
 - `updatedAddress` thay duy nhất phần chuỗi hành chính đã có mapping xác định. Với `ADMIN_RESOLVER_MODE=apply`, `administrativeStatus=exact` là chuyển đổi xác định và `current` là đã ở hệ thống hiện hành; `legacy` là mapping hardcode trước đây. Nếu chuyển đổi mơ hồ, thiếu dữ liệu, tắt dịch vụ hoặc ở chế độ quan sát, `updatedAddress=null`; xem `administrativeStatus` (`ambiguous`, `unresolved`, `disabled`, `observed_exact` / `observed_current` / `observed_ambiguous` / `observed_unresolved`).
 - `lat`, `lon`, `confidenceScore`, `matchLevel` và `coordinateKind` chỉ lấy từ ứng viên `suggested` đã được Confidence Scoring chọn sau khi search hoàn tất. Không tự lấy `candidates[0]`, không dùng xác nhận thủ công như một kết quả scoring. Khi điểm hoặc chênh lệch không đủ, search còn partial, scoring tắt hoặc không có ứng viên, các trường này đều là `null`. `status` và `reason` cho biết vì sao cần duyệt hoặc không tìm thấy.
+- `coordinateSource` cho biết `lat`, `lon` bên cạnh nó lấy từ đâu; `null` khi không có tọa độ. Dữ liệu thật trả `{"provider":"nominatim","dataset":"openstreetmap","osmType":"way","osmId":123}`, trong đó `osmType`/`osmId` là đối tượng OSM đã cho tọa độ. Fixture trả `{"provider":"fixture","dataset":"synthetic"}`. GeoNames, WOF, polygon GIS và điểm nội bộ chỉ dùng để đối chiếu, không bao giờ là nguồn của `lat`, `lon`.
 - Khi `status=needs_review`, `reviewCandidate` hiển thị ứng viên để kiểm tra: ưu tiên `selection.top` do Confidence Scoring xếp hạng; nếu chưa có top hợp lệ (ví dụ scoring tắt), dùng ứng viên có tọa độ hợp lệ đầu tiên trong danh sách đã xếp hạng theo bằng chứng. Trường này không phải kết quả lựa chọn, không thay đổi trạng thái hay tự điền `lat/lon` chính thức. `reviewCandidate=null` khi không có ứng viên hợp lệ hoặc trạng thái là `candidate` / `unresolved`.
 - `routingEligible=false` được giữ để không tự động đưa tọa độ đại diện hoặc giả lập vào lộ trình. `candidate` là đề xuất, không đồng nghĩa địa chỉ đã được người vận hành xác minh. Kết quả cập nhật hành chính và kết quả chọn tọa độ độc lập: có thể xác định địa chỉ mới nhưng chưa chọn được tọa độ (hoặc ngược lại).
 - Không có biến môi trường mới. Khuyến nghị `ADMIN_RESOLVER_MODE=apply` và `CONFIDENCE_SCORING_MODE=apply`. Mọi ngưỡng scoring đều lấy từ cấu hình hiện tại. Lỗi request và lỗi upstream giữ nguyên HTTP status như API đầy đủ.
@@ -591,6 +593,7 @@ Ví dụ một phần response `needs_review` từ fixture (tọa độ đại d
     "confidenceScore": 67,
     "matchLevel": "area",
     "coordinateKind": "synthetic",
+    "coordinateSource": { "provider": "fixture", "dataset": "synthetic" },
     "routingEligible": false
   },
   "reason": "no_verified_detail",
@@ -606,6 +609,25 @@ jq '[.[] | select(.status == "needs_review") |
 ```
 
 Test riêng: `node --test src/geocode-compact.test.mjs`.
+
+### Link mở Google Maps — `includeGoogleMapsUrl`
+
+Thêm `"includeGoogleMapsUrl": true` vào body của `POST /api/geocode` hoặc `POST /api/geocode/compact` để nhận thêm `googleMapsUrl`. Mặc định là `false` và response không có trường này. Giá trị không phải boolean trả HTTP 400 `invalid_include_google_maps_url`.
+
+```bash
+curl -fsS http://127.0.0.1:3000/api/geocode/compact \
+  -H 'Content-Type: application/json' \
+  -d '{"address":"Lộc Giang, X. Ân Tường Đông, H. Hoài Ân, Bình Định","includeGoogleMapsUrl":true}'
+```
+
+```json
+{ "googleMapsUrl": "https://www.google.com/maps/search/?api=1&query=14.28%2C108.95" }
+```
+
+- API đầy đủ: có trong từng phần tử `candidates[]` và trong `suggested`.
+- API rút gọn: có ở cấp ngoài cùng (`null` khi `lat`, `lon` là `null`) và trong `reviewCandidate`.
+- Link theo [Maps URLs](https://developers.google.com/maps/documentation/urls/get-started), không cần API key. Service không gọi Google; link chỉ chứa tọa độ, không chứa địa chỉ. Google chỉ nhận tọa độ khi có người mở link.
+- Link ghim đúng tọa độ do Nominatim/OSM trả về, không phải kết quả geocoding của Google và không làm tăng độ chính xác.
 
 ## Chạy danh sách CSV
 
@@ -1053,7 +1075,8 @@ Chỉ tính các thành phần được yêu cầu; chuẩn hóa tổng điểm 
 - `candidates[].confidenceScore`: điểm 0–100; `confidenceBreakdown`: điểm từng thành phần.
 - `selection`: `top`, `runnerUp`, `margin`, `eligibleCount`, `comparisonScope`, `reason` và các ngưỡng.
 - Chỉ đề xuất nhóm ứng viên đã khớp chuỗi hành chính và chi tiết số nhà/đường hoặc địa danh thôn; không đề xuất đối tượng reviewOnly, khu vực, đường đơn thuần hay truy vấn chưa hoàn tất.
-- Xếp hạng theo cấp bằng chứng trước, điểm sau. Một thôn/ấp có đúng tên và địa bàn nhưng thiếu tổ/nhóm có thể xếp trước vùng rộng, vẫn phải duyệt. Khi nhiều ứng viên đủ điều kiện, so sánh trong nhóm chính xác nhất (số nhà trước thôn), bỏ trùng ứng viên tại cùng điểm. Không chọn nếu điểm thấp hơn ngưỡng hoặc chênh lệch nhỏ hơn ngưỡng.
+- `candidates` trong response xếp theo `confidenceScore` từ cao xuống thấp; điểm bằng nhau thì theo cấp bằng chứng. Khi `CONFIDENCE_SCORING_MODE=off`, danh sách xếp theo cấp bằng chứng.
+- Việc chọn `suggested` và `selection.top` vẫn theo cấp bằng chứng trước, điểm sau, nên `selection.top` có thể khác `candidates[0]`. Một thôn/ấp có đúng tên và địa bàn nhưng thiếu tổ/nhóm có thể xếp trước vùng rộng, vẫn phải duyệt. Khi nhiều ứng viên đủ điều kiện, so sánh trong nhóm chính xác nhất (số nhà trước thôn), bỏ trùng ứng viên tại cùng điểm. Không chọn nếu điểm thấp hơn ngưỡng hoặc chênh lệch nhỏ hơn ngưỡng.
 - Ngưỡng 10 được chọn thận trọng; trong thử nghiệm đã có nguồn điểm nội bộ đáng tin cậy, có thể thử ngưỡng 5 và đo trên dữ liệu gán nhãn. Không giảm ngưỡng để ép tỷ lệ resolved.
 - Tất cả kết quả, kể cả `status=candidate`, vẫn có `routingEligible=false`. Không tạo thêm truy vấn Nominatim chỉ để chấm điểm. Cache response tự tách namespace theo chế độ/threshold mới.
 

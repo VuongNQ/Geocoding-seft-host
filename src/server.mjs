@@ -15,6 +15,7 @@ import { inputKey } from './address-key.mjs';
 import { createAddressConfirmations } from './address-confirmations.mjs';
 import { createApiKey } from './api-key.mjs';
 import { compactGeocodeResponse } from './geocode-compact.mjs';
+import { withGoogleMapsUrl } from './google-maps.mjs';
 import { readJson, send, sendBusy, sendFailure, setSecurityHeaders, shareFor } from './http.mjs';
 
 const config = readConfig();
@@ -73,7 +74,7 @@ const sourceName = config.provider === 'fixture' ? 'fixture' : 'nominatim';
 const namespace =
   sourceName === 'fixture' || config.osmVersion
     ? digest([
-        'drs-cache-v7',
+        'drs-cache-v8',
         vnPolygon.status(),
         sourceName,
         config.osmVersion,
@@ -272,20 +273,36 @@ function lookUp(address) {
   return dedup.run(key, () => execute(address, key));
 }
 
-async function handleGeocodeCompact({ response, address }) {
-  const result = await lookUp(address);
-  if (result === null) return sendBusy(response);
-  return send(response, 200, compactGeocodeResponse(address, result, { adminMode: config.admin }));
+// Links are added per request, so cached and deduplicated results stay link-free.
+function withMapOption(handle) {
+  return (context) => {
+    const { includeGoogleMapsUrl = false } = context.data;
+    if (typeof includeGoogleMapsUrl !== 'boolean') {
+      return send(context.response, 400, { error: 'invalid_include_google_maps_url' });
+    }
+    return handle({ ...context, includeGoogleMapsUrl });
+  };
 }
 
-async function handleGeocode({ request, response, address }) {
+async function handleGeocodeCompact({ response, address, includeGoogleMapsUrl }) {
+  const result = await lookUp(address);
+  if (result === null) return sendBusy(response);
+  return send(
+    response,
+    200,
+    compactGeocodeResponse(address, result, { adminMode: config.admin, includeGoogleMapsUrl }),
+  );
+}
+
+async function handleGeocode({ request, response, address, includeGoogleMapsUrl }) {
   const result = await lookUp(address);
   if (result === null) return sendBusy(response);
   // Receipts and confirmations are request-time metadata; never persist them
   // in the response cache or share them through the deduplicator.
   const candidates = result.candidates.map((candidate) => {
     const receipt = confirmations.issue(address, candidate);
-    return receipt ? { ...candidate, confirmationReceipt: receipt } : candidate;
+    const shown = includeGoogleMapsUrl ? withGoogleMapsUrl(candidate) : candidate;
+    return receipt ? { ...shown, confirmationReceipt: receipt } : shown;
   });
   const saved = confirmations.authorized(request.headers.authorization)
     ? confirmations.lookup(address)
@@ -293,13 +310,14 @@ async function handleGeocode({ request, response, address }) {
   return send(response, 200, {
     ...result,
     candidates,
+    ...(includeGoogleMapsUrl && { suggested: withGoogleMapsUrl(result.suggested) }),
     ...(saved?.status === 'found' && { confirmedAddress: saved.confirmedAddress }),
   });
 }
 
 const addressRoutes = new Map([
-  ['/api/geocode', { apiKey: true, handle: handleGeocode }],
-  ['/api/geocode/compact', { apiKey: true, handle: handleGeocodeCompact }],
+  ['/api/geocode', { apiKey: true, handle: withMapOption(handleGeocode) }],
+  ['/api/geocode/compact', { apiKey: true, handle: withMapOption(handleGeocodeCompact) }],
   ['/api/address/convert', { apiKey: true, handle: handleConvert }],
   ['/api/geocode/confirm', { apiKey: false, handle: withConfirmationToken(handleConfirm) }],
   ['/api/geocode/confirmed', { apiKey: false, handle: withConfirmationToken(handleConfirmed) }],
