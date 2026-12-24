@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { inputKey } from '../src/address-key.mjs';
 import { mode } from '../src/config.mjs';
+import { apiKeyHeader } from '../src/api-key.mjs';
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
 
@@ -62,7 +63,7 @@ function csvRow(values) {
 async function geocode(endpoint, address) {
   try {
     const response = await fetch(endpoint.replace(/\/+$/, '') + '/api/geocode', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      method: 'POST', headers: { 'Content-Type': 'application/json', ...apiKeyHeader() }, redirect: 'error',
       body: JSON.stringify({ address }), signal: AbortSignal.timeout(30_000),
     });
     if (!response.ok) return { status: 'error', reason: 'http_' + response.status };
