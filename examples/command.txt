@@ -18,3 +18,24 @@ tail -n +2 "$INPUT" | while IFS=, read -r id address; do
       '{id: $id} + .'
 
 done | jq -s '.' > "$OUTPUT"
+
+API_URL="http://127.0.0.1:3000"
+INPUT="examples/addresses-36.csv"
+OUTPUT="examples/geocoding-results.json"        
+
+tail -n +2 "$INPUT" | while IFS=, read -r id address; do
+  address=$(printf '%s' "$address" | tr -d '\r')
+  address="${address#\"}"
+  address="${address%\"}"
+
+  echo "Processing ID: $id" >&2
+
+  jq -n --arg address "$address" '{address: $address}' |
+    curl -sS --max-time 120 \
+      -X POST "$API_URL/api/geocode" \        
+      -H 'Content-Type: application/json' \
+      --data-binary @- |
+    jq -c --arg id "$id" \
+      '{id: $id} + .'
+
+done | jq -s '.' > "$OUTPUT"
