@@ -15,8 +15,17 @@ const mapping = {
   former: ['Phường 1', 'Quận Mẫu', 'Hồ Chí Minh'],
   current: ['Phường Mẫu', 'Thành phố Hồ Chí Minh'],
 };
-const selected = { lat: 10.1, lon: 106.1, confidenceScore: 94, matchLevel: 'address' };
+const selected = {
+  lat: 10.1,
+  lon: 106.1,
+  confidenceScore: 94,
+  matchLevel: 'address',
+  osmType: 'node',
+  osmId: 7,
+};
+const osmSource = { provider: 'nominatim', dataset: 'openstreetmap' };
 const full = {
+  mode: 'nominatim',
   normalizedAddress,
   administrativeMapping: mapping,
   administrativeConversion: { status: 'exact', mapping },
@@ -40,6 +49,7 @@ test('compact output keeps raw input, full detail, updated suffix, and only the 
     confidenceScore: 94,
     matchLevel: 'address',
     coordinateKind: 'osm_representative',
+    coordinateSource: { ...osmSource, osmType: 'node', osmId: 7 },
     status: 'candidate',
     reviewCandidate: null,
     reason: 'single_verified_candidate',
@@ -127,6 +137,8 @@ test('needs_review exposes the scoring top reference without selecting it', () =
     lon: 106.3,
     score: 78,
     matchLevel: 'street',
+    osmType: 'way',
+    osmId: 9,
   };
   const response = compactGeocodeResponse(raw, {
     ...full,
@@ -141,6 +153,7 @@ test('needs_review exposes the scoring top reference without selecting it', () =
     confidenceScore: 78,
     matchLevel: 'street',
     coordinateKind: 'osm_representative',
+    coordinateSource: { ...osmSource, osmType: 'way', osmId: 9 },
     routingEligible: false,
   });
   assert.equal(response.status, 'needs_review');
@@ -148,6 +161,20 @@ test('needs_review exposes the scoring top reference without selecting it', () =
   assert.equal(response.lon, null);
   assert.equal(response.confidenceScore, null);
   assert.equal(response.routingEligible, false);
+});
+
+test('Google Maps links appear only on request and only next to coordinates', () => {
+  const link = (lat, lon) => 'https://www.google.com/maps/search/?api=1&query=' + lat + '%2C' + lon;
+  const options = { includeGoogleMapsUrl: true };
+  assert.equal('googleMapsUrl' in compactGeocodeResponse(raw, full), false);
+  assert.equal(compactGeocodeResponse(raw, full, options).googleMapsUrl, link(10.1, 106.1));
+  const needsReview = { ...full, status: 'needs_review', suggested: null, selection: undefined };
+  const review = compactGeocodeResponse(raw, needsReview, options);
+  assert.equal(review.googleMapsUrl, null);
+  assert.equal(review.coordinateSource, null);
+  assert.equal(review.reviewCandidate.googleMapsUrl, link(10.2, 106.1));
+  const plain = compactGeocodeResponse(raw, needsReview);
+  assert.equal('googleMapsUrl' in plain.reviewCandidate, false);
 });
 
 test('review fallback respects existing ranking, missing scores and valid coordinates', () => {
@@ -256,11 +283,11 @@ test(
       child.once('exit', (code) => reject(new Error('demo exited ' + code + ': ' + stderr)));
     });
     const base = 'http://127.0.0.1:' + port;
-    const post = (path, address) =>
+    const post = (path, address, options) =>
       fetch(base + path, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ address }),
+        body: JSON.stringify({ address, ...options }),
       });
     const getHealth = async () => (await fetch(base + '/api/health')).json();
     while ((await getHealth()).cache.status !== 'ready')
@@ -289,6 +316,20 @@ test(
     const after = await getHealth();
     assert.equal(after.metrics.searchCalls, before.metrics.searchCalls);
     assert.equal(after.metrics.responseHits, before.metrics.responseHits + 1);
+    assert.deepEqual(compact.coordinateSource, { provider: 'fixture', dataset: 'synthetic' });
+    assert.equal('googleMapsUrl' in compact, false);
+    const linkOption = { includeGoogleMapsUrl: true };
+    const linked = await (await post('/api/geocode', address, linkOption)).json();
+    assert.equal(linked.cache.status, 'hit');
+    assert.match(linked.suggested.googleMapsUrl, /query=14\.28%2C108\.95$/);
+    assert.equal(linked.candidates[0].googleMapsUrl, linked.suggested.googleMapsUrl);
+    const compactLinked = await (await post('/api/geocode/compact', address, linkOption)).json();
+    assert.equal(compactLinked.googleMapsUrl, linked.suggested.googleMapsUrl);
+    const unlinked = await (await post('/api/geocode', address)).json();
+    assert.equal('googleMapsUrl' in unlinked.suggested, false);
+    assert.equal('googleMapsUrl' in unlinked.candidates[0], false);
+    for (const path of ['/api/geocode', '/api/geocode/compact'])
+      assert.equal((await post(path, address, { includeGoogleMapsUrl: 'true' })).status, 400);
     const current = await (
       await post('/api/geocode/compact', 'Lộc Giang, Xã Hoài Ân, Gia Lai')
     ).json();

@@ -131,3 +131,38 @@ test('runtime configuration validates modes and thresholds', () => {
     /Invalid ADDRESS_CONFIRMATION_MODE/,
   );
 });
+
+test('the response lists candidates by score without changing the evidence-based selection', async () => {
+  const address = { country_code: 'vn', ward: 'Phường Mẫu', state: 'Tỉnh Mẫu' };
+  const row = (osm_id, extra) => ({
+    lat: 10 + osm_id / 10,
+    lon: 106,
+    name: 'Mẫu',
+    display_name: 'Ứng viên ' + osm_id,
+    osm_type: 'way',
+    osm_id,
+    ...extra,
+  });
+  const provider = {
+    mode: 'fixture',
+    search: async () => [
+      // Same road, but nothing confirms the ward or province.
+      row(1, { addresstype: 'road', address: { country_code: 'vn', road: 'Đường Mẫu' } }),
+      row(2, { addresstype: 'ward', name: 'Phường Mẫu', address }),
+      row(3, { addresstype: 'road', address: { ...address, road: 'Đường Mẫu' } }),
+    ],
+  };
+  const result = await geocode('Đường Mẫu, Phường Mẫu, Tỉnh Mẫu', provider);
+  const ids = result.candidates.map((c) => c.osmId);
+  const scores = result.candidates.map((c) => c.confidenceScore);
+  assert.deepEqual(
+    scores,
+    scores.toSorted((a, b) => b - a),
+  );
+  assert.deepEqual(ids, [3, 2, 1]);
+  assert.deepEqual(
+    result.candidates.toSorted(compareCandidates).map((c) => c.osmId),
+    [3, 1, 2],
+  );
+  assert.equal(result.selection.top.osmId, 3);
+});
