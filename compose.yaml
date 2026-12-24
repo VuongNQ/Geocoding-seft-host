@@ -6,6 +6,8 @@ x-data-init: &data-init
   user: "${DATA_INIT_USER:-0:0}"
   init: true
   restart: "no"
+  security_opt:
+    - no-new-privileges:true
   volumes:
     - ./data:/app/data
 
@@ -81,6 +83,8 @@ services:
   # Geocode cache only. It holds addresses and has no password: do not publish its port.
   redis:
     image: "${REDIS_IMAGE:-redis:7-alpine}"
+    security_opt:
+      - no-new-privileges:true
     command:
       - redis-server
       - --maxmemory
@@ -99,6 +103,12 @@ services:
 
   demo:
     build: .
+    # Only the cache volume is writable.
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     environment:
       GEONAMES_MODE: "${GEONAMES_MODE:-observe}"
       GEONAMES_DB: /app/data/geonames.sqlite

@@ -3,7 +3,7 @@ WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev --no-audit --no-fund
+RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
 COPY src/geonames.mjs src/whosonfirst.mjs src/wof-boundary.mjs src/config.mjs src/address-key.mjs src/api-key.mjs ./src/
 COPY src/vn-polygon.mjs ./src/
 COPY scripts/import-vn-polygon.mjs ./scripts/

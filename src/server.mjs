@@ -15,11 +15,10 @@ import { inputKey } from './address-key.mjs';
 import { createAddressConfirmations } from './address-confirmations.mjs';
 import { createApiKey } from './api-key.mjs';
 import { compactGeocodeResponse } from './geocode-compact.mjs';
+import { readJson, send, sendBusy, sendFailure, setSecurityHeaders, shareFor } from './http.mjs';
 
 const config = readConfig();
 const apiKey = createApiKey(process.env.GEOCODE_API_KEY);
-// These have their own bearer token.
-const confirmationPaths = ['/api/geocode/confirm', '/api/geocode/confirmed'];
 const confirmations = createAddressConfirmations({
   mode: config.addressConfirmation,
   providerMode: config.provider,
@@ -52,13 +51,16 @@ const wofObserver = createWofObserver(
 );
 const vnPolygon = createVnPolygon({ mode: config.vnPolygon, path: process.env.VN_POLYGON_DB });
 const provider = createProvider({ mode: config.provider, baseUrl: process.env.NOMINATIM_URL });
+// /api/health needs no key, so repeated calls must not add load on Nominatim.
+const providerStatus = shareFor(1000, () => provider.status());
+// The boundary check never does more than the resolver it supports.
+function boundaryMode() {
+  if (['off', 'legacy'].includes(config.admin)) return 'off';
+  if (config.admin === 'observe' && config.boundary === 'apply') return 'observe';
+  return config.boundary;
+}
 const boundary = createAdminBoundary({
-  mode:
-    config.admin === 'off' || config.admin === 'legacy'
-      ? 'off'
-      : config.admin === 'observe' && config.boundary === 'apply'
-        ? 'observe'
-        : config.boundary,
+  mode: boundaryMode(),
   path: process.env.ADMIN_BOUNDARY_FILE,
 });
 const adminResolver = createAdminResolver({
@@ -109,17 +111,17 @@ const measured = {
     return provider.search(...args);
   },
 };
-if (provider.reverse)
+if (provider.reverse) {
   measured.reverse = async (...args) => {
     metrics.reverseCalls++;
     return provider.reverse(...args);
   };
+}
 const measuredParser = {
   ...parser,
   async parse(...args) {
     metrics.parserCalls++;
-    const parsed = await parser.parse(...args);
-    return parsed;
+    return parser.parse(...args);
   },
 };
 const cached = cachedProvider(measured, cache);
@@ -139,41 +141,6 @@ const assets = new Map(
   ),
 );
 
-function send(response, status, data) {
-  response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
-  response.end(JSON.stringify(data));
-}
-function sendBusy(response) {
-  response.setHeader('Retry-After', '2');
-  return send(response, 429, { error: 'busy' });
-}
-function sendFailure(response, error, extra = {}) {
-  if (error instanceof NominatimError)
-    return send(response, 503, {
-      ...extra,
-      error:
-        error.details.reason === 'geocoder_disabled' ? 'geocoder_disabled' : 'geocoder_unavailable',
-      ...error.details,
-    });
-  return send(response, 500, { ...extra, error: 'internal_error' });
-}
-async function readJson(request) {
-  let bytes = 0;
-  const chunks = [];
-  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
-    bytes += chunk.length;
-    if (bytes > 8192) {
-      request.resume();
-      return { error: 413 };
-    }
-    chunks.push(chunk);
-  }
-  try {
-    return { data: JSON.parse(Buffer.concat(chunks).toString('utf8')) };
-  } catch {
-    return { error: 400 };
-  }
-}
 function cacheable(result) {
   return (
     result.searchStatus === 'complete' &&
@@ -184,6 +151,7 @@ function cacheable(result) {
     result.administrativeConversion?.reason !== 'catalog_unavailable'
   );
 }
+
 async function execute(address, key) {
   const hit = await cache.get('response', key);
   if (hit) {
@@ -209,151 +177,174 @@ async function execute(address, key) {
   if (cacheable(result)) void cache.put('response', key, result, result.status !== 'candidate');
   return { ...result, cache: { status: config.cache === 'off' ? 'disabled' : 'miss' } };
 }
+
+async function handleHealth(response) {
+  const health = {
+    apiKeyRequired: apiKey.required,
+    mode: provider.mode,
+    addressParserMode: parser.mode,
+    reverseValidationMode: config.reverse,
+    wofPointCheckMode: config.wofPoint,
+    confidenceScoringMode: config.confidenceScoring,
+    confidenceMinScore: config.confidenceMinScore,
+    confidenceMinMargin: config.confidenceMinMargin,
+    addressConfirmation: confirmations.status(),
+    localAddressPoints: localPoints.status(),
+    adaptiveSearchMode: config.adaptiveSearch,
+    vnNormalizationMode: config.vnNormalization,
+    contextSearchMode: config.contextSearch,
+    ruralSearchMode: config.ruralSearch,
+    geonames: observer.status(),
+    whosonfirst: wofObserver.status(),
+    vnPolygon: vnPolygon.status(),
+    administrative: adminResolver.status(),
+    cache: cache.status(),
+    dedup: dedup.status(),
+    metrics,
+  };
+  if (provider.mode === 'off') {
+    return send(response, 200, {
+      ready: true,
+      ...health,
+      geocoderStatus: 'disabled',
+      reverseValidationStatus: config.reverse === 'off' ? 'disabled' : 'disabled_dependency',
+    });
+  }
+  try {
+    return send(response, 200, { ready: true, ...health, ...(await providerStatus()) });
+  } catch (error) {
+    return sendFailure(response, error, { ready: false, ...health });
+  }
+}
+
+// Wraps the operator endpoints, which have their own bearer token.
+function withConfirmationToken(handle) {
+  return (context) => {
+    const { request, response } = context;
+    if (confirmations.status().status !== 'ready') {
+      return send(response, 409, { error: 'confirmation_unavailable' });
+    }
+    if (!confirmations.authorized(request.headers.authorization)) {
+      return send(response, 401, { error: 'unauthorized' });
+    }
+    return handle(context);
+  };
+}
+
+function handleConfirm({ response, address, data }) {
+  const saved = confirmations.confirm(address, data.receipt);
+  return send(response, saved.status === 'saved' ? 200 : 400, saved);
+}
+
+function handleConfirmed({ response, address }) {
+  return send(response, 200, confirmations.lookup(address));
+}
+
+const isOptionalDate = (value) =>
+  value === undefined || (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value));
+
+function handleConvert({ response, address, data }) {
+  const { direction, sourceDate, targetDate, point } = data;
+  if (
+    ![undefined, 'auto', 'old_to_new', 'new_to_old'].includes(direction) ||
+    !isOptionalDate(sourceDate) ||
+    !isOptionalDate(targetDate)
+  ) {
+    return send(response, 400, { error: 'invalid_conversion_options' });
+  }
+  const { parts } = normalizeAddress(address, {
+    vnNormalization: config.vnNormalization,
+    ruralSearch: config.ruralSearch,
+  });
+  const result = adminResolver.convert(parts, { direction, sourceDate, targetDate, point });
+  const selected = result.selected ?? (result.status === 'exact' ? result.candidates[0] : null);
+  const convertedAddress = selected
+    ? [...parts.slice(0, -result.sourceChain.length), ...selected.chain].join(', ')
+    : null;
+  // Observe mode exposes the reference result but does not change geocode plans.
+  return send(response, 200, { address, ...result, convertedAddress });
+}
+
+// Resolves to null when the service is busy.
+function lookUp(address) {
+  metrics.requests++;
+  const key = inputKey(address);
+  return dedup.run(key, () => execute(address, key));
+}
+
+async function handleGeocodeCompact({ response, address }) {
+  const result = await lookUp(address);
+  if (result === null) return sendBusy(response);
+  return send(response, 200, compactGeocodeResponse(address, result, { adminMode: config.admin }));
+}
+
+async function handleGeocode({ request, response, address }) {
+  const result = await lookUp(address);
+  if (result === null) return sendBusy(response);
+  // Receipts and confirmations are request-time metadata; never persist them
+  // in the response cache or share them through the deduplicator.
+  const candidates = result.candidates.map((candidate) => {
+    const receipt = confirmations.issue(address, candidate);
+    return receipt ? { ...candidate, confirmationReceipt: receipt } : candidate;
+  });
+  const saved = confirmations.authorized(request.headers.authorization)
+    ? confirmations.lookup(address)
+    : null;
+  return send(response, 200, {
+    ...result,
+    candidates,
+    ...(saved?.status === 'found' && { confirmedAddress: saved.confirmedAddress }),
+  });
+}
+
+const addressRoutes = new Map([
+  ['/api/geocode', { apiKey: true, handle: handleGeocode }],
+  ['/api/geocode/compact', { apiKey: true, handle: handleGeocodeCompact }],
+  ['/api/address/convert', { apiKey: true, handle: handleConvert }],
+  ['/api/geocode/confirm', { apiKey: false, handle: withConfirmationToken(handleConfirm) }],
+  ['/api/geocode/confirmed', { apiKey: false, handle: withConfirmationToken(handleConfirmed) }],
+]);
+
+const isJson = (request) =>
+  request.headers['content-type']?.split(';')[0].trim().toLowerCase() === 'application/json';
+const isAddress = (value) =>
+  typeof value === 'string' && /[\p{L}\p{N}]/u.test(value) && value.length <= 500;
+
 // Bodies being read and requests joined to an identical one also count here.
 const maxRequests = config.maxConcurrent + config.maxQueued + 16;
 let active = 0;
-const server = createServer(async (request, response) => {
-  response.setHeader('Cache-Control', 'no-store');
-  response.setHeader('X-Content-Type-Options', 'nosniff');
-  response.setHeader(
-    'Content-Security-Policy',
-    "default-src 'self'; frame-ancestors 'none'; base-uri 'none'",
-  );
-  const path = request.url.split('?', 1)[0];
-  if (request.method === 'GET' && assets.has(path)) {
-    const asset = assets.get(path);
-    response.writeHead(200, { 'Content-Type': asset.type });
-    return response.end(asset.data);
-  }
-  if (request.method === 'GET' && path === '/api/health') {
-    const health = {
-      apiKeyRequired: apiKey.required,
-      mode: provider.mode,
-      addressParserMode: parser.mode,
-      reverseValidationMode: config.reverse,
-      wofPointCheckMode: config.wofPoint,
-      confidenceScoringMode: config.confidenceScoring,
-      confidenceMinScore: config.confidenceMinScore,
-      confidenceMinMargin: config.confidenceMinMargin,
-      addressConfirmation: confirmations.status(),
-      localAddressPoints: localPoints.status(),
-      adaptiveSearchMode: config.adaptiveSearch,
-      vnNormalizationMode: config.vnNormalization,
-      contextSearchMode: config.contextSearch,
-      ruralSearchMode: config.ruralSearch,
-      geonames: observer.status(),
-      whosonfirst: wofObserver.status(),
-      vnPolygon: vnPolygon.status(),
-      administrative: adminResolver.status(),
-      cache: cache.status(),
-      dedup: dedup.status(),
-      metrics,
-    };
-    if (provider.mode === 'off')
-      return send(response, 200, {
-        ready: true,
-        ...health,
-        geocoderStatus: 'disabled',
-        reverseValidationStatus: config.reverse === 'off' ? 'disabled' : 'disabled_dependency',
-      });
-    try {
-      return send(response, 200, { ready: true, ...health, ...(await provider.status()) });
-    } catch (error) {
-      return sendFailure(response, error, { ready: false, ...health });
-    }
-  }
-  if (
-    request.method !== 'POST' ||
-    ![
-      '/api/geocode',
-      '/api/geocode/compact',
-      '/api/address/convert',
-      '/api/geocode/confirm',
-      '/api/geocode/confirmed',
-    ].includes(path)
-  )
-    return send(response, 404, { error: 'not_found' });
-  if (!confirmationPaths.includes(path) && !apiKey.authorized(request.headers['x-api-key']))
+
+async function handleAddressRequest(request, response, route) {
+  if (route.apiKey && !apiKey.authorized(request.headers['x-api-key'])) {
     return send(response, 401, { error: 'invalid_api_key' });
-  if (request.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json')
-    return send(response, 415, { error: 'expected_json' });
+  }
+  if (!isJson(request)) return send(response, 415, { error: 'expected_json' });
   if (active >= maxRequests) return sendBusy(response);
   active++;
   try {
-    const { data, error } = await readJson(request);
-    if (error)
-      return send(response, error, { error: error === 413 ? 'request_too_large' : 'invalid_json' });
+    const { data, status, error } = await readJson(request);
+    if (error) return send(response, status, { error });
     const address = data?.address;
-    if (typeof address !== 'string' || !/[\p{L}\p{N}]/u.test(address) || address.length > 500)
-      return send(response, 400, { error: 'invalid_address' });
-    if (confirmationPaths.includes(path)) {
-      if (confirmations.status().status !== 'ready')
-        return send(response, 409, { error: 'confirmation_unavailable' });
-      if (!confirmations.authorized(request.headers.authorization))
-        return send(response, 401, { error: 'unauthorized' });
-      if (path === '/api/geocode/confirmed')
-        return send(response, 200, confirmations.lookup(address));
-      const saved = confirmations.confirm(address, data.receipt);
-      return send(response, saved.status === 'saved' ? 200 : 400, saved);
-    }
-    if (path === '/api/address/convert') {
-      if (
-        (data.direction !== undefined &&
-          !['auto', 'old_to_new', 'new_to_old'].includes(data.direction)) ||
-        [data.sourceDate, data.targetDate].some(
-          (v) => v !== undefined && (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)),
-        )
-      )
-        return send(response, 400, { error: 'invalid_conversion_options' });
-      const { parts } = normalizeAddress(address, {
-        vnNormalization: config.vnNormalization,
-        ruralSearch: config.ruralSearch,
-      });
-      const result = adminResolver.convert(parts, {
-        direction: data.direction,
-        sourceDate: data.sourceDate,
-        targetDate: data.targetDate,
-        point: data.point,
-      });
-      const selected = result.selected ?? (result.status === 'exact' ? result.candidates[0] : null);
-      const convertedAddress = selected
-        ? [...parts.slice(0, -result.sourceChain.length), ...selected.chain].join(', ')
-        : null;
-      // Observe mode exposes the reference result but does not change geocode plans.
-      return send(response, 200, { address, ...result, convertedAddress });
-    }
-    metrics.requests++;
-    const key = inputKey(address);
-    const result = await dedup.run(key, () => execute(address, key));
-    if (result === null) return sendBusy(response);
-    if (path === '/api/geocode/compact')
-      return send(
-        response,
-        200,
-        compactGeocodeResponse(address, result, { adminMode: config.admin }),
-      );
-    // Receipts and confirmations are request-time metadata; never persist them
-    // in the response cache or share them through the deduplicator.
-    const confirmationReady = confirmations.status().status === 'ready';
-    const reviewCandidates = confirmationReady
-      ? result.candidates.map((c) => {
-          const receipt = confirmations.issue(address, c);
-          return receipt ? { ...c, confirmationReceipt: receipt } : c;
-        })
-      : result.candidates;
-    const saved = confirmations.authorized(request.headers.authorization)
-      ? confirmations.lookup(address)
-      : null;
-    return send(response, 200, {
-      ...result,
-      candidates: reviewCandidates,
-      ...(saved?.status === 'found' && { confirmedAddress: saved.confirmedAddress }),
-    });
+    if (!isAddress(address)) return send(response, 400, { error: 'invalid_address' });
+    return await route.handle({ request, response, address, data });
   } catch (error) {
     return sendFailure(response, error);
   } finally {
     active--;
   }
+}
+
+const server = createServer((request, response) => {
+  setSecurityHeaders(response);
+  const path = request.url.split('?', 1)[0];
+  if (request.method === 'GET') {
+    const asset = assets.get(path);
+    if (asset) return response.writeHead(200, { 'Content-Type': asset.type }).end(asset.data);
+    if (path === '/api/health') return handleHealth(response);
+  }
+  const route = request.method === 'POST' && addressRoutes.get(path);
+  if (!route) return send(response, 404, { error: 'not_found' });
+  return handleAddressRequest(request, response, route);
 });
 server.requestTimeout = 15000;
 server.listen(Number(process.env.PORT ?? 3000), process.env.HOST ?? '127.0.0.1', () => {
