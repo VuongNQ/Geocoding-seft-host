@@ -5,6 +5,35 @@ import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { shareFor } from '../../src/modules/http/http.mjs';
 
+async function startApi(t, nominatim) {
+  const child = spawn(process.execPath, ['src/api.mjs'], {
+    cwd: new URL('../../', import.meta.url),
+    env: {
+      PATH: process.env.PATH,
+      PORT: '0',
+      GEOCODER_MODE: 'nominatim',
+      NOMINATIM_URL: 'http://127.0.0.1:' + nominatim.address().port,
+      GEONAMES_MODE: 'off',
+      WOF_MODE: 'off',
+      VN_POLYGON_MODE: 'off',
+    },
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  t.after(async () => {
+    if (child.exitCode !== null) return;
+    const exited = once(child, 'exit');
+    child.kill();
+    await exited;
+  });
+  const [line] = await Promise.race([
+    once(child.stdout.setEncoding('utf8'), 'data'),
+    once(child, 'exit').then(() => {
+      throw new Error('server exited');
+    }),
+  ]);
+  return 'http://127.0.0.1:' + line.match(/port (\d+)/)[1];
+}
+
 test('shareFor joins concurrent calls and reuses the outcome until it expires', async () => {
   let time = 0;
   let calls = 0;
@@ -59,32 +88,7 @@ test('HTTP server: security headers, bad requests and shared health checks', asy
   await once(nominatim, 'listening');
   t.after(() => nominatim.close());
 
-  const child = spawn(process.execPath, ['src/api.mjs'], {
-    cwd: new URL('../../', import.meta.url),
-    env: {
-      PATH: process.env.PATH,
-      PORT: '0',
-      GEOCODER_MODE: 'nominatim',
-      NOMINATIM_URL: 'http://127.0.0.1:' + nominatim.address().port,
-      GEONAMES_MODE: 'off',
-      WOF_MODE: 'off',
-      VN_POLYGON_MODE: 'off',
-    },
-    stdio: ['ignore', 'pipe', 'inherit'],
-  });
-  t.after(async () => {
-    if (child.exitCode !== null) return;
-    const exited = once(child, 'exit');
-    child.kill();
-    await exited;
-  });
-  const [line] = await Promise.race([
-    once(child.stdout.setEncoding('utf8'), 'data'),
-    once(child, 'exit').then(() => {
-      throw new Error('server exited');
-    }),
-  ]);
-  const base = 'http://127.0.0.1:' + line.match(/port (\d+)/)[1];
+  const base = await startApi(t, nominatim);
 
   for (const path of ['/', '/api/health', '/missing']) {
     const { headers } = await fetch(base + path);
@@ -119,4 +123,53 @@ test('HTTP server: security headers, bad requests and shared health checks', asy
   const checks = await Promise.all(Array.from({ length: 50 }, () => fetch(base + '/api/health')));
   assert.ok(checks.every((response) => response.status === 200));
   assert.ok(statusCalls <= 2, statusCalls + ' upstream calls for 50 health checks');
+});
+
+test('a client that disconnects stops its search and frees the slot', async (t) => {
+  let searches = 0;
+  let closed = 0;
+  const nominatim = createServer((request, response) => {
+    searches++;
+    response.on('close', () => closed++);
+  }).listen(0, '127.0.0.1');
+  await once(nominatim, 'listening');
+  t.after(() => nominatim.close());
+  const base = await startApi(t, nominatim);
+  const client = new AbortController();
+  const pending = fetch(base + '/api/geocode/compact', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ address: '1 đường Lê Lợi, Gia Lai' }),
+    signal: client.signal,
+  });
+  await once(nominatim, 'request');
+  client.abort();
+  await assert.rejects(pending, { name: 'AbortError' });
+  for (let i = 0; i < 100 && !closed; i++) await new Promise((r) => setTimeout(r, 10));
+  assert.equal(closed, 1, 'the upstream request is closed');
+  assert.equal(searches, 1, 'no further query is sent');
+});
+
+test('compact reports an interrupted search without candidates as 503, the full API keeps the evidence', async (t) => {
+  let searches = 0;
+  const nominatim = createServer((request, response) => {
+    response.statusCode = ++searches % 2 ? 200 : 500;
+    response.end('[]');
+  }).listen(0, '127.0.0.1');
+  await once(nominatim, 'listening');
+  t.after(() => nominatim.close());
+  const base = await startApi(t, nominatim);
+  const post = (path) =>
+    fetch(base + path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ address: 'Lộc Giang, X. Ân Tường Đông, H. Hoài Ân, Bình Định' }),
+    });
+  const compact = await post('/api/geocode/compact');
+  assert.equal(compact.status, 503);
+  assert.equal(compact.headers.get('retry-after'), '2');
+  assert.deepEqual(await compact.json(), { error: 'search_incomplete', reason: 'upstream_http' });
+  const full = await post('/api/geocode');
+  assert.equal(full.status, 200);
+  assert.equal((await full.json()).searchStatus, 'partial');
 });

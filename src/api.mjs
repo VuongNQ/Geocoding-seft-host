@@ -9,10 +9,12 @@ import {
   withGoogleMapsUrl,
 } from './modules/geocoding/index.mjs';
 import {
+  disconnectSignal,
   readJson,
   send,
   sendBusy,
   sendFailure,
+  sendIncomplete,
   setSecurityHeaders,
   shareFor,
 } from './modules/http/index.mjs';
@@ -155,9 +157,13 @@ function withMapOption(handle) {
   };
 }
 
-async function handleGeocodeCompact({ response, address, includeGoogleMapsUrl }) {
-  const result = await lookUp(address);
+async function handleGeocodeCompact({ response, address, signal, includeGoogleMapsUrl }) {
+  const result = await lookUp(address, signal);
   if (result === null) return sendBusy(response);
+  // Without this, a caller would record a failed search as an address that does not exist.
+  if (result.searchStatus !== 'complete' && result.status === 'unresolved') {
+    return sendIncomplete(response, result.searchStopReason);
+  }
   return send(
     response,
     200,
@@ -165,8 +171,8 @@ async function handleGeocodeCompact({ response, address, includeGoogleMapsUrl })
   );
 }
 
-async function handleGeocode({ request, response, address, includeGoogleMapsUrl }) {
-  const result = await lookUp(address);
+async function handleGeocode({ request, response, address, signal, includeGoogleMapsUrl }) {
+  const result = await lookUp(address, signal);
   if (result === null) return sendBusy(response);
   // Receipts and confirmations are request-time metadata; never persist them
   // in the response cache or share them through the deduplicator.
@@ -210,20 +216,29 @@ async function handleAddressRequest(request, response, route) {
   if (!isJson(request)) return send(response, 415, { error: 'expected_json' });
   if (active >= maxRequests) return sendBusy(response);
   active++;
+  const signal = disconnectSignal(response);
   try {
     const { data, status, error } = await readJson(request);
     if (error) return send(response, status, { error });
     const address = data?.address;
     if (!isAddress(address)) return send(response, 400, { error: 'invalid_address' });
-    return await route.handle({ request, response, address, data });
+    return await route.handle({ request, response, address, data, signal });
   } catch (error) {
+    if (signal.aborted) return;
     return sendFailure(response, error);
   } finally {
     active--;
   }
 }
 
-const server = createServer((request, response) => {
+// Node applies the longer of the two timeouts to the body, whichever name it has,
+// so headersTimeout (60 s by default) must stay below requestTimeout.
+const timeouts = {
+  headersTimeout: 10_000,
+  requestTimeout: 15_000,
+  connectionsCheckingInterval: 5000,
+};
+const server = createServer(timeouts, (request, response) => {
   setSecurityHeaders(response);
   const path = request.url.split('?', 1)[0];
   if (request.method === 'GET') {
@@ -235,7 +250,6 @@ const server = createServer((request, response) => {
   if (!route) return send(response, 404, { error: 'not_found' });
   return handleAddressRequest(request, response, route);
 });
-server.requestTimeout = 15000;
 server.listen(Number(process.env.PORT ?? 3000), process.env.HOST ?? '127.0.0.1', () => {
   console.log('DRS geocoding (' + provider.mode + ') listening on port ' + server.address().port);
 });

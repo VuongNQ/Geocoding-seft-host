@@ -108,7 +108,7 @@ const isMatchingVillage = (c) =>
 const isMatchingAddress = (c) =>
   !c.reviewOnly && c.administrativeMatch === true && c.detailMatches && c.matchLevel === 'address';
 
-async function observeReverse(provider, candidate, plan, mode, remainingMs) {
+async function observeReverse(provider, candidate, plan, mode, remainingMs, signal) {
   if (mode !== 'observe') return { status: 'disabled' };
   if (provider.mode === 'fixture') return { status: 'synthetic' };
   if (!candidate) return { status: 'no_candidate' };
@@ -117,6 +117,7 @@ async function observeReverse(provider, candidate, plan, mode, remainingMs) {
     const raw = await provider.reverse(candidate.lat, candidate.lon, {
       zoom: 18,
       timeoutMs: Math.min(SEARCH_TIMEOUT_MS, remainingMs),
+      signal,
     });
     const evidence = raw && candidateFrom(raw, 'reverse', plan, { scope: 'address' });
     return {
@@ -189,6 +190,7 @@ export async function geocode(
   let searchStopReason = 'variants_exhausted';
 
   for (let i = 0; i < plan.variants.length && i < MAX_QUERY_VARIANTS; i++) {
+    options.signal?.throwIfAborted();
     const variant = plan.variants[i];
     const current = [...candidates.values()];
     // Finish all address-level attempts before suppressing coarse retries.
@@ -231,6 +233,7 @@ export async function geocode(
         viewbox: variant.viewbox,
         includeNames: contextSearch === 'apply',
         timeoutMs,
+        signal: options.signal,
       });
     } catch (error) {
       if (
@@ -307,6 +310,7 @@ export async function geocode(
     plan,
     options.reverseMode,
     remaining(),
+    options.signal,
   );
   const vnPolygon = options.vnPolygon?.observe(
     results,
