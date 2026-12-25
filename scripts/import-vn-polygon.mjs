@@ -147,8 +147,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       init: { type: 'boolean' },
     },
   });
-  const selected = mode(process.env, 'VN_POLYGON_MODE', ['off', 'observe'], 'observe');
-  const enabled = !values.init || selected === 'observe';
+  const selected = mode(process.env, 'VN_POLYGON_MODE', ['off', 'observe', 'apply'], 'apply');
+  const enabled = !values.init || selected !== 'off';
   importVnPolygon({
     output: values.output,
     zip: values.zip || process.env.VN_POLYGON_ZIP,

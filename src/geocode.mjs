@@ -4,6 +4,7 @@ import { getAdministrativeMapping } from './admin-mapping.mjs';
 import { enrichPlan, discoverVariants, MAX_QUERY_VARIANTS } from './query-planner.mjs';
 import { candidateFrom, compareCandidates } from './candidate-validation.mjs';
 import { NominatimError } from './provider.mjs';
+import { contradictsSuggestion } from './vn-polygon.mjs';
 import { scoreCandidate, chooseCandidate, compareScores } from './confidence-scoring.mjs';
 
 const adminPrefix = /^(thị xã|thị trấn|thành phố|tỉnh|huyện|quận|phường|xã)\s+/iu;
@@ -276,14 +277,14 @@ export async function geocode(
         : c,
     )
     .sort(compareCandidates);
-  const { suggested, selection } = chooseCandidate(ranked, {
+  const choice = chooseCandidate(ranked, {
     searchStatus,
     mode: scoring,
     minScore: options.confidenceMinScore,
     minMargin: options.confidenceMinMargin,
   });
   const results = scoring === 'apply' ? ranked.toSorted(compareScores) : ranked;
-  // The point-in-polygon and reverse evidence is observational. It cannot
+  // The WOF point-in-polygon and reverse evidence is observational. It cannot
   // upgrade a result or silently select a different candidate.
   if (
     options.wofPointMode !== 'off' &&
@@ -303,7 +304,19 @@ export async function geocode(
     options.reverseMode,
     remaining(),
   );
-  const vnPolygon = options.vnPolygon?.observe(results, conversion, suggested, provider.mode);
+  const vnPolygon = options.vnPolygon?.observe(
+    results,
+    conversion,
+    choice.suggested,
+    provider.mode,
+  );
+  // GIS can only withdraw a suggestion for review. It never picks another candidate.
+  const polygonMismatch = contradictsSuggestion(vnPolygon, results, choice.suggested);
+  const suggested = polygonMismatch ? null : choice.suggested;
+  const selection =
+    polygonMismatch && choice.selection
+      ? { ...choice.selection, reason: 'polygon_mismatch' }
+      : choice.selection;
 
   return {
     ...(vnPolygon && { vnPolygon }),
@@ -329,16 +342,18 @@ export async function geocode(
     reason:
       searchStatus === 'partial'
         ? 'search_incomplete'
-        : suggested
-          ? suggested.matchLevel === 'address'
-            ? 'administrative_chain_and_address_match'
-            : 'administrative_chain_and_village_match'
-          : results.length
-            ? selection?.reason === 'ambiguous_score_margin' ||
-              selection?.reason === 'below_min_score'
-              ? selection.reason
-              : 'verify_candidate'
-            : 'no_candidate',
+        : polygonMismatch
+          ? 'polygon_mismatch'
+          : suggested
+            ? suggested.matchLevel === 'address'
+              ? 'administrative_chain_and_address_match'
+              : 'administrative_chain_and_village_match'
+            : results.length
+              ? selection?.reason === 'ambiguous_score_margin' ||
+                selection?.reason === 'below_min_score'
+                ? selection.reason
+                : 'verify_candidate'
+              : 'no_candidate',
     coordinateKind: provider.mode === 'fixture' ? 'synthetic' : 'osm_representative',
     routingEligible: false,
     suggested,

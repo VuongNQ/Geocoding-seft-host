@@ -69,7 +69,7 @@ services:
     entrypoint: ["node", "scripts/import-vn-polygon.mjs"]
     command: ["--init"]
     environment:
-      VN_POLYGON_MODE: "${VN_POLYGON_MODE:-observe}"
+      VN_POLYGON_MODE: "${VN_POLYGON_MODE:-apply}"
       VN_POLYGON_ZIP: "${VN_POLYGON_ZIP:-}"
 
   admin-init:
@@ -115,7 +115,7 @@ services:
       REVERSE_VALIDATION_MODE: "${REVERSE_VALIDATION_MODE:-off}"
       WOF_MODE: "${WOF_MODE:-observe}"
       WOF_DB: /app/data/whosonfirst.sqlite
-      VN_POLYGON_MODE: "${VN_POLYGON_MODE:-observe}"
+      VN_POLYGON_MODE: "${VN_POLYGON_MODE:-apply}"
       VN_POLYGON_DB: /app/data/vn-boundaries.sqlite
       GEOCODER_MODE: "${GEOCODER_MODE:-nominatim}"
       WOF_POINT_CHECK_MODE: "${WOF_POINT_CHECK_MODE:-observe}"

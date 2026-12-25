@@ -153,7 +153,7 @@ GEOCODE_CACHE_MODE=off
 | `GEONAMES_MODE=observe` | Đối chiếu GeoNames, không lọc cứng ứng viên |
 | `WOF_MODE=observe` | Đối chiếu địa danh WOF, không lọc cứng |
 | `WOF_INCLUDE_BOUNDARIES=true` | Tự tạo/nâng cấp index WOF có ranh giới; false chỉ yêu cầu index tên |
-| `VN_POLYGON_MODE=observe` | Đối chiếu tọa độ với polygon Việt Nam. Dùng Admin Resolver ở chế độ observe hoặc apply để so sánh mã xã |
+| `VN_POLYGON_MODE=observe` | Đối chiếu tọa độ với polygon Việt Nam, không đổi kết quả. Dùng Admin Resolver ở chế độ observe hoặc apply để so sánh mã xã. Mặc định là `apply`, xem [đối chiếu polygon](#đối-chiếu-polygon-việt-nam) |
 | `DATA_INIT_USER=0:0` | UID:GID chạy job import; mặc định root trong container để ghi bind mount mới |
 | `REVERSE_VALIDATION_MODE=off` | Mặc định tắt /reverse, bật `observe` khi cần đánh giá |
 | `UPDATE_MODE=none` | Import snapshot OSM, chưa cập nhật replication tự động |
@@ -572,7 +572,7 @@ Ví dụ response từ fixture (tọa độ giả lập, catalog hardcode legacy
 - `rawAddress` giữ đúng chuỗi của request, kể cả khi response cache hit hoặc request được dedup.
 - `normalizedAddress` là chuỗi đầu vào đã được chuẩn hóa theo pipeline trước khi đổi địa giới; giữ nguyên các chi tiết số nhà, hẻm, thôn/ấp/tổ.
 - `updatedAddress` thay duy nhất phần chuỗi hành chính đã có mapping xác định. Với `ADMIN_RESOLVER_MODE=apply`, `administrativeStatus=exact` là chuyển đổi xác định và `current` là đã ở hệ thống hiện hành; `legacy` là mapping hardcode trước đây. Nếu chuyển đổi mơ hồ, thiếu dữ liệu, tắt dịch vụ hoặc ở chế độ quan sát, `updatedAddress=null`; xem `administrativeStatus` (`ambiguous`, `unresolved`, `disabled`, `observed_exact` / `observed_current` / `observed_ambiguous` / `observed_unresolved`).
-- `lat`, `lon`, `confidenceScore`, `matchLevel` và `coordinateKind` chỉ lấy từ ứng viên `suggested` đã được Confidence Scoring chọn sau khi search hoàn tất. Không tự lấy `candidates[0]`, không dùng xác nhận thủ công như một kết quả scoring. Khi điểm hoặc chênh lệch không đủ, search còn partial, scoring tắt hoặc không có ứng viên, các trường này đều là `null`. `status` và `reason` cho biết vì sao cần duyệt hoặc không tìm thấy.
+- `lat`, `lon`, `confidenceScore`, `matchLevel` và `coordinateKind` chỉ lấy từ ứng viên `suggested` đã được Confidence Scoring chọn sau khi search hoàn tất. Không tự lấy `candidates[0]`, không dùng xác nhận thủ công như một kết quả scoring. Khi điểm hoặc chênh lệch không đủ, tọa độ nằm ngoài xã theo địa chỉ (`polygon_mismatch`), search còn partial, scoring tắt hoặc không có ứng viên, các trường này đều là `null`. `status` và `reason` cho biết vì sao cần duyệt hoặc không tìm thấy.
 - `coordinateSource` cho biết `lat`, `lon` bên cạnh nó lấy từ đâu; `null` khi không có tọa độ. Dữ liệu thật trả `{"provider":"nominatim","dataset":"openstreetmap","osmType":"way","osmId":123}`, trong đó `osmType`/`osmId` là đối tượng OSM đã cho tọa độ. Fixture trả `{"provider":"fixture","dataset":"synthetic"}`. GeoNames, WOF, polygon GIS và điểm nội bộ chỉ dùng để đối chiếu, không bao giờ là nguồn của `lat`, `lon`.
 - Khi `status=needs_review`, `reviewCandidate` hiển thị ứng viên để kiểm tra: ưu tiên `selection.top` do Confidence Scoring xếp hạng; nếu chưa có top hợp lệ (ví dụ scoring tắt), dùng ứng viên có tọa độ hợp lệ đầu tiên trong danh sách đã xếp hạng theo bằng chứng. Trường này không phải kết quả lựa chọn, không thay đổi trạng thái hay tự điền `lat/lon` chính thức. `reviewCandidate=null` khi không có ứng viên hợp lệ hoặc trạng thái là `candidate` / `unresolved`.
 - `routingEligible=false` được giữ để không tự động đưa tọa độ đại diện hoặc giả lập vào lộ trình. `candidate` là đề xuất, không đồng nghĩa địa chỉ đã được người vận hành xác minh. Kết quả cập nhật hành chính và kết quả chọn tọa độ độc lập: có thể xác định địa chỉ mới nhưng chưa chọn được tọa độ (hoặc ngược lại).
@@ -761,15 +761,21 @@ Chạy benchmark có nhãn bằng `npm run benchmark:parser`. Có thể truyền
 
 ## Đối chiếu polygon Việt Nam
 
-DRS dùng [Vietnamese Provinces Database GIS v5.2.0](https://github.com/thanglequoc/vietnamese-provinces-database/releases/tag/v5.2.0) ở chế độ `observe`. Nguồn này bổ sung cho WOF, GeoNames và Admin Resolver. Chỉ mục hiện hành có 34 tỉnh/thành và 3.321 đơn vị cấp xã. Mốc danh mục là 20/09/2026. Mốc này không xác nhận ngày đo thực địa của từng đường biên.
+DRS dùng [Vietnamese Provinces Database GIS v5.2.0](https://github.com/thanglequoc/vietnamese-provinces-database/releases/tag/v5.2.0) để kiểm tra tọa độ có nằm trong xã theo địa chỉ hay không. Nguồn này bổ sung cho WOF, GeoNames và Admin Resolver. Chỉ mục hiện hành có 34 tỉnh/thành và 3.321 đơn vị cấp xã. Mốc danh mục là 20/09/2026. Mốc này không xác nhận ngày đo thực địa của từng đường biên.
 
 ### Bật trên máy đang chạy
 
-Giữ nguyên mật khẩu, cấu hình Nominatim, parser, WOF và các volume. Docker mặc định bật `VN_POLYGON_MODE=observe`. Để so sánh mã cấp xã, dùng `ADMIN_RESOLVER_MODE=observe` hoặc giữ `apply` nếu đang dùng. Với `legacy` hoặc `off`, GIS vẫn tìm được vùng chứa điểm nhưng thiếu mã kỳ vọng để kết luận khớp. Để tắt riêng GIS, đặt `VN_POLYGON_MODE=off`.
+Giữ nguyên mật khẩu, cấu hình Nominatim, parser, WOF và các volume. Docker mặc định bật `VN_POLYGON_MODE=apply`. File `.env` đang có `VN_POLYGON_MODE=observe` vẫn giữ `observe`, cần tự đổi. Để so sánh mã cấp xã, dùng `ADMIN_RESOLVER_MODE=observe` hoặc giữ `apply` nếu đang dùng. Với `legacy` hoặc `off`, GIS vẫn tìm được vùng chứa điểm nhưng thiếu mã kỳ vọng để kết luận khớp. Để tắt riêng GIS, đặt `VN_POLYGON_MODE=off`.
+
+| Chế độ | Tác dụng |
+|---|---|
+| `off` | Không đối chiếu |
+| `observe` | Chỉ ghi `vnPolygon` vào response |
+| `apply` | Như `observe`, thêm: ứng viên đề xuất có trạng thái `mismatch` chuyển sang `needs_review` với `reason=polygon_mismatch`. Chỉ có tác dụng khi `ADMIN_RESOLVER_MODE=apply`; với chế độ khác, GIS chạy như `observe` và health báo `vnPolygon.mode=observe` |
 
 ```dotenv
-VN_POLYGON_MODE=observe
-ADMIN_RESOLVER_MODE=observe
+VN_POLYGON_MODE=apply
+ADMIN_RESOLVER_MODE=apply
 ```
 
 Khi Nominatim đang chạy, dùng các lệnh sau từ thư mục dự án. Chọn cùng Compose project với stack hiện có.
@@ -807,7 +813,7 @@ Kiểm tra `vnPolygon.status=ready`, `snapshot.provinces=34`, `snapshot.wards=33
 
 R-tree lọc theo khung bao, sau đó DRS kiểm tra từng polygon, kể cả vùng loại trừ bên trong. Không giới hạn tìm kiếm theo tỉnh kỳ vọng. Ví dụ điểm thử `lat=22.520, lon=103.937` thuộc cả `02647`, `02683`, `02746` trên bản v5.2.0 ([issue #203](https://github.com/thanglequoc/vietnamese-provinces-database/issues/203)). Hệ thống giữ cả ba kết quả. Một hình học hợp lệ vẫn có thể chồng lấn hình học khác.
 
-Lớp quan sát này không đổi truy vấn, điểm tin cậy, ứng viên đề xuất hay `routingEligible`. Khớp địa bàn chưa xác minh số nhà hoặc sai số ≤ 500 m. Bộ hiện hành không thay thế polygon lịch sử hay `ADMIN_BOUNDARY_FILE` đã kiểm định cho `/api/address/convert`. Không dùng tọa độ do geocoder vừa sinh để tự chọn xã khi chia tách.
+Ở chế độ `apply`, chỉ `mismatch` mới rút đề xuất. `ambiguous`, `boundary`, `inconsistent`, `no_coverage`, `no_context` và lỗi dữ liệu không đổi kết quả. GIS không chọn ứng viên khác thay thế, không đổi truy vấn, điểm tin cậy, thứ tự `candidates` hay `routingEligible`; ứng viên bị rút vẫn nằm ở `selection.top` và `reviewCandidate`. Điểm gần ranh giới có thể bị báo lệch do sai số của OSM hoặc polygon, nên cần người duyệt. Khớp địa bàn chưa xác minh số nhà hoặc sai số ≤ 500 m. Bộ hiện hành không thay thế polygon lịch sử hay `ADMIN_BOUNDARY_FILE` đã kiểm định cho `/api/address/convert`. Không dùng tọa độ do geocoder vừa sinh để tự chọn xã khi chia tách.
 
 Nguồn hình học theo [tài liệu GIS](https://github.com/thanglequoc/vietnamese-provinces-database/blob/v5.2.0/docs/gis/README.md) là [bản đồ tra cứu của Nhà xuất bản Tài nguyên – Môi trường và Bản đồ Việt Nam](https://sapnhap.bando.com.vn/). Kiểm tra điều kiện tái sử dụng dữ liệu gốc trước khi triển khai thương mại. Mã nguồn kho dữ liệu có [giấy phép MIT](https://github.com/thanglequoc/vietnamese-provinces-database/blob/v5.2.0/LICENSE). Repo DRS không lưu ZIP hay SQLite.
 
@@ -898,7 +904,7 @@ Các biến dưới đây nằm trong `.env.example`. Tạo hoặc bổ sung và
 | `WOF_MODE` | observe | off / observe |
 | `WOF_INCLUDE_BOUNDARIES` | true | true / false, điều khiển import geometry WOF |
 | `WOF_POINT_CHECK_MODE` | observe | off / observe, điều khiển kiểm tra điểm với boundary WOF; cần WOF đang bật |
-| `VN_POLYGON_MODE` | observe | off / observe, kiểm tra polygon sau khi chọn ứng viên, độc lập với WOF |
+| `VN_POLYGON_MODE` | apply | off / observe / apply, kiểm tra polygon sau khi chọn ứng viên, độc lập với WOF; apply chuyển đề xuất lệch xã sang needs_review khi `ADMIN_RESOLVER_MODE=apply` |
 | `VN_POLYGON_ZIP` | trống | Đường dẫn ZIP gốc trong container khi chạy offline, ví dụ `/app/data/vn_provinces_wards_geojson.zip` |
 | `VN_POLYGON_DB` | `data/vn-boundaries.sqlite` | Đường dẫn đọc trên host. Compose đặt cố định `/app/data/vn-boundaries.sqlite` |
 | `REVERSE_VALIDATION_MODE` | off | off / observe, cần Nominatim để reverse thật |
