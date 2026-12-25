@@ -631,6 +631,44 @@ curl -fsS http://127.0.0.1:3000/api/geocode/compact \
 - Link theo [Maps URLs](https://developers.google.com/maps/documentation/urls/get-started), không cần API key. Service không gọi Google; link chỉ chứa tọa độ, không chứa địa chỉ. Google chỉ nhận tọa độ khi có người mở link.
 - Link ghim đúng tọa độ do Nominatim/OSM trả về, không phải kết quả geocoding của Google và không làm tăng độ chính xác.
 
+### Google Geocoding để đối chiếu (lab) — `/api/google/geocode`, `/api/google/reverse`
+
+Hai API này gọi [Geocoding API v4](https://developers.google.com/maps/documentation/geocoding/geocoding-v4-overview) của Google và trả kết quả riêng. Chúng không tham gia vào `POST /api/geocode`, không được cache, không chấm điểm và không so với polygon hay dữ liệu OSM. Mặc định tắt.
+
+**Khi bật, địa chỉ hoặc tọa độ trong request được gửi sang Google và lượt gọi có thể bị tính phí.**
+
+1. Trong Google Cloud, bật thanh toán và Geocoding API, tạo key chỉ dùng cho Geocoding API, đặt quota theo ngày.
+2. Đặt trong `.env` (không commit file này):
+
+   ```dotenv
+   GOOGLE_GEOCODING_MODE=on
+   GOOGLE_MAPS_API_KEY=key-cua-ban
+   GOOGLE_DAILY_LIMIT=500
+   ```
+
+3. Tạo lại demo: `docker compose up -d --build --no-deps demo`.
+
+```bash
+curl -sS http://127.0.0.1:3000/api/google/geocode \
+  -H 'Content-Type: application/json' \
+  -d '{"address":"53/5a Đường Nhiêu Tứ, Phú Nhuận, Hồ Chí Minh"}'
+
+curl -sS http://127.0.0.1:3000/api/google/reverse \
+  -H 'Content-Type: application/json' \
+  -d '{"lat":10.8,"lon":106.68}'
+```
+
+Nếu đã đặt `GEOCODE_API_KEY`, gửi thêm header `X-API-Key`. Mỗi phần tử `results[]` có `placeId`, `lat`, `lon`, `granularity`, `formattedAddress`, `types` và `addressComponents`. `results` rỗng nghĩa là Google không tìm thấy. `granularity` là mức chính xác Google tự công bố: `ROOFTOP`, `RANGE_INTERPOLATED`, `GEOMETRIC_CENTER` hoặc `APPROXIMATE`.
+
+| HTTP | `error` | Ý nghĩa |
+|---|---|---|
+| 400 | `invalid_address`, `invalid_coordinates` | Dữ liệu đầu vào sai; `lat`, `lon` phải là số |
+| 429 | `google_daily_limit` | Hết `GOOGLE_DAILY_LIMIT` của ngày (UTC). Bộ đếm nằm trong bộ nhớ và về 0 khi restart, nên vẫn cần quota trong Google Cloud |
+| 503 | `google_disabled` | Chưa bật `GOOGLE_GEOCODING_MODE` |
+| 503 | `google_unavailable` | Google lỗi; xem `reason`, `upstreamStatus`, `upstreamCode`, `upstreamReason` (ví dụ key sai hoặc chưa bật API) |
+
+Google giới hạn cách dùng kết quả: xem [điều khoản chung](https://cloud.google.com/maps-platform/terms), mục 3.2.3, và [điều khoản riêng của Geocoding API](https://cloud.google.com/maps-platform/terms/maps-service-terms). Nhìn chung chỉ được lưu tạm tọa độ tối đa 30 ngày và không dùng cùng bản đồ không phải của Google.
+
 ## Chạy danh sách CSV
 
 Chạy lệnh sau khi API đã sẵn sàng (Node.js 24 trở lên).
@@ -662,6 +700,7 @@ Demo có ba ánh xạ địa giới Bình Định cũ → Gia Lai theo Nghị qu
 | `src/modules/administrative/` | Chuyển đổi địa giới cũ và mới |
 | `src/modules/geodata/` | Đọc GeoNames, WOF, GIS Việt Nam, điểm địa chỉ cục bộ, hình học ranh giới |
 | `src/modules/geocoding/` | Lập truy vấn, gọi Nominatim, kiểm tra và chấm điểm ứng viên, dạng kết quả rút gọn |
+| `src/modules/google/` | Gọi Google Geocoding API để đối chiếu, tách khỏi luồng OSM |
 | `src/modules/cache/` | Cache Redis, gộp yêu cầu trùng và hàng đợi |
 | `src/modules/confirmations/` | Lưu lựa chọn của người vận hành |
 | `src/modules/auth/` | API key |

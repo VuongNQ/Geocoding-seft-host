@@ -53,6 +53,8 @@ export function readConfig(env = process.env) {
     maxConcurrent: positiveInt(env, 'GEOCODE_MAX_CONCURRENT', 4, 32),
     maxQueued: nonNegativeInt(env, 'GEOCODE_MAX_QUEUE', 16, 256),
     queueTimeoutMs: positiveInt(env, 'GEOCODE_QUEUE_TIMEOUT_MS', 5000, 30000),
+    google: mode(env, 'GOOGLE_GEOCODING_MODE', ['off', 'on'], 'off'),
+    googleDailyLimit: positiveInt(env, 'GOOGLE_DAILY_LIMIT', 500, 100000),
     osmVersion: env.GEOCODE_SOURCE_VERSION?.trim() || '',
   };
 }

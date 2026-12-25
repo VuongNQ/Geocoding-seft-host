@@ -1,4 +1,5 @@
 import { NominatimError } from '../geocoding/index.mjs';
+import { GoogleGeocodingError } from '../google/index.mjs';
 
 const MAX_BODY_BYTES = 8192;
 const SECURITY_HEADERS = {
@@ -31,7 +32,16 @@ export function sendIncomplete(response, reason) {
   send(response, 503, { error: 'search_incomplete', reason });
 }
 
+function sendGoogleFailure(response, { reason, ...details }) {
+  if (reason === 'google_disabled') return send(response, 503, { error: reason });
+  if (reason === 'daily_limit_reached') {
+    return send(response, 429, { error: 'google_daily_limit', ...details });
+  }
+  return send(response, 503, { error: 'google_unavailable', reason, ...details });
+}
+
 export function sendFailure(response, error, extra = {}) {
+  if (error instanceof GoogleGeocodingError) return sendGoogleFailure(response, error.details);
   if (!(error instanceof NominatimError)) {
     return send(response, 500, { ...extra, error: 'internal_error' });
   }

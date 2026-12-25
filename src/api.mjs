@@ -5,9 +5,11 @@ import { createAddressConfirmations } from './modules/confirmations/index.mjs';
 import {
   compactGeocodeResponse,
   createGeocodeService,
+  hasCoordinates,
   normalizeAddress,
   withGoogleMapsUrl,
 } from './modules/geocoding/index.mjs';
+import { createGoogleGeocoding } from './modules/google/index.mjs';
 import {
   disconnectSignal,
   readJson,
@@ -41,6 +43,12 @@ const {
   vnPolygon,
   wofObserver,
 } = createGeocodeService(config);
+const google = createGoogleGeocoding({
+  mode: config.google,
+  apiKey: process.env.GOOGLE_MAPS_API_KEY?.trim(),
+  dailyLimit: config.googleDailyLimit,
+  baseUrl: process.env.GOOGLE_GEOCODING_URL?.trim() || undefined,
+});
 // /api/health needs no key, so repeated calls must not add load on Nominatim.
 const providerStatus = shareFor(1000, () => provider.status());
 const assets = new Map(
@@ -81,6 +89,7 @@ async function handleHealth(response) {
     administrative: adminResolver.status(),
     cache: cache.status(),
     dedup: dedup.status(),
+    googleGeocoding: google.status(),
     metrics,
   };
   if (provider.mode === 'off') {
@@ -192,24 +201,40 @@ async function handleGeocode({ request, response, address, signal, includeGoogle
   });
 }
 
-const addressRoutes = new Map([
-  ['/api/geocode', { apiKey: true, handle: withMapOption(handleGeocode) }],
-  ['/api/geocode/compact', { apiKey: true, handle: withMapOption(handleGeocodeCompact) }],
-  ['/api/address/convert', { apiKey: true, handle: handleConvert }],
-  ['/api/geocode/confirm', { apiKey: false, handle: withConfirmationToken(handleConfirm) }],
-  ['/api/geocode/confirmed', { apiKey: false, handle: withConfirmationToken(handleConfirmed) }],
-]);
+async function handleGoogleGeocode({ response, address, signal }) {
+  const results = await google.geocode(address, { signal });
+  return send(response, 200, { provider: 'google', address, results });
+}
+
+async function handleGoogleReverse({ response, data, signal }) {
+  const { lat, lon } = data;
+  const results = await google.reverse(lat, lon, { signal });
+  return send(response, 200, { provider: 'google', lat, lon, results });
+}
 
 const isJson = (request) =>
   request.headers['content-type']?.split(';')[0].trim().toLowerCase() === 'application/json';
 const isAddress = (value) =>
   typeof value === 'string' && /[\p{L}\p{N}]/u.test(value) && value.length <= 500;
+const addressInput = (data) => (isAddress(data?.address) ? null : 'invalid_address');
+const pointInput = (data) => (hasCoordinates(data) ? null : 'invalid_coordinates');
+
+// validate returns an error code, and defaults to requiring an address.
+const postRoutes = new Map([
+  ['/api/geocode', { apiKey: true, handle: withMapOption(handleGeocode) }],
+  ['/api/geocode/compact', { apiKey: true, handle: withMapOption(handleGeocodeCompact) }],
+  ['/api/address/convert', { apiKey: true, handle: handleConvert }],
+  ['/api/geocode/confirm', { apiKey: false, handle: withConfirmationToken(handleConfirm) }],
+  ['/api/geocode/confirmed', { apiKey: false, handle: withConfirmationToken(handleConfirmed) }],
+  ['/api/google/geocode', { apiKey: true, handle: handleGoogleGeocode }],
+  ['/api/google/reverse', { apiKey: true, validate: pointInput, handle: handleGoogleReverse }],
+]);
 
 // Bodies being read and requests joined to an identical one also count here.
 const maxRequests = config.maxConcurrent + config.maxQueued + 16;
 let active = 0;
 
-async function handleAddressRequest(request, response, route) {
+async function handlePost(request, response, route) {
   if (route.apiKey && !apiKey.authorized(request.headers['x-api-key'])) {
     return send(response, 401, { error: 'invalid_api_key' });
   }
@@ -220,9 +245,9 @@ async function handleAddressRequest(request, response, route) {
   try {
     const { data, status, error } = await readJson(request);
     if (error) return send(response, status, { error });
-    const address = data?.address;
-    if (!isAddress(address)) return send(response, 400, { error: 'invalid_address' });
-    return await route.handle({ request, response, address, data, signal });
+    const invalid = (route.validate ?? addressInput)(data);
+    if (invalid) return send(response, 400, { error: invalid });
+    return await route.handle({ request, response, address: data.address, data, signal });
   } catch (error) {
     if (signal.aborted) return;
     return sendFailure(response, error);
@@ -246,9 +271,9 @@ const server = createServer(timeouts, (request, response) => {
     if (asset) return response.writeHead(200, { 'Content-Type': asset.type }).end(asset.data);
     if (path === '/api/health') return handleHealth(response);
   }
-  const route = request.method === 'POST' && addressRoutes.get(path);
+  const route = request.method === 'POST' && postRoutes.get(path);
   if (!route) return send(response, 404, { error: 'not_found' });
-  return handleAddressRequest(request, response, route);
+  return handlePost(request, response, route);
 });
 server.listen(Number(process.env.PORT ?? 3000), process.env.HOST ?? '127.0.0.1', () => {
   console.log('DRS geocoding (' + provider.mode + ') listening on port ' + server.address().port);
