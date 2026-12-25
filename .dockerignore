@@ -5,5 +5,4 @@ output
 **/*.osm.pbf
 node_modules
 **/.DS_Store
-**/*.test.mjs
-src/fake-redis.mjs
+test

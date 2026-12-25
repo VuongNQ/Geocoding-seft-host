@@ -4,9 +4,8 @@ import { dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
-import { mode } from '../src/config.mjs';
-import { GIS, GIS_DB, readSnapshot } from '../src/vn-polygon.mjs';
-import { prepareBoundary } from '../src/wof-boundary.mjs';
+import { mode } from '../src/modules/shared/index.mjs';
+import { GIS, GIS_DB, readSnapshot, prepareBoundary } from '../src/modules/geodata/index.mjs';
 
 const archiveUrl =
   'https://raw.githubusercontent.com/thanglequoc/vietnamese-provinces-database/' +

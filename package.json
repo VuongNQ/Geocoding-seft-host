@@ -7,8 +7,8 @@
     "node": ">=24"
   },
   "scripts": {
-    "start": "node src/server.mjs",
-    "test": "node --test",
+    "start": "node src/api.mjs",
+    "test": "node --test \"test/**/*.test.mjs\"",
     "sync:geonames": "node scripts/import-geonames.mjs",
     "batch": "node scripts/batch.mjs",
     "sync:admin": "node scripts/import-admin.mjs --force",

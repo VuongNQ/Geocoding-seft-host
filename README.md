@@ -608,7 +608,7 @@ jq '[.[] | select(.status == "needs_review") |
   {id, rawAddress, updatedAddress, reason, reviewCandidate}]' geocoding-results-compact.json
 ```
 
-Test riêng: `node --test src/geocode-compact.test.mjs`.
+Test riêng: `node --test test/geocoding/geocode-compact.test.mjs`.
 
 ### Link mở Google Maps — `includeGoogleMapsUrl`
 
@@ -650,6 +650,25 @@ CSV đầu vào là UTF-8 với các cột `id,address`. Kết quả ghi trạng
 | `unresolved` | Không có ứng viên hợp lệ; kiểm tra `searchStatus` để phân biệt hết truy vấn và tra cứu chưa hoàn tất |
 
 Demo có ba ánh xạ địa giới Bình Định cũ → Gia Lai theo Nghị quyết 1664 và một số chuỗi phường cũ Phú Nhuận theo Nghị quyết 1685 (xem mục nhận diện hẻm). Chưa có ánh xạ toàn quốc. `searchStatus: partial` không có `suggested` dù có ứng viên để xem. Khi gặp địa chỉ khác, API vẫn trả ứng viên từ Nominatim để người dùng xem. Tất cả kết quả mang `routingEligible: false`. Tọa độ OSM đại diện cho đối tượng tìm được, cần xác minh độc lập để dùng làm điểm dừng. Demo xử lý CSV tuần tự tại máy người chạy, chưa có lưu job, cache, quyền người duyệt hoặc bộ đo sai số trên pin thực địa. Chạy trong môi trường nội bộ với dữ liệu thử.
+
+## Cấu trúc thư mục
+
+| Đường dẫn | Nội dung |
+|---|---|
+| `src/api.mjs` | File API duy nhất ở ngoài module: khai báo route, xác thực, khởi động HTTP server |
+| `src/modules/address/` | Phân tích và chuẩn hóa địa chỉ Việt Nam, khóa địa chỉ |
+| `src/modules/administrative/` | Chuyển đổi địa giới cũ và mới |
+| `src/modules/geodata/` | Đọc GeoNames, WOF, GIS Việt Nam, điểm địa chỉ cục bộ, hình học ranh giới |
+| `src/modules/geocoding/` | Lập truy vấn, gọi Nominatim, kiểm tra và chấm điểm ứng viên, dạng kết quả rút gọn |
+| `src/modules/cache/` | Cache Redis, gộp yêu cầu trùng và hàng đợi |
+| `src/modules/confirmations/` | Lưu lựa chọn của người vận hành |
+| `src/modules/auth/` | API key |
+| `src/modules/http/` | Đọc request, gửi response, header bảo mật |
+| `src/modules/shared/` | Cấu hình và hàm dùng chung |
+| `scripts/` | Lệnh import dữ liệu, batch, benchmark |
+| `test/` | Toàn bộ test, chia thư mục theo module; `test/helpers/` chứa phần giả lập |
+
+Mỗi module chỉ công khai những gì có trong `index.mjs` của nó. `src/api.mjs`, các script và module khác import qua `index.mjs`, không import file bên trong. Riêng test được import trực tiếp file cần kiểm thử.
 
 ## Kiểm tra và tài liệu
 
@@ -1142,7 +1161,7 @@ Chạy kiểm thử:
 
 ```bash
 npm test
-# Hoặc trong image demo đang chạy:
-docker compose exec demo node --test src/confidence-scoring.test.mjs src/address-confirmations.test.mjs
+# Hoặc chỉ chạy một phần:
+node --test test/geocoding/confidence-scoring.test.mjs test/confirmations/address-confirmations.test.mjs
 ```
 

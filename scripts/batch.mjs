@@ -3,9 +3,9 @@ import { open, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { inputKey } from '../src/address-key.mjs';
-import { mode } from '../src/config.mjs';
-import { apiKeyHeader } from '../src/api-key.mjs';
+import { inputKey } from '../src/modules/address/index.mjs';
+import { mode } from '../src/modules/shared/index.mjs';
+import { apiKeyHeader } from '../src/modules/auth/index.mjs';
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
 
