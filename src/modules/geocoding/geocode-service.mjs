@@ -127,7 +127,7 @@ export function createGeocodeService(config, env = process.env) {
     );
   }
 
-  async function execute(address, key) {
+  async function execute(address, key, signal) {
     const hit = await cache.get('response', key);
     if (hit) {
       metrics.responseHits++;
@@ -148,16 +148,17 @@ export function createGeocodeService(config, env = process.env) {
       vnPolygon,
       confidenceMinScore: config.confidenceMinScore,
       confidenceMinMargin: config.confidenceMinMargin,
+      signal,
     });
     if (cacheable(result)) void cache.put('response', key, result, result.status !== 'candidate');
     return { ...result, cache: { status: config.cache === 'off' ? 'disabled' : 'miss' } };
   }
 
-  // Resolves to null when the service is busy.
-  function lookUp(address) {
+  // Resolves to null when the service is busy, rejects when signal aborts.
+  function lookUp(address, signal) {
     metrics.requests++;
     const key = inputKey(address);
-    return dedup.run(key, () => execute(address, key));
+    return dedup.run(key, (jobSignal) => execute(address, key, jobSignal), signal);
   }
 
   return {

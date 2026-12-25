@@ -1,1 +1,10 @@
-export { readJson, send, sendBusy, sendFailure, setSecurityHeaders, shareFor } from './http.mjs';
+export {
+  disconnectSignal,
+  readJson,
+  send,
+  sendBusy,
+  sendFailure,
+  sendIncomplete,
+  setSecurityHeaders,
+  shareFor,
+} from './http.mjs';

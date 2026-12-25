@@ -25,6 +25,12 @@ export function sendBusy(response) {
   send(response, 429, { error: 'busy' });
 }
 
+// The geocoder failed or ran out of time part-way and nothing was found so far.
+export function sendIncomplete(response, reason) {
+  response.setHeader('Retry-After', '2');
+  send(response, 503, { error: 'search_incomplete', reason });
+}
+
 export function sendFailure(response, error, extra = {}) {
   if (!(error instanceof NominatimError)) {
     return send(response, 500, { ...extra, error: 'internal_error' });
@@ -35,6 +41,15 @@ export function sendFailure(response, error, extra = {}) {
     error: disabled ? 'geocoder_disabled' : 'geocoder_unavailable',
     ...error.details,
   });
+}
+
+// Aborts when the client disconnects before the response is complete.
+export function disconnectSignal(response) {
+  const controller = new AbortController();
+  response.once('close', () => {
+    if (!response.writableFinished) controller.abort();
+  });
+  return controller.signal;
 }
 
 // Returns {data}, or {status, error} when the body cannot be used.

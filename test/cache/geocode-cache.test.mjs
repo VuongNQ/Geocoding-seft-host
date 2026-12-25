@@ -221,6 +221,54 @@ test('an expired wait is busy, never runs and frees its place', async () => {
   assert.equal(slots.status().active, 0);
   assert.equal(await slots.run('b', () => 'b'), 'b');
 });
+test('shared work is aborted only after its last caller leaves', async () => {
+  const slots = createDeduplicator(true, 1);
+  const first = new AbortController();
+  const second = new AbortController();
+  let work;
+  const execute = (signal) => {
+    work = signal;
+    return new Promise((resolve, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason));
+    });
+  };
+  const a = slots.run('a', execute, first.signal);
+  const b = slots.run('a', execute, second.signal);
+  await Promise.resolve();
+  first.abort();
+  await assert.rejects(a, { name: 'AbortError' });
+  assert.equal(work.aborted, false);
+  second.abort();
+  // A new caller must not join the work that was just aborted.
+  const c = slots.run('a', () => 'fresh');
+  await assert.rejects(b, { name: 'AbortError' });
+  assert.equal(work.aborted, true);
+  assert.equal(await c, null, 'the slot is only free once the work has stopped');
+  assert.equal(slots.status().active, 0);
+  assert.equal(await slots.run('a', () => 'fresh'), 'fresh');
+});
+test('a caller that leaves the queue frees its place and never runs', async () => {
+  const slots = createDeduplicator(true, 1, { maxQueued: 1, queueTimeoutMs: 5000 });
+  const first = deferred();
+  const client = new AbortController();
+  let ran = false;
+  const a = slots.run('a', () => first.promise);
+  const b = slots.run(
+    'b',
+    () => {
+      ran = true;
+    },
+    client.signal,
+  );
+  client.abort();
+  await assert.rejects(b, { name: 'AbortError' });
+  assert.equal(slots.status().queued, 0);
+  const c = slots.run('c', () => 'c');
+  first.release('a');
+  assert.deepEqual(await Promise.all([a, c]), ['a', 'c']);
+  assert.equal(ran, false);
+  assert.equal(slots.status().active, 0);
+});
 test('limits are validated, zero disables only the queue', () => {
   assert.equal(readConfig({}).maxConcurrent, 4);
   assert.equal(readConfig({ GEOCODE_MAX_QUEUE: '0' }).maxQueued, 0);

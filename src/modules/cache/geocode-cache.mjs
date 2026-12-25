@@ -139,52 +139,88 @@ export function createDeduplicator(
   const queue = [];
   let count = 0;
   let joined = 0;
-  function acquire() {
+  function acquire(signal) {
     if (count < maxActive) {
       count++;
       return true;
     }
     if (queue.length >= maxQueued) return false;
     return new Promise((resolve) => {
-      const waiter = { resolve };
-      waiter.timer = setTimeout(() => {
+      const leave = () => {
+        clearTimeout(waiter.timer);
+        signal.removeEventListener('abort', leave);
         queue.splice(queue.indexOf(waiter), 1);
         resolve(false);
-      }, queueTimeoutMs);
+      };
+      const waiter = {
+        timer: setTimeout(leave, queueTimeoutMs),
+        start: () => {
+          clearTimeout(waiter.timer);
+          signal.removeEventListener('abort', leave);
+          resolve(true);
+        },
+      };
+      signal.addEventListener('abort', leave, { once: true });
       queue.push(waiter);
     });
   }
   function release() {
     const next = queue.shift();
-    if (!next) {
-      count--;
-      return;
-    }
     // Hand the slot over directly, so that a new request cannot overtake it.
-    clearTimeout(next.timer);
-    next.resolve(true);
+    if (next) next.start();
+    else count--;
   }
-  async function runInSlot(execute) {
-    if (!(await acquire())) return null;
+  async function runInSlot(execute, signal) {
+    if (!(await acquire(signal))) return null;
     try {
-      return await execute();
+      return await execute(signal);
     } finally {
       release();
     }
   }
-  return {
-    async run(key, execute) {
-      if (!enabled) return runInSlot(execute);
-      if (pending.has(key)) {
-        joined++;
-        return pending.get(key);
-      }
-      const promise = runInSlot(execute);
-      pending.set(key, promise);
+  function forget(key, job) {
+    if (pending.get(key) === job) pending.delete(key);
+  }
+  function startJob(key, execute) {
+    const job = { callers: 0, controller: new AbortController() };
+    const finish = async () => {
       try {
-        return await promise;
+        return await runInSlot(execute, job.controller.signal);
       } finally {
-        pending.delete(key);
+        forget(key, job);
+      }
+    };
+    job.promise = finish();
+    // Nobody is listening any more when the last caller has left.
+    job.promise.catch(() => {});
+    if (enabled) pending.set(key, job);
+    return job;
+  }
+  return {
+    // A caller whose signal aborts leaves at once. The work itself is only
+    // aborted when no other caller waits for it.
+    async run(key, execute, signal) {
+      signal?.throwIfAborted();
+      let job = pending.get(key);
+      if (job) joined++;
+      else job = startJob(key, execute);
+      job.callers++;
+      if (!signal) return job.promise;
+      let leave;
+      const left = new Promise((resolve, reject) => {
+        leave = () => {
+          if (--job.callers === 0) {
+            forget(key, job);
+            job.controller.abort(signal.reason);
+          }
+          reject(signal.reason);
+        };
+        signal.addEventListener('abort', leave, { once: true });
+      });
+      try {
+        return await Promise.race([job.promise, left]);
+      } finally {
+        signal.removeEventListener('abort', leave);
       }
     },
     status: () => ({ enabled, active: count, queued: queue.length, maxActive, maxQueued, joined }),

@@ -157,10 +157,11 @@ export function createProvider({ mode = 'fixture', baseUrl }) {
   const base = new URL(baseUrl);
   if (!['http:', 'https:'].includes(base.protocol)) throw new Error('Invalid Nominatim URL');
 
-  async function get(path, parameters, timeoutMs) {
+  async function get(path, parameters, { timeoutMs, signal: callerSignal } = {}) {
     const url = new URL(path, base);
     url.search = new URLSearchParams(parameters);
-    const signal = AbortSignal.timeout(validateTimeout(timeoutMs));
+    const timeout = AbortSignal.timeout(validateTimeout(timeoutMs));
+    const signal = callerSignal ? AbortSignal.any([timeout, callerSignal]) : timeout;
     try {
       const response = await fetch(url, {
         headers: { Accept: 'application/json' },
@@ -172,7 +173,9 @@ export function createProvider({ mode = 'fixture', baseUrl }) {
       return await response.json();
     } catch (error) {
       if (error instanceof NominatimError) throw error;
-      if (signal.aborted) throw new NominatimError('upstream_timeout');
+      // The caller gave up: not an upstream failure.
+      callerSignal?.throwIfAborted();
+      if (timeout.aborted) throw new NominatimError('upstream_timeout');
       if (error instanceof SyntaxError) throw new NominatimError('invalid_response');
       throw new NominatimError('upstream_connection');
     }
@@ -181,12 +184,12 @@ export function createProvider({ mode = 'fixture', baseUrl }) {
   return {
     mode,
     async search(query, options = {}) {
-      const rows = await get('/search', searchParameters(query, options), options.timeoutMs);
+      const rows = await get('/search', searchParameters(query, options), options);
       if (!Array.isArray(rows)) throw new NominatimError('invalid_response');
       return rows.slice(0, 5);
     },
     async reverse(lat, lon, options = {}) {
-      const result = await get('/reverse', reverseParameters(lat, lon, options), options.timeoutMs);
+      const result = await get('/reverse', reverseParameters(lat, lon, options), options);
       if (
         !result ||
         typeof result !== 'object' ||
