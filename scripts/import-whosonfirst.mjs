@@ -7,9 +7,7 @@ import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
-import { key } from '../src/geonames.mjs';
-import { WOF_SOURCE } from '../src/whosonfirst.mjs';
-import { prepareBoundary } from '../src/wof-boundary.mjs';
+import { key, WOF_SOURCE, prepareBoundary } from '../src/modules/geodata/index.mjs';
 
 const exec = promisify(execFile);
 const dataRepo = WOF_SOURCE + '.git';

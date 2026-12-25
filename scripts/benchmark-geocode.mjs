@@ -1,5 +1,5 @@
-import { inputKey } from '../src/address-key.mjs';
-import { apiKeyHeader } from '../src/api-key.mjs';
+import { inputKey } from '../src/modules/address/index.mjs';
+import { apiKeyHeader } from '../src/modules/auth/index.mjs';
 import { readFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';

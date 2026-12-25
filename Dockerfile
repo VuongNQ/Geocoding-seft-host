@@ -12,4 +12,4 @@ RUN mkdir -p /app/cache && chown node:node /app/cache
 USER node
 ENV HOST=0.0.0.0
 EXPOSE 3000
-CMD ["node", "src/server.mjs"]
+CMD ["node", "src/api.mjs"]

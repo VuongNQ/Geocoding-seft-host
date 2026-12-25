@@ -1,0 +1,176 @@
+import { createAddressParser, inputKey } from '../address/index.mjs';
+import { createAdminBoundary, createAdminResolver } from '../administrative/index.mjs';
+import { cachedProvider, createCache, createDeduplicator } from '../cache/index.mjs';
+import {
+  createLocalAddressPoints,
+  createObserver,
+  createVnPolygon,
+  createWofObserver,
+} from '../geodata/index.mjs';
+import { digest } from '../shared/index.mjs';
+import { geocode } from './geocode.mjs';
+import { createProvider, NominatimError } from './provider.mjs';
+
+// Connects the data sources, the cache and the queue to the geocoder. HTTP stays in src/api.mjs.
+export function createGeocodeService(config, env = process.env) {
+  const localPoints = createLocalAddressPoints({
+    mode: config.localPoints,
+    path: env.LOCAL_ADDRESS_POINTS_FILE ?? 'data/address-points.jsonl',
+  });
+  const metrics = {
+    requests: 0,
+    executions: 0,
+    responseHits: 0,
+    searchCalls: 0,
+    reverseCalls: 0,
+    parserCalls: 0,
+  };
+  const parser = createAddressParser({
+    enhanced: config.vnNormalization === 'apply',
+    rural: config.ruralSearch === 'apply',
+  });
+  const observer = createObserver(
+    env.GEONAMES_DB ?? 'data/geonames.sqlite',
+    config.geonames !== 'off',
+  );
+  const wofObserver = createWofObserver(
+    env.WOF_DB ?? 'data/whosonfirst.sqlite',
+    config.wof !== 'off',
+  );
+  const provider = createProvider({ mode: config.provider, baseUrl: env.NOMINATIM_URL });
+  // The boundary check never does more than the resolver it supports.
+  function boundaryMode() {
+    if (['off', 'legacy'].includes(config.admin)) return 'off';
+    if (config.admin === 'observe' && config.boundary === 'apply') return 'observe';
+    return config.boundary;
+  }
+  const boundary = createAdminBoundary({
+    mode: boundaryMode(),
+    path: env.ADMIN_BOUNDARY_FILE,
+  });
+  const adminResolver = createAdminResolver({
+    mode: config.admin,
+    path: env.ADMIN_DB,
+    boundary,
+    enhanced: config.vnNormalization === 'apply',
+  });
+  // The expected ward comes from the resolver, so an observed one cannot change a result.
+  const vnPolygon = createVnPolygon({
+    mode: config.vnPolygon === 'apply' && config.admin !== 'apply' ? 'observe' : config.vnPolygon,
+    path: env.VN_POLYGON_DB,
+  });
+  const sourceName = config.provider === 'fixture' ? 'fixture' : 'nominatim';
+  const namespace =
+    sourceName === 'fixture' || config.osmVersion
+      ? digest([
+          'drs-cache-v8',
+          vnPolygon.status(),
+          sourceName,
+          config.osmVersion,
+          'vn-rules-v1',
+          config.reverse,
+          localPoints.status(),
+          config.confidenceScoring,
+          config.confidenceMinScore,
+          config.confidenceMinMargin,
+          config.wofPoint,
+          config.adaptiveSearch,
+          config.vnNormalization,
+          config.contextSearch,
+          config.ruralSearch,
+          observer.status(),
+          wofObserver.status(),
+          adminResolver.status(),
+        ])
+      : null;
+  const cache = createCache({
+    mode: config.cache,
+    url: config.redisUrl,
+    ttl: config.ttl,
+    negativeTtl: config.negativeTtl,
+    namespace,
+  });
+  const dedup = createDeduplicator(config.dedup === 'exact', config.maxConcurrent, {
+    maxQueued: config.maxQueued,
+    queueTimeoutMs: config.queueTimeoutMs,
+  });
+  const measured = {
+    ...provider,
+    async search(...args) {
+      metrics.searchCalls++;
+      return provider.search(...args);
+    },
+  };
+  if (provider.reverse) {
+    measured.reverse = async (...args) => {
+      metrics.reverseCalls++;
+      return provider.reverse(...args);
+    };
+  }
+  const measuredParser = {
+    ...parser,
+    async parse(...args) {
+      metrics.parserCalls++;
+      return parser.parse(...args);
+    },
+  };
+  const cached = cachedProvider(measured, cache);
+
+  function cacheable(result) {
+    return (
+      result.searchStatus === 'complete' &&
+      !(result.vnPolygon?.status === 'unavailable' && vnPolygon.status().status === 'ready') &&
+      result.geonames?.status !== 'unavailable' &&
+      result.whosonfirst?.status !== 'unavailable' &&
+      result.reverseValidation?.status !== 'unavailable' &&
+      result.administrativeConversion?.reason !== 'catalog_unavailable'
+    );
+  }
+
+  async function execute(address, key) {
+    const hit = await cache.get('response', key);
+    if (hit) {
+      metrics.responseHits++;
+      return { ...hit, cache: { status: 'hit' } };
+    }
+    if (provider.mode === 'off') throw new NominatimError('geocoder_disabled');
+    metrics.executions++;
+    const result = await geocode(address, cached, observer, measuredParser, wofObserver, {
+      reverseMode: config.reverse,
+      wofPointMode: config.wofPoint,
+      adminResolver,
+      localPoints,
+      adaptiveSearch: config.adaptiveSearch,
+      vnNormalization: config.vnNormalization,
+      contextSearch: config.contextSearch,
+      ruralSearch: config.ruralSearch,
+      confidenceScoring: config.confidenceScoring,
+      vnPolygon,
+      confidenceMinScore: config.confidenceMinScore,
+      confidenceMinMargin: config.confidenceMinMargin,
+    });
+    if (cacheable(result)) void cache.put('response', key, result, result.status !== 'candidate');
+    return { ...result, cache: { status: config.cache === 'off' ? 'disabled' : 'miss' } };
+  }
+
+  // Resolves to null when the service is busy.
+  function lookUp(address) {
+    metrics.requests++;
+    const key = inputKey(address);
+    return dedup.run(key, () => execute(address, key));
+  }
+
+  return {
+    adminResolver,
+    cache,
+    dedup,
+    localPoints,
+    lookUp,
+    metrics,
+    observer,
+    parser,
+    provider,
+    vnPolygon,
+    wofObserver,
+  };
+}
