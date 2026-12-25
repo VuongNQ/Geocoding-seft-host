@@ -145,11 +145,21 @@ export function observeCandidates(lookup, candidates, conversion, preferred) {
   return { expected, pointChecks, truncated: candidates.length > indexes.length };
 }
 
+// Only a definite mismatch counts. Overlaps, borders, missing coverage and an
+// unresolved expected ward say nothing about the candidate.
+export function contradictsSuggestion(observation, candidates, suggested) {
+  if (observation?.mode !== 'apply' || !suggested) return false;
+  const index = candidates.indexOf(suggested);
+  return observation.pointChecks.some(
+    (check) => check.candidateIndex === index && check.status === 'mismatch',
+  );
+}
+
 export function createVnPolygon({ mode = 'off', path = GIS_DB } = {}) {
   let db,
     lookup,
     snapshot = null;
-  if (mode === 'observe') {
+  if (mode !== 'off') {
     try {
       db = new DatabaseSync(path, { readOnly: true });
       snapshot = readSnapshot(db);

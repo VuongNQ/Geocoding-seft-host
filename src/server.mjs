@@ -50,7 +50,6 @@ const wofObserver = createWofObserver(
   process.env.WOF_DB ?? 'data/whosonfirst.sqlite',
   config.wof !== 'off',
 );
-const vnPolygon = createVnPolygon({ mode: config.vnPolygon, path: process.env.VN_POLYGON_DB });
 const provider = createProvider({ mode: config.provider, baseUrl: process.env.NOMINATIM_URL });
 // /api/health needs no key, so repeated calls must not add load on Nominatim.
 const providerStatus = shareFor(1000, () => provider.status());
@@ -69,6 +68,11 @@ const adminResolver = createAdminResolver({
   path: process.env.ADMIN_DB,
   boundary,
   enhanced: config.vnNormalization === 'apply',
+});
+// The expected ward comes from the resolver, so an observed one cannot change a result.
+const vnPolygon = createVnPolygon({
+  mode: config.vnPolygon === 'apply' && config.admin !== 'apply' ? 'observe' : config.vnPolygon,
+  path: process.env.VN_POLYGON_DB,
 });
 const sourceName = config.provider === 'fixture' ? 'fixture' : 'nominatim';
 const namespace =

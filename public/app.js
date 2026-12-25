@@ -389,6 +389,7 @@ function render(result, requestAddress) {
     score_margin_passed: 'Ứng viên tốt nhất có đủ chênh lệch điểm',
     ambiguous_score_margin: 'Các ứng viên còn cạnh tranh, cần xác nhận',
     below_min_score: 'Điểm chưa đạt ngưỡng',
+    polygon_mismatch: 'Tọa độ nằm ngoài xã theo địa chỉ, cần xác nhận',
     no_verified_detail: 'Chưa có chi tiết được xác minh',
     search_incomplete: 'Tra cứu chưa hoàn tất',
     no_candidate: 'Không có ứng viên',

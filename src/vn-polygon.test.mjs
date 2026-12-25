@@ -7,6 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { createVnPolygon, createPointLookup, observeCandidates, GIS } from './vn-polygon.mjs';
 import { readConfig } from './config.mjs';
 import { geocode } from './geocode.mjs';
+import { compactGeocodeResponse } from './geocode-compact.mjs';
 import { importVnPolygon, indexAreas } from '../scripts/import-vn-polygon.mjs';
 
 const ring = (x, y, w) => [
@@ -128,8 +129,8 @@ test('reject unsupported GIS features and missing or corrupt indexes without inv
       broken.close();
     }
   }
-  assert.equal(readConfig({}).vnPolygon, 'observe');
-  assert.throws(() => readConfig({ VN_POLYGON_MODE: 'apply' }), /VN_POLYGON_MODE/);
+  assert.equal(readConfig({}).vnPolygon, 'apply');
+  assert.throws(() => readConfig({ VN_POLYGON_MODE: 'yes' }), /VN_POLYGON_MODE/);
   const dir = await mkdtemp(join(tmpdir(), 'vn-gis-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const path = join(dir, 'index.sqlite'),
@@ -149,16 +150,16 @@ test('reject unsupported GIS features and missing or corrupt indexes without inv
   );
 });
 
-test('GIS evidence leaves selection, candidates, scores and queries unchanged', async (t) => {
-  const { lookup } = fixture(t);
+// One verified house, so only the GIS evidence can change the outcome.
+const houseAt = (lat, lon) => {
   const provider = {
     mode: 'nominatim',
     search: async () => [
       {
-        lat: 10.25,
-        lon: 106.25,
+        lat,
+        lon,
         name: '12',
-        display_name: '12, Đường Mẫu, Phường A, Hà Nội',
+        display_name: '12, Đường Mẫu, Phường Mẫu, Tỉnh Mẫu',
         osm_type: 'node',
         osm_id: 1,
         addresstype: 'house',
@@ -166,21 +167,30 @@ test('GIS evidence leaves selection, candidates, scores and queries unchanged', 
         address: {
           house_number: '12',
           road: 'Đường Mẫu',
-          ward: 'Phường A',
-          state: 'Hà Nội',
+          ward: 'Phường Mẫu',
+          state: 'Tỉnh Mẫu',
           country_code: 'vn',
         },
       },
     ],
   };
   const adminResolver = { mode: 'observe', resolve: () => ({ conversion: current }) };
-  const run = (vnPolygon) =>
-    geocode('12 Đường Mẫu, Phường A, Hà Nội', provider, null, undefined, null, {
+  return (vnPolygon, options) =>
+    geocode('12 Đường Mẫu, Phường Mẫu, Tỉnh Mẫu', provider, null, undefined, null, {
       adminResolver,
       vnPolygon,
+      ...options,
     });
+};
+const gis = (lookup, mode) => ({
+  observe: (...args) => ({ mode, ...observeCandidates(lookup, ...args) }),
+});
+
+test('observe mode leaves selection, candidates, scores and queries unchanged', async (t) => {
+  const { lookup } = fixture(t);
+  const run = houseAt(10.25, 106.25);
   const original = await run();
-  const observed = await run({ observe: (...args) => observeCandidates(lookup, ...args) });
+  const observed = await run(gis(lookup, 'observe'));
   assert.equal(observed.vnPolygon.pointChecks[0].status, 'mismatch');
   for (const field of [
     'status',
@@ -192,6 +202,45 @@ test('GIS evidence leaves selection, candidates, scores and queries unchanged', 
   ])
     assert.deepEqual(observed[field], original[field]);
   assert.equal(observed.routingEligible, false);
+});
+
+test('apply mode sends a suggestion in another ward to review and keeps the evidence', async (t) => {
+  const { lookup } = fixture(t);
+  const run = houseAt(10.25, 106.25);
+  const original = await run();
+  assert.equal(original.status, 'candidate');
+  const applied = await run(gis(lookup, 'apply'));
+  assert.equal(applied.vnPolygon.pointChecks[0].status, 'mismatch');
+  assert.equal(applied.status, 'needs_review');
+  assert.equal(applied.reason, 'polygon_mismatch');
+  assert.equal(applied.suggested, null);
+  assert.deepEqual(applied.selection, { ...original.selection, reason: 'polygon_mismatch' });
+  assert.deepEqual(applied.candidates, original.candidates);
+
+  const compact = compactGeocodeResponse('12 Đường Mẫu', applied);
+  assert.equal(compact.status, 'needs_review');
+  assert.equal(compact.reason, 'polygon_mismatch');
+  assert.equal(compact.lat, null);
+  assert.equal(compact.reviewCandidate.lat, 10.25);
+
+  const unscored = await run(gis(lookup, 'apply'), { confidenceScoring: 'off' });
+  assert.equal(unscored.status, 'needs_review');
+  assert.equal(unscored.reason, 'polygon_mismatch');
+});
+
+test('apply mode keeps the suggestion unless the mismatch is definite', async (t) => {
+  const { lookup } = fixture(t);
+  for (const [lat, lon, expected] of [
+    [10.25, 105.25, 'match'],
+    [10.5, 105, 'boundary'],
+    [10.5, 106, 'ambiguous'],
+    [10.75, 105.75, 'no_coverage'],
+  ]) {
+    const result = await houseAt(lat, lon)(gis(lookup, 'apply'));
+    assert.equal(result.vnPolygon.pointChecks[0].status, expected);
+    assert.equal(result.status, 'candidate');
+    assert.equal(result.suggested.lat, lat);
+  }
 });
 
 // Set VN_POLYGON_TEST_ZIP for a hermetic, full-release regression without

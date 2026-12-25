@@ -26,7 +26,7 @@ export function readConfig(env = process.env) {
     provider: mode(env, 'GEOCODER_MODE', ['fixture', 'nominatim', 'off'], 'fixture'),
     geonames: mode(env, 'GEONAMES_MODE', ['off', 'observe'], 'observe'),
     wof: mode(env, 'WOF_MODE', ['off', 'observe'], 'observe'),
-    vnPolygon: mode(env, 'VN_POLYGON_MODE', ['off', 'observe'], 'observe'),
+    vnPolygon: mode(env, 'VN_POLYGON_MODE', ['off', 'observe', 'apply'], 'apply'),
     wofPoint: mode(
       env,
       'WOF_POINT_CHECK_MODE',
