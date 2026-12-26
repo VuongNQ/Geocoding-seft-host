@@ -324,6 +324,7 @@ Mặc định `npm start` dùng fixture, parser rules và port 3000 khi không �
 | GIS Việt Nam | `docker compose run --rm --build --no-deps vn-polygon-init --force` rồi `docker compose restart demo` |
 | Liên kết địa giới | `docker compose run --rm --build --no-deps admin-init --force`; restart demo. Snapshot được cố định theo revision, nâng revision bằng PR. |
 | OSM/Nominatim | Snapshot hoặc replication; không thay SQLite để cập nhật OSM |
+| Tên đường, hẻm tự bổ sung | `npm run sync:roads -- <file.csv> --apply`, xem [hướng dẫn](#bổ-sung-tên-đường-hẻm-vào-nominatim) |
 
 Refresh thủ công bằng `--force` yêu cầu tải/import lại ngay cả khi đã có index hợp lệ hoặc mode off. Nếu cần build image init mới trước refresh, thêm `--build` vào `docker compose run`. Chỉ bật WOF name-only khi thực sự muốn bỏ boundary; giữ .env nhất quán với cấu hình đó, nếu không lần up tiếp theo sẽ lại tự nâng cấp boundary.
 
@@ -348,6 +349,42 @@ docker compose restart demo
 Thư mục `./data/wof-vn` phải chứa thư mục con `data/` của bộ export WOF. Các lệnh `npm run sync:geonames` và `npm run sync:wof` vẫn được hỗ trợ cho dev/benchmark chạy trên host, không bắt buộc khi triển khai Docker. Không chạy host import đồng thời với job Docker cho cùng nguồn.
 
 Với OSM, `UPDATE_MODE=none` giữ snapshot PoC; đổi `PBF_URL` không đồng nghĩa tự import lại DB đã tồn tại. Để thử một PBF mới độc lập, dùng Compose project/port khác và volume mới, không xóa DB đang chạy. Sau khi nghiệm thu, có thể đánh giá replication bằng `UPDATE_MODE=continuous` và áp dụng có kiểm soát với backup, kiểm tra `dataUpdated` qua API health. Để benchmark có thể lặp lại, lưu snapshot PBF, checksum, image digest đã kiểm chứng và giữ `UPDATE_MODE=none`.
+
+### Bổ sung tên đường, hẻm vào Nominatim
+
+Dùng khi OSM thiếu tên đường hoặc thiếu hẻm. Dữ liệu chỉ nằm trong Nominatim của bạn, không đưa lên openstreetmap.org. Cần Node 24 và Docker trên host, Nominatim đang chạy.
+
+1. Chép `examples/duong-hem-mau.csv` thành `data/private/duong-hem.csv` (thư mục này không vào Git) rồi điền, mỗi dòng một đường/hẻm. Giữ một file duy nhất cho mọi thành phố.
+2. Kiểm tra, chưa thay đổi database: `npm run sync:roads -- data/private/duong-hem.csv`
+3. Sửa các lỗi và cảnh báo, rồi nạp: `npm run sync:roads -- data/private/duong-hem.csv --apply`
+4. Đổi `GEOCODE_SOURCE_VERSION` trong `.env` rồi chạy `docker compose up -d demo` để không dùng kết quả cache cũ.
+
+| Cột | Cách điền |
+|---|---|
+| `ma` | Số nguyên riêng cho từng dòng, từ 1 đến 9999999. Không đổi và không dùng lại sau khi đã nạp. |
+| `ten` | Tên đầy đủ, ví dụ `Hẻm 53 Nhiêu Tứ`, `Đường Nhiêu Tứ` |
+| `ten_khac` | Tên gọi khác, cách nhau bằng `;` (có thể trống) |
+| `osm_way_id` | **Đường đã có trên bản đồ nhưng thiếu tên:** ID của way, nhiều đoạn thì cách nhau bằng dấu cách |
+| `toa_do` | **Đường chưa có trên bản đồ:** các điểm dọc đường `vĩ độ,kinh độ`, cách nhau bằng `;`, ít nhất 2 điểm |
+| `nguon` | Nguồn của tên/tọa độ, ví dụ `khảo sát 12/2026`. Không lấy từ Google Maps. |
+| `xoa` | `x` để gỡ phần đã nạp của dòng này; giữ nguyên `osm_way_id`/`toa_do` |
+| `ghi_chu` | Tùy ý, script bỏ qua |
+
+Mỗi dòng chỉ điền một trong hai cột `osm_way_id` và `toa_do`. Để lấy ID: mở [openstreetmap.org](https://www.openstreetmap.org), phóng to tới con đường, bấm nút **?** (Query features) rồi bấm vào đường; số trong địa chỉ `/way/123456` là ID. Ví dụ nội dung (ID và tọa độ chỉ để minh họa):
+
+```csv
+ma,ten,ten_khac,osm_way_id,toa_do,nguon,xoa,ghi_chu
+1,Hẻm 12 Đường Mẫu,Hẻm Chùa Mẫu,123456 123457,,khảo sát 12/2026,,
+2,Hẻm 14 Đường Mẫu,,,"10.78010,106.67010; 10.78060,106.67060",khảo sát 12/2026,,
+```
+
+- Excel: lưu dạng **CSV UTF-8**. File phân cách bằng dấu `;` cũng đọc được.
+- Có một dòng lỗi thì không dòng nào được nạp. Tên đã có trong OSM không bị ghi đè; muốn thêm cách gọi khác thì điền đúng tên OSM vào `ten` và tên kia vào `ten_khac`.
+- Cảnh báo "vẽ trùng way" nghĩa là đường vẽ nằm trên một đường đã có. Nếu đúng là đường đó, thay `toa_do` bằng ID được in ra; lần nạp sau sẽ tự gỡ đường vẽ thừa.
+- Chạy lại cùng CSV là an toàn, chỉ phần thay đổi được nạp. Xóa dòng khỏi CSV không gỡ dữ liệu đã nạp, phải dùng `xoa`.
+- **Dựng lại database OSM thì phải nạp lại CSV này.** Nếu bật replication, chạy lại định kỳ vì bản cập nhật của OSM có thể ghi đè way đã bổ sung tên. Không chạy cùng lúc với replication.
+- File `output/duong-hem.osc` là đúng nội dung được nạp bằng `nominatim add-data --file`. File này sinh theo trạng thái database lúc chạy, nên lưu CSV chứ không lưu file `.osc`.
+- Đường tự vẽ không nối vào mạng đường OSM, chỉ dùng để tìm địa chỉ, không dùng để định tuyến. Không hỗ trợ Nominatim dùng flatnode file.
 
 ### Chẩn đoán nhanh
 

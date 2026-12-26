@@ -35,7 +35,7 @@ const FIELDS = [
 ];
 
 // Parse UTF-8 CSV incrementally, including BOM, quoted commas, escaped quotes and multiline fields.
-export async function* readCsv(chunks) {
+export async function* readCsv(chunks, delimiter = ',') {
   let row = [],
     field = '',
     state = 'start',
@@ -62,7 +62,7 @@ export async function* readCsv(chunks) {
         state = 'quoted';
         continue;
       }
-      if (char === ',') {
+      if (char === delimiter) {
         row.push(field);
         field = '';
         state = 'start';
