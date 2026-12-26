@@ -1,3 +1,5 @@
+import { normalizeText } from '../shared/index.mjs';
+
 // Syntax corrections only; never invent a street abbreviation or historic ward.
 export const hamletPrefix = /^(thôn|ấp|làng|khu phố|xóm|bản|khóm|tổ(?: dân phố)?)\s+(.+)$/iu;
 export function expandAdminPrefix(part) {
@@ -21,7 +23,53 @@ export const adminTypes = /^(thành phố|tỉnh|quận|huyện|thị xã|phư�
 export function normalizeAdminNumber(value) {
   return String(value ?? '').replace(/^(phường|quận)\s+0+(\d+)$/iu, '$1 $2');
 }
+// Spellings that never match the administrative catalog. The catalog uses the 2025 name "Huế".
+const provinceNames = {
+  'tt huế': 'Huế',
+  'tt. huế': 'Huế',
+  'thị trấn huế': 'Huế', // "TT. HUẾ" after prefix expansion
+  'thừa thiên huế': 'Huế',
+  'thừa thiên - huế': 'Huế',
+  'tỉnh thừa thiên huế': 'Huế',
+  kontum: 'Kon Tum',
+};
+// District abbreviations are only read inside their own province.
+const districtNames = {
+  'đắk lắk': { bmt: 'Buôn Ma Thuột' },
+  'bình dương': { tdm: 'Thủ Dầu Một' },
+  'bình thuận': { lagi: 'La Gi' },
+  'quảng trị': { đakrông: 'Đa Krông' },
+  'ninh thuận': { 'phan rang tháp chàm': 'Phan Rang-Tháp Chàm' },
+};
+const districtPrefix = /^(quận|huyện|thị xã|thành phố)\s+/iu;
+
+function expandPlaceNames(parts) {
+  const result = [...parts];
+  let last = result.length - 1;
+  if (normalizeText(result[last]) === 'việt nam') last--;
+  if (last < 1) return result;
+  result[last] = provinceNames[normalizeText(result[last])] ?? result[last];
+  const [prefix = ''] = result[last - 1].match(districtPrefix) ?? [];
+  // "Vũng Tàu" is also a city, so it only means the province after a labelled district.
+  if (prefix && normalizeText(result[last]) === 'vũng tàu') result[last] = 'Bà Rịa - Vũng Tàu';
+  const province = normalizeText(result[last]).replace(/^tỉnh\s+/u, '');
+  const district = districtNames[province]?.[normalizeText(result[last - 1].slice(prefix.length))];
+  if (district) result[last - 1] = prefix + district;
+  return result;
+}
+
 export function normalizeVietnamParts(parts, { admin = true, rural = true } = {}) {
+  if (admin) {
+    // "=-ẤP 7" and "PHƯỜNG: 5" are spreadsheet and form residue.
+    parts = parts
+      .map((part) =>
+        expandAdminPrefix(
+          part.replace(/^=[=\-–—\s]*/u, '').replace(/^(phường|xã|thị trấn)\s*:\s*/iu, '$1 '),
+        ),
+      )
+      .filter(Boolean);
+    parts = expandPlaceNames(parts);
+  }
   const tokens = admin ? parts.flatMap(splitAdministrativeSuffix) : parts;
   return tokens.flatMap((part) => {
     if (admin && /^[-–—]+$/u.test(part)) return [];

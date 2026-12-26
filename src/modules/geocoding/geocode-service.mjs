@@ -67,7 +67,7 @@ export function createGeocodeService(config, env = process.env) {
           vnPolygon.status(),
           sourceName,
           config.osmVersion,
-          'vn-rules-v1',
+          'vn-rules-v2',
           config.reverse,
           localPoints.status(),
           config.confidenceScoring,
