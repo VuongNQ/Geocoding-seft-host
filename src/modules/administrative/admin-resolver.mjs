@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { normalizeAdminNumber, expandAdminPrefix } from '../address/index.mjs';
 import { getAdministrativeMapping } from './admin-mapping.mjs';
-import { foldText, normalizeText } from '../shared/index.mjs';
+import { foldText, normalizeText, toneKey } from '../shared/index.mjs';
 
 const type = /^(thành phố|tỉnh|quận|huyện|thị xã|phường|xã|thị trấn|đặc khu)\s+/u;
 function name(value) {
@@ -25,7 +25,9 @@ function sameName(input, expected, { relaxedWard = false, enhanced = false } = {
     y = name(b);
   // Unaccented text is only accepted against the entire chain, retaining all
   // homonyms as candidates. An explicitly accented mismatch is not repaired.
-  return Boolean(x && y && (x === y || (x === foldText(x) && x === foldText(y))));
+  if (!x || !y) return false;
+  if (x === y || (x === foldText(x) && x === foldText(y))) return true;
+  return enhanced && x.length === y.length && toneKey(x) === toneKey(y);
 }
 function matchChain(parts, chain, options) {
   return (

@@ -277,3 +277,53 @@ test('observe mode does not use a historical type hypothesis to modify candidate
   assert.ok(result.candidates.every((c) => !c.reviewOnly));
   assert.ok(result.attempts.every((a) => !a.kind.startsWith('possible_admin_')));
 });
+
+test('cleans spreadsheet residue and expands known province and district abbreviations', () => {
+  const cases = [
+    ['=-ẤP MẪU, XÃ TAM GIANG, H.NĂM CĂN, CÀ MAU', 'ẤP MẪU, XÃ TAM GIANG, huyện NĂM CĂN, CÀ MAU'],
+    [
+      'KV MẪU , PHƯỜNG: CHÂU VĂN LIÊM , Q.Ô MÔN, CẦN THƠ',
+      'KV MẪU, PHƯỜNG CHÂU VĂN LIÊM, quận Ô MÔN, CẦN THƠ',
+    ],
+    [
+      'THÔN MẪU, P.HƯƠNG VÂN, TX.HƯƠNG TRÀ, TT HUẾ',
+      'THÔN MẪU, phường HƯƠNG VÂN, thị xã HƯƠNG TRÀ, Huế',
+    ],
+    ['P.HƯƠNG VÂN, TX.HƯƠNG TRÀ, TT. HUẾ, Việt Nam', 'phường HƯƠNG VÂN, thị xã HƯƠNG TRÀ, Huế'],
+    ['X. SA LOONG, H.NGỌC HỒI, KONTUM', 'xã SA LOONG, huyện NGỌC HỒI, Kon Tum'],
+    ['P.TÂN TIẾN, TP.BMT, ĐẮK LẮK', 'phường TÂN TIẾN, thành phố Buôn Ma Thuột, ĐẮK LẮK'],
+    ['X.HÒA HỘI, H.XUYÊN MỘC, VŨNG TÀU', 'xã HÒA HỘI, huyện XUYÊN MỘC, Bà Rịa - Vũng Tàu'],
+  ];
+  for (const [input, expected] of cases) assert.equal(queryPlan(input).normalized, expected);
+});
+
+test('keeps names that only look like abbreviations', () => {
+  for (const input of [
+    'Phường 1, Vũng Tàu',
+    'Đường BMT, phường Tân Lập, thành phố Pleiku, Gia Lai',
+    'thành phố BMT, Gia Lai',
+  ])
+    assert.equal(queryPlan(input).normalized, input);
+  const raw = '=-ẤP 7, THỚI BÌNH, KONTUM';
+  assert.equal(queryPlan(raw, { vnNormalization: 'off', ruralSearch: 'off' }).normalized, raw);
+});
+
+test('catalog lookup ignores tone mark placement but not the tone itself', (t) => {
+  const { path } = withCatalog(t);
+  const db = new DatabaseSync(path);
+  db.exec(
+    "UPDATE mapping SET old_ward='Xã Hoà Thuỷ' WHERE old_code='10004'; UPDATE mapping SET old_district='Huyện Hoà' WHERE old_code='10004'",
+  );
+  db.close();
+  const status = (enhanced, ...parts) => {
+    const resolver = createAdminResolver({ mode: 'apply', path, enhanced });
+    try {
+      return resolver.convert(parts).status;
+    } finally {
+      resolver.close();
+    }
+  };
+  assert.equal(status(true, 'xã HÒA THỦY', 'huyện HÒA', 'Tỉnh Mẫu'), 'exact');
+  assert.equal(status(true, 'xã HÓA THỦY', 'huyện HÒA', 'Tỉnh Mẫu'), 'unresolved');
+  assert.equal(status(false, 'xã HÒA THỦY', 'huyện HÒA', 'Tỉnh Mẫu'), 'unresolved');
+});

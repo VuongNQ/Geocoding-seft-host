@@ -8,7 +8,7 @@ import {
   parseAlleyRoad,
 } from '../address/index.mjs';
 import { adminContextEvidence } from '../administrative/index.mjs';
-import { normalizeText, roadKey } from '../shared/index.mjs';
+import { normalizeText, roadKey, toneKey } from '../shared/index.mjs';
 
 const villagePrefix = /^(thôn|ấp|làng|khu phố|xóm|bản|khóm|tổ(?: dân phố)?)\s+/iu;
 function nameKey(value) {
@@ -23,7 +23,7 @@ const houseKey = (value) =>
   normalizeText(value)
     .replace(/^số\s+/iu, '')
     .replace(/\s*([/-])\s*/g, '$1');
-const validName = (a, b, key = nameKey) => Boolean(key(a) && key(a) === key(b));
+const validName = (a, b, key = nameKey) => Boolean(key(a) && toneKey(key(a)) === toneKey(key(b)));
 const evidence = (status, expected, actual, reason, extra = {}) => ({
   status,
   expected: expected ?? null,
@@ -359,7 +359,7 @@ export function candidateFrom(row, kind, plan, variant = {}) {
   const isSameLocality = (requested, actual) =>
     Boolean(
       localityName(requested.name) &&
-      localityName(requested.name) === localityName(actual) &&
+      toneKey(localityName(requested.name)) === toneKey(localityName(actual)) &&
       (!hamletPrefix.test(actual) ||
         normalizeText(actual).match(hamletPrefix)?.[1] === requested.type),
     );
