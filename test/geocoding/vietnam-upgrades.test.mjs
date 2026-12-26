@@ -280,10 +280,7 @@ test('observe mode does not use a historical type hypothesis to modify candidate
 
 test('cleans spreadsheet residue and expands known province and district abbreviations', () => {
   const cases = [
-    [
-      '=-ẤP MẪU, XÃ TAM GIANG, H.NĂM CĂN, CÀ MAU',
-      'ẤP MẪU, XÃ TAM GIANG, huyện NĂM CĂN, CÀ MAU',
-    ],
+    ['=-ẤP MẪU, XÃ TAM GIANG, H.NĂM CĂN, CÀ MAU', 'ẤP MẪU, XÃ TAM GIANG, huyện NĂM CĂN, CÀ MAU'],
     [
       'KV MẪU , PHƯỜNG: CHÂU VĂN LIÊM , Q.Ô MÔN, CẦN THƠ',
       'KV MẪU, PHƯỜNG CHÂU VĂN LIÊM, quận Ô MÔN, CẦN THƠ',
