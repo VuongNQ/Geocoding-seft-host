@@ -83,3 +83,25 @@ test('a village needs the name in the address, and a ward alone is never chosen'
   assert.equal(itemOutcome(await run([], [ward])).status, 'NO_GEOCODE');
   assert.equal(itemOutcome(await run(['Thôn Đông'], [ward])).status, 'NO_GEOCODE');
 });
+
+test('a current ward in the county field does not contradict the former district', async () => {
+  const address = { county: 'Phường Hai', state: 'Tỉnh Mẫu' };
+  const result = await run(['Thôn Đông'], [place('Thôn Đông', 'hamlet', address)]);
+  assert.equal(itemOutcome(result).status, 'LOCATED');
+});
+
+test('a named khóm with a boundary is found, one of another type is not', async () => {
+  const quarter = { ...place('Khóm 4', 'quarter', inWard('Phường Hai')), category: 'boundary' };
+  assert.equal(itemOutcome(await run(['Khóm 4'], [quarter])).status, 'LOCATED');
+  assert.equal(itemOutcome(await run(['Ấp 4'], [quarter])).status, 'NO_GEOCODE');
+});
+
+test('the same name in two of the wards is not guessed, unless the places are close', async () => {
+  const first = place('Ấp 8', 'hamlet', inWard('Phường Một'));
+  const second = { ...place('Ấp 8', 'hamlet', inWard('Phường Hai')), osm_id: 2 };
+  const far = await run(['Ấp 8'], [first, { ...second, lat: '12.97' }]);
+  assert.equal(far.candidates.length, 2);
+  assert.equal(itemOutcome(far).status, 'NO_GEOCODE');
+  const near = await run(['Ấp 8'], [first, { ...second, lat: '12.775' }]);
+  assert.equal(itemOutcome(near).status, 'LOCATED');
+});

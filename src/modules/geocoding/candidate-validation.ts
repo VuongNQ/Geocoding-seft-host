@@ -154,28 +154,28 @@ function objectLevel(row: NominatimRow): ObjectLevel {
 }
 
 // A former ward split between several current ones has no single current name to compare with.
-// True when the row is in one of those wards, and names no other ward.
-function inSplitWard(plan: QueryPlan, entries: AdminEntry[]): boolean {
+// Returns the one that holds the row, or null when there is none or the row names another ward.
+function splitWardOf(plan: QueryPlan, entries: AdminEntry[]): string | null {
   const { conversion } = plan;
   if (
     plan.adminMode !== 'apply' ||
     conversion?.status !== 'ambiguous' ||
     conversion.reason !== 'multiple_or_partial_relations'
   )
-    return false;
+    return null;
   const chains = conversion.candidates.map((c) => c.chain).filter((c) => c?.length === 2);
   const former = conversion.sourceChain?.[0];
   const wards = [...chains.map(([ward]) => ward), ...(former ? [former] : [])];
-  return (
-    chains.some(
-      ([ward, city]) =>
-        matchesAdministrativeTier(ward, 'ward', entries) &&
-        matchesAdministrativeTier(city, 'city', entries),
-    ) &&
-    entries
-      .filter(({ value }) => isWard(value))
-      .every((entry) => wards.some((ward) => matchesAdministrativeTier(ward, 'ward', [entry])))
+  const namesOther = entries
+    .filter(({ value }) => isWard(value))
+    .some((entry) => !wards.some((ward) => matchesAdministrativeTier(ward, 'ward', [entry])));
+  if (namesOther) return null;
+  const found = chains.find(
+    ([ward, city]) =>
+      matchesAdministrativeTier(ward, 'ward', entries) &&
+      matchesAdministrativeTier(city, 'city', entries),
   );
+  return found?.[0] ?? null;
 }
 
 // detailFound: the row is the road or the village of the address, not only a place in its area.
@@ -251,7 +251,7 @@ function adminEvidence(
   ];
   const entries = administrativeEntries(address, object, row.name);
   // Without the road or the village, choosing one of the wards would be a guess.
-  const possibleWard = detailFound && inSplitWard(plan, entries);
+  const possibleWard = detailFound ? splitWardOf(plan, entries) : null;
   for (const [level, actual] of tierFields) {
     if (!p[level]) continue;
     const matches = matchesAdministrativeTier(p[level], level, entries);
@@ -262,7 +262,8 @@ function adminEvidence(
         : level === 'district'
           ? actual.filter(isDistrict).concat(fieldsIn(address, ['district', 'county']))
           : actual;
-    const renamed = possibleWard && level !== 'district';
+    // OSM may hold the current ward in "county": it does not contradict the former district.
+    const renamed = possibleWard !== null && (level !== 'district' || explicit.every(isWard));
     const conflict = !matches && !renamed && explicit.length > 0;
     levels.push(
       evidence(
@@ -304,7 +305,7 @@ function adminEvidence(
     context.status === 'compatible'
       ? 'compatible_administrative_context_not_verified'
       : 'administrative_context_not_verified',
-    { levels, context },
+    { levels, context, ...(possibleWard && { possibleWard }) },
   );
 }
 
@@ -445,8 +446,9 @@ export function candidateFrom(
   // Before the administrative part of the address: a ward alone is not a detail.
   const hasDetail =
     (plan.parts?.length ?? 0) > (plan.conversion?.sourceChain?.length ?? Number.POSITIVE_INFINITY);
+  // A "khóm" or "khu phố" with a boundary is a locality in OSM.
   const villageFound =
-    object === 'village' &&
+    (object === 'village' || (object === 'locality' && !isWard(row.name))) &&
     (localities.length
       ? localities.some(
           (l) => !/^tổ(?: dân phố)?$/u.test(l.type) && isSameLocality(l, row.name ?? ''),

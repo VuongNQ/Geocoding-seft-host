@@ -4,6 +4,7 @@ import {
   type Choice,
   type GeocodeRecord,
 } from './address-geocode.ts';
+import { distanceMeters } from './confidence-scoring.ts';
 import { hasCoordinates } from './coordinates.ts';
 import { NominatimError } from './provider.ts';
 import type { Candidate, GeocodeResult } from './types.ts';
@@ -57,6 +58,23 @@ export function itemErrors(item: unknown): { loc: string[]; msg: string }[] {
     }));
 }
 
+// A road may cross two wards. Farther apart, they are two places with the same name.
+const SAME_PLACE_METERS = 2000;
+
+// A split ward leaves "Ấp 8" in two current wards: nothing tells which one is meant.
+function hasRival(chosen: Candidate, usable: Candidate[]): boolean {
+  const wardOf = (c: Candidate) => c.validation?.administration.possibleWard;
+  const ward = wardOf(chosen);
+  return usable.some(
+    (c) =>
+      ward &&
+      wardOf(c) &&
+      wardOf(c) !== ward &&
+      (c.confidenceScore ?? 0) >= (chosen.confidenceScore ?? 0) &&
+      distanceMeters(c, chosen) > SAME_PLACE_METERS,
+  );
+}
+
 // The contract has no review status. A result that needs review is returned as approximate,
 // unless the evidence places it outside the area named in the address.
 function referenceCandidate(result: GeocodeResult): Candidate | null {
@@ -67,7 +85,8 @@ function referenceCandidate(result: GeocodeResult): Candidate | null {
   const usable = result.candidates.filter(
     (c) => hasCoordinates(c) && c.administrativeMatch !== false && c.matchLevel !== 'unknown',
   );
-  return usable.find(isTop) ?? usable[0] ?? null;
+  const chosen = usable.find(isTop) ?? usable[0];
+  return chosen && !hasRival(chosen, usable) ? chosen : null;
 }
 
 // The candidate to return and how far to trust it, null when there is none.

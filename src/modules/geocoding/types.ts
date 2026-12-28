@@ -51,6 +51,8 @@ export interface Evidence<Expected = unknown, Actual = unknown> {
 }
 
 export interface AdministrationEvidence extends Evidence {
+  // The current ward of the row, when the former ward of the address was split.
+  possibleWard?: string;
   levels?: (Evidence & { level: AdminLevel })[];
   context?: AdminContextEvidence;
 }

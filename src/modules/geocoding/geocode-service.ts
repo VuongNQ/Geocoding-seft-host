@@ -69,7 +69,7 @@ export function createGeocodeService(config: Config, env: Env = process.env) {
   const namespace =
     sourceName === 'fixture' || config.osmVersion
       ? digest([
-          'drs-cache-v11',
+          'drs-cache-v13',
           vnPolygon.status(),
           sourceName,
           config.osmVersion,

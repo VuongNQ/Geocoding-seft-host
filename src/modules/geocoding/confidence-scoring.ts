@@ -11,7 +11,7 @@ import type {
   Selection,
 } from './types.ts';
 
-function distanceMeters(a: Coordinates, b: Coordinates): number {
+export function distanceMeters(a: Coordinates, b: Coordinates): number {
   const rad = Math.PI / 180;
   const dLat = (a.lat - b.lat) * rad,
     dLon = (a.lon - b.lon) * rad;
