@@ -4,24 +4,56 @@ import {
   expandAdminPrefix,
   createAddressParser,
 } from '../address/index.ts';
-import { getAdministrativeMapping } from '../administrative/index.mjs';
-import { enrichPlan, discoverVariants, MAX_QUERY_VARIANTS } from './query-planner.mjs';
-import { candidateFrom, compareCandidates } from './candidate-validation.mjs';
-import { NominatimError } from './provider.mjs';
+import { getAdministrativeMapping } from '../administrative/index.ts';
+import { enrichPlan, discoverVariants, MAX_QUERY_VARIANTS } from './query-planner.ts';
+import { candidateFrom, compareCandidates } from './candidate-validation.ts';
+import { NominatimError } from './provider.ts';
 import { contradictsSuggestion } from '../geodata/index.mjs';
-import { scoreCandidate, chooseCandidate, compareScores } from './confidence-scoring.mjs';
+import { scoreCandidate, chooseCandidate, compareScores } from './confidence-scoring.ts';
+import type { AddressComponents, AddressParser, ParsedAddress } from '../address/index.ts';
+import type {
+  AdministrativeMapping,
+  AdminMode,
+  CatalogContext,
+  Conversion,
+} from '../administrative/index.ts';
+import type { Config } from '../shared/index.ts';
+import type {
+  Candidate,
+  GeocodeAdminResolver,
+  GeocodeOptions,
+  GeocodeResult,
+  NominatimRow,
+  Observation,
+  PlaceObserver,
+  PointObserver,
+  Provider,
+  QueryPlan,
+  QueryVariant,
+  SearchAttempt,
+} from './types.ts';
+
+interface NormalizedAddress {
+  parts: string[];
+  normalized: string;
+}
+type NormalizeOptions = Partial<Pick<Config, 'vnNormalization' | 'ruralSearch'>>;
+interface PlanOptions {
+  adminMode?: AdminMode;
+  mapping?: AdministrativeMapping | null;
+}
 
 const adminPrefix = /^(thị xã|thị trấn|thành phố|tỉnh|huyện|quận|phường|xã)\s+/iu;
 const villagePrefix = /^(thôn|ấp|làng|khu phố|xóm|bản)\s+/iu;
 
-function nameKey(value) {
+function nameKey(value: string): string {
   return value.replace(adminPrefix, '').replace(villagePrefix, '').trim().toLocaleLowerCase('vi');
 }
 
 export function normalizeAddress(
-  address,
-  { vnNormalization = 'apply', ruralSearch = 'apply' } = {},
-) {
+  address: string,
+  { vnNormalization = 'apply', ruralSearch = 'apply' }: NormalizeOptions = {},
+): NormalizedAddress {
   let parts = address
     .normalize('NFC')
     .replace(/[;\n\r]+/g, ',')
@@ -37,17 +69,23 @@ export function normalizeAddress(
   return { parts, normalized: parts.join(', ') };
 }
 
-export function queryPlan(address, options = {}) {
+export function queryPlan(
+  address: string,
+  options: NormalizeOptions & PlanOptions = {},
+): QueryPlan {
   return buildQueryPlan(normalizeAddress(address, options), options);
 }
 
-function buildQueryPlan({ parts, normalized }, { adminMode = 'legacy', mapping } = {}) {
+function buildQueryPlan(
+  { parts, normalized }: NormalizedAddress,
+  { adminMode = 'legacy', mapping }: PlanOptions = {},
+): QueryPlan {
   const alias =
     adminMode === 'off'
       ? null
       : (mapping ?? (adminMode === 'apply' ? null : getAdministrativeMapping(parts)));
   const detail = alias ? parts.slice(0, -alias.former.length) : parts.slice(0, 1);
-  const variants = [{ kind: 'normalized', query: normalized }];
+  const variants: QueryVariant[] = [{ kind: 'normalized', query: normalized }];
   if (alias) {
     variants.push({ kind: 'updated_admin', query: [...detail, ...alias.current].join(', ') });
     if (detail.length) variants.push({ kind: 'area_only', query: alias.current.join(', ') });
@@ -66,12 +104,16 @@ function buildQueryPlan({ parts, normalized }, { adminMode = 'legacy', mapping }
   };
 }
 
-function integrateCatalogContext(parsed, parts, context) {
+function integrateCatalogContext(
+  parsed: ParsedAddress,
+  parts: string[],
+  context: CatalogContext | null,
+): ParsedAddress {
   if (!context) return parsed;
   const offset = parts.length - context.chain.length;
   const components = { ...parsed.components },
     sources = { ...parsed.sources };
-  const known = new Set();
+  const known = new Set<number>();
   for (const [i, level] of context.levels.entries()) {
     const index = offset + i;
     const value = expandAdminPrefix(context.chain[i]).replace(adminTypes, '');
@@ -89,7 +131,11 @@ function integrateCatalogContext(parsed, parts, context) {
     unclassified: parsed.unclassified.filter((v) => !known.has(v.index)),
   };
 }
-function resolveAdministration(resolver, parts, includeContext) {
+function resolveAdministration(
+  resolver: GeocodeAdminResolver,
+  parts: string[],
+  includeContext: boolean,
+): { context: CatalogContext | null | undefined; conversion: Conversion } {
   if (resolver.resolve) return resolver.resolve(parts, { includeContext });
   // Also support injected resolvers exposing the individual operations.
   const context =
@@ -103,12 +149,19 @@ function resolveAdministration(resolver, parts, includeContext) {
 const rulesParser = createAddressParser();
 const REQUEST_BUDGET_MS = 22000;
 const SEARCH_TIMEOUT_MS = 8000;
-const isMatchingVillage = (c) =>
+const isMatchingVillage = (c: Candidate) =>
   !c.reviewOnly && c.administrativeMatch === true && c.detailMatches && c.matchLevel === 'village';
-const isMatchingAddress = (c) =>
+const isMatchingAddress = (c: Candidate) =>
   !c.reviewOnly && c.administrativeMatch === true && c.detailMatches && c.matchLevel === 'address';
 
-async function observeReverse(provider, candidate, plan, mode, remainingMs, signal) {
+async function observeReverse(
+  provider: Provider,
+  candidate: Candidate | undefined,
+  plan: QueryPlan,
+  mode: Config['reverse'] | undefined,
+  remainingMs: number,
+  signal: AbortSignal | undefined,
+): Promise<Observation> {
   if (mode !== 'observe') return { status: 'disabled' };
   if (provider.mode === 'fixture') return { status: 'synthetic' };
   if (!candidate) return { status: 'no_candidate' };
@@ -139,13 +192,13 @@ async function observeReverse(provider, candidate, plan, mode, remainingMs, sign
 }
 
 export async function geocode(
-  address,
-  provider,
-  observer,
-  parser = rulesParser,
-  wofObserver,
-  options = {},
-) {
+  address: string,
+  provider: Provider,
+  observer?: PlaceObserver,
+  parser: AddressParser = rulesParser,
+  wofObserver?: PointObserver,
+  options: GeocodeOptions = {},
+): Promise<GeocodeResult> {
   const start = performance.now();
   const remaining = () => Math.max(0, Math.floor(REQUEST_BUDGET_MS - (performance.now() - start)));
   const adminMode = options.adminResolver?.mode ?? 'legacy';
@@ -160,12 +213,12 @@ export async function geocode(
     });
   let parsed = await parser.parse(initial.normalized, initial.parts);
   const { context: catalogContext, conversion } = ['observe', 'apply'].includes(adminMode)
-    ? resolveAdministration(options.adminResolver, initial.parts, vnNormalization === 'apply')
+    ? resolveAdministration(options.adminResolver!, initial.parts, vnNormalization === 'apply')
     : { context: null, conversion: null };
   if (catalogContext) parsed = integrateCatalogContext(parsed, initial.parts, catalogContext);
   const mapped =
-    adminMode === 'apply' && ['exact', 'current'].includes(conversion?.status)
-      ? conversion.mapping
+    adminMode === 'apply' && ['exact', 'current'].includes(conversion?.status as string)
+      ? conversion!.mapping
       : null;
   const plan = enrichPlan(
     {
@@ -182,12 +235,12 @@ export async function geocode(
     (adminMode === 'apply' && conversion?.reason === 'historical_ward_type_mismatch');
   const geonames = observer?.observe(plan);
   const whosonfirst = wofObserver?.observe(plan);
-  const candidates = new Map();
-  const attempts = [];
-  const skipped = [];
+  const candidates = new Map<string, Candidate>();
+  const attempts: SearchAttempt[] = [];
+  const skipped: GeocodeResult['searchMetrics']['skippedVariants'] = [];
   const adaptiveSearch = options.adaptiveSearch ?? 'apply';
-  let searchStatus = 'complete';
-  let searchStopReason = 'variants_exhausted';
+  let searchStatus: GeocodeResult['searchStatus'] = 'complete';
+  let searchStopReason: string = 'variants_exhausted';
 
   for (let i = 0; i < plan.variants.length && i < MAX_QUERY_VARIANTS; i++) {
     options.signal?.throwIfAborted();
@@ -205,7 +258,7 @@ export async function geocode(
     if (
       adaptiveSearch === 'apply' &&
       verifiedStreet &&
-      ['street', 'alley', 'area'].includes(variant.scope) &&
+      ['street', 'alley', 'area'].includes(variant.scope!) &&
       !['possible_admin_street'].includes(variant.kind)
     ) {
       skipped.push({ kind: variant.kind, reason: 'verified_street' });
@@ -226,7 +279,7 @@ export async function geocode(
       searchStopReason = 'budget_exhausted';
       break;
     }
-    let rows;
+    let rows: NominatimRow[];
     try {
       rows = await provider.search(variant.query, {
         structured: variant.structured,
@@ -248,7 +301,7 @@ export async function geocode(
       break;
     }
     attempts.push({ ...variant, resultCount: rows.length, results: rows });
-    const validRows = [];
+    const validRows: NominatimRow[] = [];
     for (const row of rows) {
       const candidate = candidateFrom(
         row,
@@ -296,12 +349,12 @@ export async function geocode(
   if (
     options.wofPointMode !== 'off' &&
     whosonfirst &&
-    typeof wofObserver.checkPoint === 'function' &&
+    typeof wofObserver!.checkPoint === 'function' &&
     provider.mode !== 'fixture'
   ) {
     whosonfirst.pointChecks = ranked.slice(0, 3).map((c) => ({
       candidateRef: { osmType: c.osmType, osmId: c.osmId, lat: c.lat, lon: c.lon },
-      ...wofObserver.checkPoint(whosonfirst, c.lat, c.lon),
+      ...wofObserver!.checkPoint!(whosonfirst, c.lat, c.lon),
     }));
   }
   const reverseValidation = await observeReverse(
@@ -321,7 +374,7 @@ export async function geocode(
   // GIS can only withdraw a suggestion for review. It never picks another candidate.
   const polygonMismatch = contradictsSuggestion(vnPolygon, results, choice.suggested);
   const suggested = polygonMismatch ? null : choice.suggested;
-  const selection =
+  const selection: GeocodeResult['selection'] =
     polygonMismatch && choice.selection
       ? { ...choice.selection, reason: 'polygon_mismatch' }
       : choice.selection;

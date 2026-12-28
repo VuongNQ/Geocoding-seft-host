@@ -1,4 +1,11 @@
 import { foldText } from '../shared/index.ts';
+import type {
+  AdminContextEvidence,
+  AdministrativeMapping,
+  AdminMode,
+  MappingSource,
+  OsmAddress,
+} from './types.ts';
 
 // Verified full-chain aliases only. Never infer a 2025 ward from the old district
 // alone. A locality split across wards (for example old Ward 15) is not a mapping.
@@ -28,7 +35,7 @@ const formerPhuNhuan = [
   { wards: ['4', '5', '9'], current: 'phường Đức Nhuận', clause: 53 },
   { wards: ['8', '10', '11', '13'], current: 'phường Phú Nhuận', clause: 55 },
 ];
-function key(value) {
+function key(value: unknown): string {
   const text = foldText(value).replace(
     /^(thi xa|thi tran|thanh pho|tinh|huyen|quan|phuong|xa)\s+/,
     '',
@@ -37,7 +44,7 @@ function key(value) {
     ? 'ho chi minh'
     : text;
 }
-const hasSuffix = (parts, chain) =>
+const hasSuffix = (parts: string[], chain: string[]): boolean =>
   parts.length >= chain.length &&
   chain.every((part, i) => key(parts.at(i - chain.length)) === key(part));
 const ADMIN_FIELDS = [
@@ -69,15 +76,20 @@ const WARD_FIELDS = [
 ];
 const CITY_FIELDS = ['city', 'state', 'province', 'region'];
 const DISTRICT_FIELDS = ['district', 'county', 'city_district'];
-const valuesFor = (address, fields) =>
+const valuesFor = (address: OsmAddress | undefined, fields: string[]): string[] =>
   fields.map((field) => address?.[field]).filter((value) => typeof value === 'string');
-const copyMapping = (former, current, source, clause) => ({
+const copyMapping = (
+  former: string[],
+  current: string[],
+  source: MappingSource,
+  clause: number,
+): AdministrativeMapping => ({
   former: [...former],
   current: [...current],
   source: { ...source, clause },
 });
 
-export function getAdministrativeMapping(parts) {
+export function getAdministrativeMapping(parts: string[]): AdministrativeMapping | null {
   if (!Array.isArray(parts)) return null;
   const ruralMapping = rural.find(({ former }) => hasSuffix(parts, former));
   if (ruralMapping)
@@ -101,15 +113,15 @@ export function getAdministrativeMapping(parts) {
 }
 
 const currentWards = formerPhuNhuan.map(({ current }) => current);
-const isExplicitWard = (value) => /^(phuong|xa|thi tran)\s+/.test(foldText(value));
-const isExplicitDistrict = (value) => /^(quan|huyen|thi xa)\s+/.test(foldText(value));
-const isExplicitCity = (value) => /^(thanh pho|tinh)\s+/.test(foldText(value));
-function hasCity(address, city) {
+const isExplicitWard = (value: unknown) => /^(phuong|xa|thi tran)\s+/.test(foldText(value));
+const isExplicitDistrict = (value: unknown) => /^(quan|huyen|thi xa)\s+/.test(foldText(value));
+const isExplicitCity = (value: unknown) => /^(thanh pho|tinh)\s+/.test(foldText(value));
+function hasCity(address: OsmAddress | undefined, city: string): boolean {
   return valuesFor(address, CITY_FIELDS).some(
     (value) => !isExplicitWard(value) && !isExplicitDistrict(value) && key(value) === key(city),
   );
 }
-function hasWard(address, ward, strict = false) {
+function hasWard(address: OsmAddress | undefined, ward: string, strict = false): boolean {
   return [...WARD_FIELDS, ...CITY_FIELDS].some((field) => {
     const value = address?.[field];
     if (isExplicitDistrict(value) || isExplicitCity(value) || key(value) !== key(ward))
@@ -123,18 +135,20 @@ function hasWard(address, ward, strict = false) {
     );
   });
 }
-function hasDistrict(address, district) {
+function hasDistrict(address: OsmAddress | undefined, district: string): boolean {
   return valuesFor(address, DISTRICT_FIELDS).some(
     (value) => !isExplicitWard(value) && !isExplicitCity(value) && key(value) === key(district),
   );
 }
-function conflictingDistrict(address) {
+function conflictingDistrict(address: OsmAddress | undefined): boolean {
   return valuesFor(address, DISTRICT_FIELDS).some(
     (value) => isExplicitDistrict(value) && key(value) !== 'phu nhuan',
   );
 }
 // Legacy district and unqualified homonymous locality are different hypotheses.
-function phuNhuanContext(parts) {
+function phuNhuanContext(
+  parts: string[],
+): 'legacy_ward' | 'legacy_district' | 'ambiguous_ward_or_district' | null {
   if (!hasSuffix(parts, ['Phú Nhuận', 'Hồ Chí Minh'])) return null;
   const preceding = foldText(parts.at(-3));
   if (/^(phuong|xa|thi tran)\s+/.test(preceding)) return 'legacy_ward';
@@ -144,7 +158,11 @@ function phuNhuanContext(parts) {
   return null; // Explicit current "phường Phú Nhuận" is not old district context.
 }
 
-export function adminContextEvidence(parts, address, plan) {
+export function adminContextEvidence(
+  parts: string[],
+  address: OsmAddress | undefined,
+  plan?: { adminMode?: AdminMode; areas?: AdministrativeMapping | null },
+): AdminContextEvidence {
   if (plan?.adminMode === 'off') return { status: 'unknown', relationship: null };
   if (plan?.adminMode === 'apply') {
     // Catalog mappings are validated by candidate-validation against the full chain.

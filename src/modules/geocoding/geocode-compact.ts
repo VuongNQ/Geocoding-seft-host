@@ -1,11 +1,16 @@
-import { hasCoordinates } from './coordinates.mjs';
-import { withGoogleMapsUrl } from './google-maps.mjs';
+import { hasCoordinates } from './coordinates.ts';
+import { withGoogleMapsUrl } from './google-maps.ts';
+import type { AdminMode } from '../administrative/index.ts';
+import type { Candidate, CandidateRef, GeocodeResult } from './types.ts';
 
 // A presentation-only adapter for consumers that do not need candidate evidence.
 // Keep the full geocode result/cache unchanged and never choose a fallback here.
-function formatAdministrativeAddress(result, adminMode) {
+function formatAdministrativeAddress(result: GeocodeResult, adminMode: AdminMode) {
   const conversion = result.administrativeConversion;
-  const unresolved = (administrativeStatus) => ({ updatedAddress: null, administrativeStatus });
+  const unresolved = (administrativeStatus: string) => ({
+    updatedAddress: null,
+    administrativeStatus,
+  });
 
   if (adminMode === 'off') return unresolved('disabled');
   if (adminMode === 'observe')
@@ -41,7 +46,10 @@ function formatAdministrativeAddress(result, adminMode) {
 
 // Names where lat/lon came from. Only the geocoder supplies coordinates: GeoNames,
 // WOF and the GIS polygons are cross-checks and never replace them.
-function formatCoordinateSource(result, candidate) {
+function formatCoordinateSource(
+  result: GeocodeResult,
+  candidate: Pick<Candidate, 'osmType' | 'osmId'>,
+) {
   if (result.mode === 'fixture') return { provider: 'fixture', dataset: 'synthetic' };
   if (result.mode !== 'nominatim') return null;
   return {
@@ -52,12 +60,18 @@ function formatCoordinateSource(result, candidate) {
   };
 }
 
+// A selection reference or a full candidate: each names the score differently.
+type ReviewSource = Pick<Candidate, 'label' | 'lat' | 'lon' | 'matchLevel' | 'osmType' | 'osmId'> &
+  Partial<Pick<Candidate, 'confidenceScore'> & Pick<CandidateRef, 'score'>>;
+
 // Review is presentation only: prefer the scoring engine's top reference,
 // otherwise use the first valid result in the existing evidence-ranked list.
 // This also supports scoring off, partial searches and older cache records.
-function formatReviewCandidate(result) {
+function formatReviewCandidate(result: GeocodeResult) {
   const top = result.selection?.top;
-  const candidate = hasCoordinates(top) ? top : result.candidates?.find(hasCoordinates);
+  const candidate: ReviewSource | undefined = hasCoordinates(top)
+    ? top
+    : result.candidates?.find(hasCoordinates);
   if (!candidate) return null;
   const score = candidate.confidenceScore ?? candidate.score;
   return {
@@ -73,9 +87,12 @@ function formatReviewCandidate(result) {
 }
 
 export function compactGeocodeResponse(
-  rawAddress,
-  result,
-  { adminMode = 'legacy', includeGoogleMapsUrl = false } = {},
+  rawAddress: string,
+  result: GeocodeResult,
+  {
+    adminMode = 'legacy',
+    includeGoogleMapsUrl = false,
+  }: { adminMode?: AdminMode; includeGoogleMapsUrl?: boolean } = {},
 ) {
   const scoring = result.selection;
   const suggested = result.suggested;

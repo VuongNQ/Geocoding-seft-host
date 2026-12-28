@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { compactGeocodeResponse } from '../../src/modules/geocoding/geocode-compact.mjs';
+import { compactGeocodeResponse } from '../../src/modules/geocoding/geocode-compact.ts';
 import { fakeRedis } from '../helpers/fake-redis.mjs';
 
 const raw = '  12/3 Đường Mẫu, Tổ 2, P.1, Q. Mẫu, HCM  ';

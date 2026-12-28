@@ -1,4 +1,4 @@
-import { NominatimError } from '../geocoding/index.mjs';
+import { NominatimError } from '../geocoding/index.ts';
 
 const MAX_BODY_BYTES = 8192;
 const SECURITY_HEADERS = {

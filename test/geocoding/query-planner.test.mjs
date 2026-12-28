@@ -8,12 +8,12 @@ import {
 import {
   getAdministrativeMapping,
   adminContextEvidence,
-} from '../../src/modules/administrative/admin-mapping.mjs';
+} from '../../src/modules/administrative/admin-mapping.ts';
 import {
   enrichPlan,
   discoverVariants,
   MAX_QUERY_VARIANTS,
-} from '../../src/modules/geocoding/query-planner.mjs';
+} from '../../src/modules/geocoding/query-planner.ts';
 
 function plan(normalized) {
   const parts = normalized.split(', ');

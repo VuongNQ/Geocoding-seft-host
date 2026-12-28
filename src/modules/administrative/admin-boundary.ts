@@ -1,12 +1,27 @@
 import { readFileSync } from 'node:fs';
 import { prepareBoundary, pointRelation, validPoint } from '../geodata/index.mjs';
 import { digest } from '../shared/index.ts';
+import type {
+  AdminBoundary,
+  BoundaryEvidence,
+  BoundaryMode,
+  BoundarySnapshot,
+  ConversionCandidate,
+  VerifiedPoint,
+} from './types.ts';
+
+type Ring = number[][];
+type Geometry =
+  { type: 'Polygon'; coordinates: Ring[] } | { type: 'MultiPolygon'; coordinates: Ring[][] };
 
 // Only local, reviewed GeoJSON is accepted. Caller provides an independently
 // verified point and accuracy. Geocoder candidate points are never fed here.
-export function createAdminBoundary({ mode = 'off', path } = {}) {
-  const shapes = new Map();
-  let snapshot;
+export function createAdminBoundary({
+  mode = 'off',
+  path,
+}: { mode?: BoundaryMode; path?: string } = {}): AdminBoundary {
+  const shapes = new Map<unknown, Geometry>();
+  let snapshot: BoundarySnapshot | undefined;
   if (mode !== 'off' && path) {
     try {
       const data = JSON.parse(readFileSync(path, 'utf8'));
@@ -22,7 +37,7 @@ export function createAdminBoundary({ mode = 'off', path } = {}) {
         const shape = prepareBoundary(feature.geometry);
         if (!/^\d{5}$/.test(code) || !shape || shapes.has(code))
           throw new Error('Invalid boundary');
-        shapes.set(code, shape.geometry);
+        shapes.set(code, shape.geometry as Geometry);
       }
       if (!shapes.size) throw new Error('Empty boundary file');
       snapshot = { date: data.date, source: data.source, sha256: digest(data), count: shapes.size };
@@ -30,7 +45,11 @@ export function createAdminBoundary({ mode = 'off', path } = {}) {
       shapes.clear();
     }
   }
-  function check(candidates, date, point) {
+  function check(
+    candidates: ConversionCandidate[],
+    date: string | undefined,
+    point: VerifiedPoint | null | undefined,
+  ): BoundaryEvidence {
     if (mode === 'off') return { status: 'disabled' };
     if (!snapshot || snapshot.date !== date) return { status: 'unavailable' };
     if (

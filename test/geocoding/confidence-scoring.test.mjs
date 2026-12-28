@@ -1,11 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {
-  scoreCandidate,
-  chooseCandidate,
-} from '../../src/modules/geocoding/confidence-scoring.mjs';
-import { compareCandidates } from '../../src/modules/geocoding/candidate-validation.mjs';
-import { geocode } from '../../src/modules/geocoding/geocode.mjs';
+import { scoreCandidate, chooseCandidate } from '../../src/modules/geocoding/confidence-scoring.ts';
+import { compareCandidates } from '../../src/modules/geocoding/candidate-validation.ts';
+import { geocode } from '../../src/modules/geocoding/geocode.ts';
 import { readConfig } from '../../src/modules/shared/config.ts';
 
 const plan = { parsed: { components: { ward: 'Phường Mẫu', city: 'Tỉnh Mẫu' } } };

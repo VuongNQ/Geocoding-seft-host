@@ -11,6 +11,7 @@ export function pointKey(address) {
     .replace(/\s+/gu, ' ')
     .replace(/\s*,\s*/gu, ',');
 }
+/** @param {{ mode?: string, path?: string }} [options] */
 export function createLocalAddressPoints({ mode = 'off', path } = {}) {
   const index = new Map();
   let state = { mode, status: 'disabled', records: 0 };

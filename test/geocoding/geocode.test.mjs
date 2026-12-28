@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import test from 'node:test';
-import { geocode, queryPlan } from '../../src/modules/geocoding/geocode.mjs';
-import { createProvider } from '../../src/modules/geocoding/provider.mjs';
+import { geocode, queryPlan } from '../../src/modules/geocoding/geocode.ts';
+import { createProvider } from '../../src/modules/geocoding/provider.ts';
 
 const locGiang = 'Lộc Giang, X. Ân Tường Đông, H. Hoài Ân, Bình Định';
 const fixture = createProvider({ mode: 'fixture' });
@@ -171,7 +171,7 @@ test('reported building starts bounded new-ward retries, without upgrading to an
 });
 
 test('partial upstream failure is distinguished from a completed search and blocks suggestions', async () => {
-  const { NominatimError } = await import('../../src/modules/geocoding/provider.mjs');
+  const { NominatimError } = await import('../../src/modules/geocoding/provider.ts');
   let attempts = 0;
   const provider = {
     mode: 'nominatim',

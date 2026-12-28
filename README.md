@@ -713,7 +713,7 @@ Mỗi module chỉ công khai những gì có trong `index.mjs` (hoặc `index.t
 
 Trước khi commit: `npm run format` định dạng code bằng Prettier, `npm run format:check` chỉ kiểm tra. Markdown và thư mục `examples/` không được định dạng tự động.
 
-Source đang chuyển dần sang TypeScript: `shared` và `address` đã xong, các module còn lại vẫn là `.mjs`. Node 24 chạy thẳng file `.ts`, không có bước build. Node chỉ bỏ type chứ không kiểm tra, nên phải chạy `npm run typecheck` trước khi commit. Import ghi rõ đuôi `.ts`; không dùng `enum`, `namespace` hay parameter properties.
+Source đang chuyển dần sang TypeScript: `shared`, `address`, `administrative` và `geocoding` đã xong, các module còn lại vẫn là `.mjs`. Node 24 chạy thẳng file `.ts`, không có bước build. Node chỉ bỏ type chứ không kiểm tra, nên phải chạy `npm run typecheck` trước khi commit. Import ghi rõ đuôi `.ts`; không dùng `enum`, `namespace` hay parameter properties.
 
 `npm test` kiểm tra parser, alias địa giới, query planner, xếp hạng, Nominatim Search/Reverse qua HTTP mô phỏng, GeoNames/WOF, boundary và benchmark. Không thay thế kiểm thử import/độ chính xác trên dữ liệu thực tế.
 

@@ -7,8 +7,8 @@ import { createLocalAddressPoints } from '../../src/modules/geodata/local-addres
 import {
   candidateFrom,
   compareCandidates,
-} from '../../src/modules/geocoding/candidate-validation.mjs';
-import { geocode } from '../../src/modules/geocoding/geocode.mjs';
+} from '../../src/modules/geocoding/candidate-validation.ts';
+import { geocode } from '../../src/modules/geocoding/geocode.ts';
 
 test('local exact points preserve house identity and expose conflicting records for review', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'drs-points-'));

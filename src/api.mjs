@@ -7,7 +7,7 @@ import {
   createGeocodeService,
   normalizeAddress,
   withGoogleMapsUrl,
-} from './modules/geocoding/index.mjs';
+} from './modules/geocoding/index.ts';
 import {
   disconnectSignal,
   readJson,

@@ -1,5 +1,5 @@
 import { createAddressParser, inputKey } from '../address/index.ts';
-import { createAdminBoundary, createAdminResolver } from '../administrative/index.mjs';
+import { createAdminBoundary, createAdminResolver } from '../administrative/index.ts';
 import { cachedProvider, createCache, createDeduplicator } from '../cache/index.mjs';
 import {
   createLocalAddressPoints,
@@ -8,11 +8,17 @@ import {
   createWofObserver,
 } from '../geodata/index.mjs';
 import { digest } from '../shared/index.ts';
-import { geocode } from './geocode.mjs';
-import { createProvider, NominatimError } from './provider.mjs';
+import { geocode } from './geocode.ts';
+import { createProvider, NominatimError } from './provider.ts';
+import type { AddressParser } from '../address/index.ts';
+import type { BoundaryMode } from '../administrative/index.ts';
+import type { Config, Env } from '../shared/index.ts';
+import type { GeocodeResult, Provider } from './types.ts';
+
+type CachedResult = GeocodeResult & { cache: { status: 'hit' | 'miss' | 'disabled' } };
 
 // Connects the data sources, the cache and the queue to the geocoder. HTTP stays in src/api.mjs.
-export function createGeocodeService(config, env = process.env) {
+export function createGeocodeService(config: Config, env: Env = process.env) {
   const localPoints = createLocalAddressPoints({
     mode: config.localPoints,
     path: env.LOCAL_ADDRESS_POINTS_FILE ?? 'data/address-points.jsonl',
@@ -39,7 +45,7 @@ export function createGeocodeService(config, env = process.env) {
   );
   const provider = createProvider({ mode: config.provider, baseUrl: env.NOMINATIM_URL });
   // The boundary check never does more than the resolver it supports.
-  function boundaryMode() {
+  function boundaryMode(): BoundaryMode {
     if (['off', 'legacy'].includes(config.admin)) return 'off';
     if (config.admin === 'observe' && config.boundary === 'apply') return 'observe';
     return config.boundary;
@@ -94,7 +100,7 @@ export function createGeocodeService(config, env = process.env) {
     maxQueued: config.maxQueued,
     queueTimeoutMs: config.queueTimeoutMs,
   });
-  const measured = {
+  const measured: Provider = {
     ...provider,
     async search(...args) {
       metrics.searchCalls++;
@@ -104,10 +110,10 @@ export function createGeocodeService(config, env = process.env) {
   if (provider.reverse) {
     measured.reverse = async (...args) => {
       metrics.reverseCalls++;
-      return provider.reverse(...args);
+      return provider.reverse!(...args);
     };
   }
-  const measuredParser = {
+  const measuredParser: AddressParser = {
     ...parser,
     async parse(...args) {
       metrics.parserCalls++;
@@ -116,7 +122,7 @@ export function createGeocodeService(config, env = process.env) {
   };
   const cached = cachedProvider(measured, cache);
 
-  function cacheable(result) {
+  function cacheable(result: GeocodeResult): boolean {
     return (
       result.searchStatus === 'complete' &&
       !(result.vnPolygon?.status === 'unavailable' && vnPolygon.status().status === 'ready') &&
@@ -127,7 +133,7 @@ export function createGeocodeService(config, env = process.env) {
     );
   }
 
-  async function execute(address, key, signal) {
+  async function execute(address: string, key: string, signal: AbortSignal) {
     const hit = await cache.get('response', key);
     if (hit) {
       metrics.responseHits++;
@@ -155,10 +161,10 @@ export function createGeocodeService(config, env = process.env) {
   }
 
   // Resolves to null when the service is busy, rejects when signal aborts.
-  function lookUp(address, signal) {
+  function lookUp(address: string, signal?: AbortSignal): Promise<CachedResult | null> {
     metrics.requests++;
     const key = inputKey(address);
-    return dedup.run(key, (jobSignal) => execute(address, key, jobSignal), signal);
+    return dedup.run(key, (jobSignal: AbortSignal) => execute(address, key, jobSignal), signal);
   }
 
   return {

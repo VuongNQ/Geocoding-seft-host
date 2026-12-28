@@ -1,25 +1,29 @@
 import { expandAdminPrefix, parsedAlley, parseAlleyRoad } from '../address/index.ts';
-import { verifiedAdminChain } from './candidate-validation.mjs';
-import { adminContextEvidence } from '../administrative/index.mjs';
+import { verifiedAdminChain } from './candidate-validation.ts';
+import { adminContextEvidence } from '../administrative/index.ts';
 import { normalizeText, roadKey } from '../shared/index.ts';
+import type { ParsedParts } from '../address/index.ts';
+import type { AdminContextEvidence } from '../administrative/index.ts';
+import type { NominatimRow, QueryPlan, QueryVariant } from './types.ts';
 
 export const MAX_QUERY_VARIANTS = 12;
-const planParts = (plan) => plan.parts ?? plan.normalized.split(', ');
-const contextOf = (plan, parsed) =>
+const planParts = (plan: QueryPlan): string[] => plan.parts ?? plan.normalized.split(', ');
+const contextOf = (plan: QueryPlan, parsed: ParsedParts): string[] =>
   planParts(plan).flatMap((part, index) =>
     !parsed.detailIndexes.includes(index)
       ? [part]
       : (parsed.localities ?? []).filter((l) => l.index === index).map((l) => l.value),
   );
-const join = (detail, context) => [detail, ...context].filter(Boolean).join(', ');
-const variantKey = (variant) =>
+const join = (detail: string | null, context: (string | null)[]): string =>
+  [detail, ...context].filter(Boolean).join(', ');
+const variantKey = (variant: QueryVariant): string =>
   variant.structured
     ? 'structured:' +
       JSON.stringify(Object.entries(variant.structured).sort()) +
       JSON.stringify(variant.viewbox ?? null)
     : 'free:' + normalizeText(variant.query) + JSON.stringify(variant.viewbox ?? null);
-function dedupe(variants) {
-  const seen = new Set();
+function dedupe(variants: QueryVariant[]): QueryVariant[] {
+  const seen = new Set<string>();
   return variants
     .filter((variant) => {
       if (!variant.query) return false;
@@ -31,7 +35,11 @@ function dedupe(variants) {
     .slice(0, MAX_QUERY_VARIANTS);
 }
 
-function structuredAddress(parsed, detail, context) {
+function structuredAddress(
+  parsed: ParsedParts,
+  detail: string,
+  context: string[],
+): Pick<QueryVariant, 'structured' | 'hypothesis'> | null {
   if (!parsed.components.city) return null;
   const { city, district, ward } = parsed.components;
   // Structured Nominatim has no general "ward" field. Use city/state for
@@ -44,12 +52,15 @@ function structuredAddress(parsed, detail, context) {
   const ambiguousLocality = unknown[0]?.value;
   if (parsed.components.hamlet) return null;
   if (!context.length) return null;
-  const structured = { street: detail, ...(ward ? { city: ward, state: city } : { city }) };
+  const structured: QueryVariant['structured'] = {
+    street: detail,
+    ...(ward ? { city: ward, state: city } : { city }),
+  };
   if (district || ambiguousLocality) structured.county = district || ambiguousLocality;
   return { structured, ...(ambiguousLocality && { hypothesis: 'ambiguous_locality_as_county' }) };
 }
 
-function ambiguousVariants(plan, parsed) {
+function ambiguousVariants(plan: QueryPlan, parsed: ParsedParts): QueryVariant[] {
   if (
     plan.adminMode !== 'apply' ||
     plan.contextSearch === 'off' ||
@@ -68,7 +79,7 @@ function ambiguousVariants(plan, parsed) {
     return [];
   const detail = plan.parts.slice(0, -conversion.sourceChain.length).join(', ');
   const base = parsed.alley?.road ?? parsed.components.road;
-  const full = targets.map((t) => ({
+  const full = targets.map((t): QueryVariant => ({
     kind: 'possible_admin_address',
     query: join(detail, t.chain),
     scope: parsed.components.house_number && base ? 'address' : 'detail',
@@ -77,7 +88,7 @@ function ambiguousVariants(plan, parsed) {
     evidence: { targetCode: t.code },
   }));
   const streets = base
-    ? targets.map((t) => ({
+    ? targets.map((t): QueryVariant => ({
         kind: 'possible_admin_street',
         query: join(base, t.chain),
         scope: 'street',
@@ -89,7 +100,7 @@ function ambiguousVariants(plan, parsed) {
   return [...full, ...streets];
 }
 
-function districtFallback(plan, parsed) {
+function districtFallback(plan: QueryPlan, parsed: ParsedParts): QueryVariant[] {
   if (
     plan.adminMode !== 'apply' ||
     plan.contextSearch === 'off' ||
@@ -102,10 +113,10 @@ function districtFallback(plan, parsed) {
   )
     return [];
   const road = parsed.alley?.road ?? parsed.components.road;
-  const context = plan.catalogContext.chain.map(expandAdminPrefix);
+  const context = plan.catalogContext!.chain.map(expandAdminPrefix);
   return [
     ...(parsed.components.house_number
-      ? [
+      ? ([
           {
             kind: 'legacy_district_address',
             query: join(parsed.components.house_number + ' ' + road, context),
@@ -113,7 +124,7 @@ function districtFallback(plan, parsed) {
             reviewOnly: true,
             hypothesis: 'ward_missing_in_reference_snapshot',
           },
-        ]
+        ] satisfies QueryVariant[])
       : []),
     {
       kind: 'legacy_district_street',
@@ -124,7 +135,7 @@ function districtFallback(plan, parsed) {
     },
   ];
 }
-function ruralVariants(plan, parsed) {
+function ruralVariants(plan: QueryPlan, parsed: ParsedParts): QueryVariant[] {
   if (plan.ruralSearch === 'off') return [];
   const { localities = [], components } = parsed;
   if (!localities.length) {
@@ -147,9 +158,9 @@ function ruralVariants(plan, parsed) {
         reviewOnly: true,
         hypothesis: 'unlabeled_locality',
       },
-      ...['thôn', 'ấp'].map((prefix) => ({
+      ...['thôn', 'ấp'].map((prefix): QueryVariant => ({
         kind: 'rural_unlabeled_locality',
-        query: join(prefix + ' ' + name, plan.areas.current),
+        query: join(prefix + ' ' + name, plan.areas!.current),
         scope: 'village',
         reviewOnly: true,
         hypothesis: 'unlabeled_locality_type',
@@ -167,7 +178,7 @@ function ruralVariants(plan, parsed) {
     plan.conversion.candidates?.length <= 4
       ? plan.conversion.candidates.map((t) => t.chain).filter((c) => c?.length === 2)
       : [];
-  const contexts = [
+  const contexts: { chain: string[]; reviewOnly?: boolean }[] = [
     ...(plan.areas ? [{ chain: plan.areas.current }] : []),
     ...possible.map((chain) => ({ chain, reviewOnly: true })),
     { chain: original },
@@ -178,7 +189,7 @@ function ruralVariants(plan, parsed) {
     localities.length > 1 ||
     parsed.unclassified.some((v) => v.index < locality.index),
   );
-  const villages = contexts.map(({ chain, reviewOnly: speculative }) => ({
+  const villages = contexts.map(({ chain, reviewOnly: speculative }): QueryVariant => ({
     kind: 'rural_locality',
     query: join(locality.value, chain),
     scope: 'village',
@@ -186,14 +197,14 @@ function ruralVariants(plan, parsed) {
   }));
   const roads =
     components.road && parsed.sources.road === 'rules'
-      ? contexts.map(({ chain }) => ({
+      ? contexts.map(({ chain }): QueryVariant => ({
           kind: 'rural_street',
           query: join(components.road, [locality.value, ...chain]),
           scope: 'street',
           reviewOnly: true,
         }))
       : [];
-  const names = contexts.map(({ chain, reviewOnly: speculative }) => ({
+  const names = contexts.map(({ chain, reviewOnly: speculative }): QueryVariant => ({
     kind: 'rural_locality_name',
     query: join(locality.name, chain),
     scope: 'village',
@@ -203,7 +214,7 @@ function ruralVariants(plan, parsed) {
   return [...villages, ...roads, ...names];
 }
 
-export function enrichPlan(plan, parsed) {
+export function enrichPlan(plan: QueryPlan, parsed: ParsedParts): QueryPlan {
   const components = parsed.components;
   const { house_number: house, road } = components;
   const mapped = plan.areas;
@@ -215,7 +226,7 @@ export function enrichPlan(plan, parsed) {
         : road
           ? 'street'
           : 'detail';
-  const existing = plan.variants.map((variant) => ({
+  const existing = plan.variants.map((variant): QueryVariant => ({
     ...variant,
     scope: variant.scope ?? (variant.kind === 'area_only' ? 'area' : samePathScope),
   }));
@@ -234,7 +245,7 @@ export function enrichPlan(plan, parsed) {
     return { ...plan, parsed, variants: existing, fullQueryOnly: true };
   }
   const high = existing.filter((variant) => variant.scope !== 'area');
-  const lower = [];
+  const lower: QueryVariant[] = [];
   // Only strip detail portions confidently identified by rules. Unclassified
   // components do not establish which original tokens can safely be removed.
   if (road && parsed.sources.road === 'rules' && parsed.detailIndexes.length && context.length) {
@@ -309,8 +320,8 @@ export function enrichPlan(plan, parsed) {
 // Add candidate-driven retries only with independent administrative context and
 // exact base-road evidence. Rows are not proof of house identity, their fields
 // merely justify bounded alternative searches; no assignment of a ward occurs.
-function observedRoadAliases(row) {
-  if (!['road', 'street'].includes(row.addresstype) && row.category !== 'highway') return [];
+function observedRoadAliases(row: NominatimRow): string[] {
+  if (!['road', 'street'].includes(row.addresstype!) && row.category !== 'highway') return [];
   return Object.entries(row.namedetails ?? {})
     .filter(
       ([key, value]) =>
@@ -321,7 +332,7 @@ function observedRoadAliases(row) {
     .flatMap(([, value]) => value.split(';').map((v) => v.trim()))
     .filter(Boolean);
 }
-function wardViewbox(row, plan) {
+function wardViewbox(row: NominatimRow, plan: QueryPlan): number[] | null {
   if (
     !plan.areas?.current?.length ||
     row.category !== 'boundary' ||
@@ -333,7 +344,7 @@ function wardViewbox(row, plan) {
       'city_district',
       'suburb',
       'administrative',
-    ].includes(row.addresstype)
+    ].includes(row.addresstype!)
   )
     return null;
   if (!row.name || normalizeText(row.name) !== normalizeText(plan.areas.current[0])) return null;
@@ -360,7 +371,7 @@ function wardViewbox(row, plan) {
   return [west, south, east, north];
 }
 
-export function discoverVariants(plan, rawRows) {
+export function discoverVariants(plan: QueryPlan, rawRows: NominatimRow[]): QueryVariant[] {
   const parsed = plan.parsed;
   if (
     plan.fullQueryOnly ||
@@ -375,13 +386,13 @@ export function discoverVariants(plan, rawRows) {
   const alley = parsedAlley(parsed);
   const baseRoad = alley?.road ?? road;
   const parts = planParts(plan);
-  const found = [];
+  const found: QueryVariant[] = [];
   for (const row of rawRows) {
     const address = row?.address;
     if (address?.country_code !== 'vn') continue;
     const catalogVerified =
       plan.adminMode === 'apply' && plan.areas && verifiedAdminChain(row, plan);
-    const ward = catalogVerified
+    const ward: AdminContextEvidence = catalogVerified
       ? { status: 'compatible', relationship: 'verified_mapping' }
       : adminContextEvidence(parts, address, plan);
     if (ward.status !== 'compatible') continue;
@@ -389,7 +400,7 @@ export function discoverVariants(plan, rawRows) {
     if (box) {
       found.push({
         kind: 'ward_biased_address',
-        query: join(house + ' ' + road, plan.areas.current),
+        query: join(house + ' ' + road, plan.areas!.current),
         scope: 'address',
         viewbox: box,
         hypothesis: 'verified_ward_bbox_bias',
@@ -397,7 +408,7 @@ export function discoverVariants(plan, rawRows) {
       });
       found.push({
         kind: 'ward_biased_street',
-        query: join(baseRoad, plan.areas.current),
+        query: join(baseRoad, plan.areas!.current),
         scope: 'street',
         viewbox: box,
         hypothesis: 'verified_ward_bbox_bias',
@@ -408,7 +419,7 @@ export function discoverVariants(plan, rawRows) {
     const observed =
       address.road ||
       address.street ||
-      (['road', 'street'].includes(row.addresstype) ? row.name : null);
+      (['road', 'street'].includes(row.addresstype!) ? row.name : null);
     if (typeof observed !== 'string') continue;
     const observedAlley = parseAlleyRoad(observed);
     const baseMatches = roadKey(observedAlley?.road ?? observed) === roadKey(baseRoad);

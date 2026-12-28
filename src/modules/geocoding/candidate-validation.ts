@@ -7,11 +7,30 @@ import {
   parsedAlley,
   parseAlleyRoad,
 } from '../address/index.ts';
-import { adminContextEvidence } from '../administrative/index.mjs';
+import { adminContextEvidence } from '../administrative/index.ts';
 import { normalizeText, roadKey, toneKey } from '../shared/index.ts';
+import type { AddressComponents, Locality } from '../address/index.ts';
+import type { AdminLevel, OsmAddress } from '../administrative/index.ts';
+import type {
+  AdministrationEvidence,
+  Candidate,
+  Evidence,
+  EvidenceStatus,
+  LocalityEvidence,
+  MatchLevel,
+  NominatimRow,
+  ObjectLevel,
+  QueryPlan,
+  QueryVariant,
+} from './types.ts';
+
+interface AdminEntry {
+  field: string;
+  value: string;
+}
 
 const villagePrefix = /^(thôn|ấp|làng|khu phố|xóm|bản|khóm|tổ(?: dân phố)?)\s+/iu;
-function nameKey(value) {
+function nameKey(value: unknown): string {
   const key = normalizeText(expandAdminPrefix(value))
     .replace(adminTypes, '')
     .replace(villagePrefix, '');
@@ -19,12 +38,19 @@ function nameKey(value) {
     ? 'hồ chí minh'
     : key;
 }
-const houseKey = (value) =>
+const houseKey = (value: unknown): string =>
   normalizeText(value)
     .replace(/^số\s+/iu, '')
     .replace(/\s*([/-])\s*/g, '$1');
-const validName = (a, b, key = nameKey) => Boolean(key(a) && toneKey(key(a)) === toneKey(key(b)));
-const evidence = (status, expected, actual, reason, extra = {}) => ({
+const validName = (a: unknown, b: unknown, key = nameKey): boolean =>
+  Boolean(key(a) && toneKey(key(a)) === toneKey(key(b)));
+const evidence = <E, A, X extends object = {}>(
+  status: EvidenceStatus,
+  expected: E | null | undefined,
+  actual: A | null | undefined,
+  reason: string,
+  extra: X = {} as X,
+): Evidence<E, A> & X => ({
   status,
   expected: expected ?? null,
   actual: actual ?? null,
@@ -35,29 +61,42 @@ const cityFields = ['city', 'state', 'province', 'region'];
 const districtFields = ['district', 'county', 'city_district'];
 const wardFields = ['ward', 'suburb', 'quarter', 'borough', 'municipality', 'town', 'village'];
 const adminFields = [...cityFields, ...districtFields, ...wardFields, 'neighbourhood'];
-const isWard = (value) => /^(phường|xã|thị trấn|đặc khu)\s+/iu.test(normalizeText(value));
-const isDistrict = (value) => /^(quận|huyện|thị xã)\s+/iu.test(normalizeText(value));
-const isCity = (value) => /^(tỉnh|thành phố)\s+/iu.test(normalizeText(value));
-const fieldsIn = (address, fields) => [
+const isWard = (value: unknown): boolean =>
+  /^(phường|xã|thị trấn|đặc khu)\s+/iu.test(normalizeText(value));
+const isDistrict = (value: unknown): boolean =>
+  /^(quận|huyện|thị xã)\s+/iu.test(normalizeText(value));
+const isCity = (value: unknown): boolean => /^(tỉnh|thành phố)\s+/iu.test(normalizeText(value));
+const fieldsIn = (address: OsmAddress | undefined, fields: string[]): string[] => [
   ...new Set(
     fields
       .map((key) => address?.[key])
-      .filter((value) => typeof value === 'string' && value.trim()),
+      .filter((value): value is string => Boolean(typeof value === 'string' && value.trim())),
   ),
 ];
-function namedLevel(value) {
+function namedLevel(value: unknown): AdminLevel | null {
   return isWard(value) ? 'ward' : isDistrict(value) ? 'district' : isCity(value) ? 'city' : null;
 }
-function administrativeEntries(address, object, name) {
+function administrativeEntries(
+  address: OsmAddress,
+  object: ObjectLevel,
+  name: string | null | undefined,
+): AdminEntry[] {
   const entries = adminFields
     .map((field) => ({ field, value: address[field] }))
-    .filter((entry) => typeof entry.value === 'string' && entry.value.trim());
+
+    .filter((entry): entry is AdminEntry =>
+      Boolean(typeof entry.value === 'string' && entry.value.trim()),
+    );
   if (name && ['ward', 'district', 'area'].includes(object)) {
     entries.push({ field: object === 'area' ? 'city' : object, value: name });
   }
   return entries;
 }
-function matchesAdministrativeTier(expected, level, entries) {
+function matchesAdministrativeTier(
+  expected: string,
+  level: AdminLevel,
+  entries: AdminEntry[],
+): boolean {
   return entries.some(({ field, value }) => {
     if (
       !validName(
@@ -66,7 +105,8 @@ function matchesAdministrativeTier(expected, level, entries) {
       )
     )
       return false;
-    const wardType = (v) => normalizeText(v).match(/^(phường|xã|thị trấn|đặc khu)\s+/u)?.[1];
+    const wardType = (v: unknown) =>
+      normalizeText(v).match(/^(phường|xã|thị trấn|đặc khu)\s+/u)?.[1];
     if (
       level === 'ward' &&
       wardType(expected) &&
@@ -89,8 +129,8 @@ function matchesAdministrativeTier(expected, level, entries) {
   });
 }
 
-function objectLevel(row) {
-  const type = row.addresstype;
+function objectLevel(row: NominatimRow): ObjectLevel {
+  const type = row.addresstype as string;
   if (type === 'house' || (type === 'building' && row.address?.house_number)) return 'address';
   if (type === 'building' || row.category === 'building') return 'building';
   if (['road', 'street'].includes(type) || row.category === 'highway') {
@@ -113,7 +153,11 @@ function objectLevel(row) {
   return 'unknown';
 }
 
-function adminEvidence(row, plan, object) {
+function adminEvidence(
+  row: NominatimRow,
+  plan: QueryPlan,
+  object: ObjectLevel,
+): AdministrationEvidence {
   const address = row.address ?? {};
   const parts = plan.parts ?? (plan.normalized ?? '').split(/,\s*/u).filter(Boolean);
   const context = adminContextEvidence(parts, address, plan);
@@ -135,7 +179,7 @@ function adminEvidence(row, plan, object) {
     if (matched && plan.adminMode === 'apply') {
       // A matching value must not mask another explicit, contradictory
       // province or ward in the same result. Old/current equivalents are allowed.
-      const expectedProvinces = chains.map((chain) => chain.at(-1));
+      const expectedProvinces = chains.map((chain) => chain.at(-1)!);
       const expectedWards = chains.map((chain) => chain[0]);
       const provinceConflict = fieldsIn(address, ['state', 'province']).some(
         (value) => !expectedProvinces.some((p) => validName(p, value)),
@@ -162,9 +206,9 @@ function adminEvidence(row, plan, object) {
       { context },
     );
   }
-  const p = plan.parsed?.components ?? {};
-  const levels = [];
-  const tierFields = [
+  const p: Partial<AddressComponents> = plan.parsed?.components ?? {};
+  const levels: NonNullable<AdministrationEvidence['levels']> = [];
+  const tierFields: [AdminLevel, string[]][] = [
     ['city', [...fieldsIn(address, cityFields), ...all.filter(isCity)]],
     [
       'district',
@@ -235,10 +279,15 @@ function adminEvidence(row, plan, object) {
   );
 }
 
-export function verifiedAdminChain(row, plan) {
+export function verifiedAdminChain(row: NominatimRow, plan: QueryPlan): boolean {
   return adminEvidence(row, plan, objectLevel(row)).status === 'match';
 }
-export function candidateFrom(row, kind, plan, variant = {}) {
+export function candidateFrom(
+  row: NominatimRow,
+  kind: Candidate['queryKind'],
+  plan: QueryPlan,
+  variant: Partial<QueryVariant> = {},
+): Candidate | null {
   if (!row || typeof row !== 'object' || Array.isArray(row) || row.address?.country_code !== 'vn')
     return null;
   if (
@@ -253,7 +302,7 @@ export function candidateFrom(row, kind, plan, variant = {}) {
     return null;
 
   const object = objectLevel(row);
-  const parsed = plan.parsed?.components ?? {};
+  const parsed: Partial<AddressComponents> = plan.parsed?.components ?? {};
   const expectedAlley = parsedAlley(plan.parsed);
   // Only a road object may use its own name as street evidence. A building
   // named after a street is not evidence that it actually sits on that road.
@@ -295,7 +344,7 @@ export function candidateFrom(row, kind, plan, variant = {}) {
     expectedAlley,
     actualAlley,
     alleyMatches
-      ? expectedAlley.evidence === 'explicit'
+      ? expectedAlley!.evidence === 'explicit'
         ? 'explicit_alley_match'
         : 'slash_number_hypothesis_supported_not_proven'
       : 'alley_not_verified',
@@ -306,14 +355,14 @@ export function candidateFrom(row, kind, plan, variant = {}) {
   const fullNumberMatch = validName(expectedNumber, number, houseKey);
   const explicitAlleyNumberMatch =
     alleyMatches &&
-    expectedAlley.evidence === 'explicit' &&
-    validName(expectedAlley.remainingHouseNumber, number, houseKey);
+    expectedAlley!.evidence === 'explicit' &&
+    validName(expectedAlley!.remainingHouseNumber, number, houseKey);
   const houseMatches = fullNumberMatch || Boolean(explicitAlleyNumberMatch);
   const possibleSuffix =
     !houseMatches &&
     alleyMatches &&
-    expectedAlley.evidence === 'hypothesis' &&
-    validName(expectedAlley.remainingHouseNumber, number, houseKey);
+    expectedAlley!.evidence === 'hypothesis' &&
+    validName(expectedAlley!.remainingHouseNumber, number, houseKey);
   const house = evidence(
     !expectedNumber
       ? 'not_requested'
@@ -345,7 +394,7 @@ export function candidateFrom(row, kind, plan, variant = {}) {
       'alley_only',
       'observed_alley_only',
       'updated_admin_street',
-    ].includes(kind) || ['area', 'street', 'alley', 'village'].includes(variant.scope);
+    ].includes(kind) || ['area', 'street', 'alley', 'village'].includes(variant.scope!);
   const localities = plan.parsed?.localities ?? [];
   const localityFields = [
     'hamlet',
@@ -356,7 +405,7 @@ export function candidateFrom(row, kind, plan, variant = {}) {
     'isolated_dwelling',
   ];
   const literalLocalities = fieldsIn(row.address ?? {}, localityFields);
-  const isSameLocality = (requested, actual) =>
+  const isSameLocality = (requested: Locality, actual: string) =>
     Boolean(
       localityName(requested.name) &&
       toneKey(localityName(requested.name)) === toneKey(localityName(actual)) &&
@@ -367,7 +416,7 @@ export function candidateFrom(row, kind, plan, variant = {}) {
     [...literalLocalities, row.name ?? ''].some((v) => isSameLocality(l, v)),
   );
   const localityMatches = matchedLocalities.length === localities.length;
-  const localityEvidence = localities.length
+  const localityEvidence: LocalityEvidence | null = localities.length
     ? evidence(
         localityMatches ? 'match' : matchedLocalities.length ? 'partial' : 'unknown',
         localities.map((l) => l.value),
@@ -404,7 +453,7 @@ export function candidateFrom(row, kind, plan, variant = {}) {
       !parsed.house_number &&
       !parsed.road &&
       (plan.detail ?? []).length === 1 &&
-      !plan.parsed.unclassified?.some((v) =>
+      !plan.parsed!.unclassified?.some((v) =>
         plan.areas
           ? v.index <
             (plan.parts?.length ?? plan.normalized.split(', ').length) - plan.areas.former.length
@@ -419,7 +468,7 @@ export function candidateFrom(row, kind, plan, variant = {}) {
         : parsed.road
           ? streetMatches && (expectedAlley?.evidence !== 'explicit' || alleyMatches)
           : detailNameMatch;
-  let matchLevel = object;
+  let matchLevel: MatchLevel = object;
   if (kind === 'area_only' || variant.scope === 'area') matchLevel = 'area';
   else if (exactAddress) matchLevel = 'address';
   else if (alleyMatches) matchLevel = 'alley';
@@ -458,7 +507,7 @@ export function candidateFrom(row, kind, plan, variant = {}) {
   };
 }
 
-const precisionOrder = {
+const precisionOrder: Record<MatchLevel, number> = {
   address: 8,
   building: 7,
   alley: 6,
@@ -470,12 +519,12 @@ const precisionOrder = {
   area: 1,
   unknown: 0,
 };
-function conflict(candidate, field) {
+function conflict(candidate: Candidate, field: keyof Candidate['validation']): number {
   return Number(candidate.validation?.[field]?.status === 'mismatch');
 }
 // Rank evidence for the requested detail ahead of broad administrative
 // objects. Review-only hypotheses never outrank independently verified detail.
-function evidenceTier(c) {
+function evidenceTier(c: Candidate): number {
   const admin = c.administrativeMatch === true;
   if (c.administrativeMatch === false) return 0;
   if (c.matchLevel === 'address' && c.detailMatches && admin) return 8;
@@ -495,7 +544,7 @@ function evidenceTier(c) {
   if (['ward', 'locality', 'district', 'area'].includes(c.matchLevel)) return 2;
   return 1;
 }
-export function compareCandidates(a, b) {
+export function compareCandidates(a: Candidate, b: Candidate): number {
   return (
     evidenceTier(b) - evidenceTier(a) ||
     Number(Boolean(a.reviewOnly)) - Number(Boolean(b.reviewOnly)) ||

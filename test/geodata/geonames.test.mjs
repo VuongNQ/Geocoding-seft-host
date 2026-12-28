@@ -5,8 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { createObserver } from '../../src/modules/geodata/geonames.mjs';
-import { geocode, queryPlan } from '../../src/modules/geocoding/geocode.mjs';
-import { createProvider } from '../../src/modules/geocoding/provider.mjs';
+import { geocode, queryPlan } from '../../src/modules/geocoding/geocode.ts';
+import { createProvider } from '../../src/modules/geocoding/provider.ts';
 
 function testObserver(t) {
   const dir = mkdtempSync(join(tmpdir(), 'drs-geonames-'));

@@ -1,4 +1,17 @@
-function distanceMeters(a, b) {
+import type { AddressComponents } from '../address/index.ts';
+import type { AdminLevel } from '../administrative/index.ts';
+import type { Coordinates } from './coordinates.ts';
+import type {
+  AdministrationEvidence,
+  Candidate,
+  CandidateRef,
+  ConfidenceBreakdown,
+  LocalPoints,
+  QueryPlan,
+  Selection,
+} from './types.ts';
+
+function distanceMeters(a: Coordinates, b: Coordinates): number {
   const rad = Math.PI / 180;
   const dLat = (a.lat - b.lat) * rad,
     dLon = (a.lon - b.lon) * rad;
@@ -8,16 +21,26 @@ function distanceMeters(a, b) {
   return 6371000 * 2 * Math.asin(Math.sqrt(Math.min(1, h)));
 }
 
-export function scoreCandidate(candidate, plan, localPoints) {
-  const v = candidate.validation ?? {},
-    p = plan.parsed?.components ?? {};
-  const admin = v.administration ?? {};
-  const adminLevel = (levels) =>
+export function scoreCandidate(
+  candidate: Candidate,
+  plan: QueryPlan,
+  localPoints?: LocalPoints | null,
+): Candidate {
+  const v: Partial<Candidate['validation']> = candidate.validation ?? {},
+    p: Partial<AddressComponents> = plan.parsed?.components ?? {};
+  const admin: Partial<AdministrationEvidence> = v.administration ?? {};
+  const adminLevel = (levels: AdminLevel[]) =>
     admin.status === 'match'
       ? 'match'
       : ((admin.levels ?? []).find((l) => levels.includes(l.level))?.status ?? 'unknown');
-  const parts = [];
-  const add = (field, weight, requested, status, fraction = status === 'match' ? 1 : 0) => {
+  const parts: ConfidenceBreakdown['components'] = [];
+  const add = (
+    field: string,
+    weight: number,
+    requested: boolean,
+    status: string,
+    fraction = status === 'match' ? 1 : 0,
+  ) => {
     if (requested) parts.push({ field, weight, status, earned: weight * fraction });
   };
   add('house', 30, Boolean(v.house?.expected), v.house?.status ?? 'unknown');
@@ -36,7 +59,7 @@ export function scoreCandidate(candidate, plan, localPoints) {
     !p.road &&
     Boolean(p.hamlet || (plan.areas && plan.detail?.length === 1));
   const locality = Boolean(v.locality || bareLocality);
-  if (explicitAlley) add('alley', locality ? 5 : 10, true, v.alley.status);
+  if (explicitAlley) add('alley', locality ? 5 : 10, true, v.alley!.status);
   if (v.locality)
     add(
       'locality',
@@ -78,13 +101,25 @@ export function scoreCandidate(candidate, plan, localPoints) {
 }
 
 // Highest score first; a stable sort keeps the evidence ranking between equal scores.
-export const compareScores = (a, b) => b.confidenceScore - a.confidenceScore;
+export const compareScores = (a: Candidate, b: Candidate): number =>
+  b.confidenceScore! - a.confidenceScore!;
 
 export function chooseCandidate(
-  results,
-  { searchStatus = 'complete', mode = 'apply', minScore = 80, minMargin = 10 } = {},
-) {
-  const eligible = (c) => !c.reviewOnly && c.administrativeMatch === true && c.detailMatches;
+  results: Candidate[],
+  {
+    searchStatus = 'complete',
+    mode = 'apply',
+    minScore = 80,
+    minMargin = 10,
+  }: {
+    searchStatus?: 'complete' | 'partial';
+    mode?: 'off' | 'apply';
+    minScore?: number;
+    minMargin?: number;
+  } = {},
+): { suggested: Candidate | null; selection?: Selection } {
+  const eligible = (c: Candidate) =>
+    !c.reviewOnly && c.administrativeMatch === true && c.detailMatches;
   const addresses = results.filter((c) => eligible(c) && c.matchLevel === 'address');
   const villages = results.filter((c) => eligible(c) && c.matchLevel === 'village');
   const pool = addresses.length ? addresses : villages;
@@ -93,7 +128,7 @@ export function chooseCandidate(
   // Compare evidence only within the strongest eligible precision class. The
   // best broad fallback is never a competing verified house or village.
   const ranked = [...pool].sort(compareScores);
-  const samePoint = (a, b) =>
+  const samePoint = (a: Candidate, b: Candidate) =>
     a.lat === b.lat &&
     a.lon === b.lon &&
     ((a.osmType && a.osmId && a.osmType === b.osmType && a.osmId === b.osmId) ||
@@ -104,18 +139,18 @@ export function chooseCandidate(
   const top = distinct[0] ?? results[0] ?? null,
     runner = distinct[1] ?? (!distinct.length ? results[1] : null) ?? null;
   const margin =
-    distinct.length > 1 && top && runner ? top.confidenceScore - runner.confidenceScore : null;
-  let reason;
-  let suggested = null;
+    distinct.length > 1 && top && runner ? top.confidenceScore! - runner.confidenceScore! : null;
+  let reason: Selection['reason'];
+  let suggested: Candidate | null = null;
   if (searchStatus !== 'complete') reason = 'search_incomplete';
   else if (!distinct.length) reason = top ? 'no_verified_detail' : 'no_candidate';
-  else if (top.confidenceScore < minScore) reason = 'below_min_score';
-  else if (distinct.length > 1 && margin < minMargin) reason = 'ambiguous_score_margin';
+  else if (top!.confidenceScore! < minScore) reason = 'below_min_score';
+  else if (distinct.length > 1 && margin! < minMargin) reason = 'ambiguous_score_margin';
   else {
     suggested = top;
     reason = distinct.length > 1 ? 'score_margin_passed' : 'single_verified_candidate';
   }
-  const ref = (c) =>
+  const ref = (c: Candidate | null): CandidateRef | null =>
     c
       ? {
           label: c.label,
@@ -124,7 +159,7 @@ export function chooseCandidate(
           lat: c.lat,
           lon: c.lon,
           matchLevel: c.matchLevel,
-          score: c.confidenceScore,
+          score: c.confidenceScore!,
         }
       : null;
   return {

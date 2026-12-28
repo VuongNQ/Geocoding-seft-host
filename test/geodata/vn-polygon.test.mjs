@@ -11,8 +11,8 @@ import {
   GIS,
 } from '../../src/modules/geodata/vn-polygon.mjs';
 import { readConfig } from '../../src/modules/shared/config.ts';
-import { geocode } from '../../src/modules/geocoding/geocode.mjs';
-import { compactGeocodeResponse } from '../../src/modules/geocoding/geocode-compact.mjs';
+import { geocode } from '../../src/modules/geocoding/geocode.ts';
+import { compactGeocodeResponse } from '../../src/modules/geocoding/geocode-compact.ts';
 import { importVnPolygon, indexAreas } from '../../scripts/import-vn-polygon.mjs';
 
 const ring = (x, y, w) => [

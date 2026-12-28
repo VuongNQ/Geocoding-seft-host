@@ -1,11 +1,26 @@
+import type {
+  ErrorDetails,
+  NominatimRow,
+  Provider,
+  ReverseOptions,
+  SearchOptions,
+} from './types.ts';
+
 export class NominatimError extends Error {
-  constructor(reason, details = {}) {
+  declare details: ErrorDetails;
+  constructor(reason: string, details: Record<string, unknown> = {}) {
     super(reason);
     this.details = { reason, ...details };
   }
 }
 
-function mockPlace(name, hierarchy, lat, lon, addresstype) {
+function mockPlace(
+  name: string,
+  hierarchy: Record<string, string>,
+  lat: number,
+  lon: number,
+  addresstype: string,
+): NominatimRow {
   return {
     name,
     lat,
@@ -17,7 +32,7 @@ function mockPlace(name, hierarchy, lat, lon, addresstype) {
 }
 
 // Synthetic coordinates and responses for demonstrating the UI and matching logic.
-const fixtures = new Map([
+const fixtures = new Map<string, NominatimRow[]>([
   [
     'lộc giang, xã hoài ân, gia lai',
     [
@@ -43,7 +58,7 @@ const fixtures = new Map([
 const MAX_TIMEOUT_MS = 8000;
 const STRUCTURED_FIELDS = new Set(['street', 'city', 'county', 'state', 'postalcode']);
 
-function invalid(parameter) {
+function invalid(parameter: string): NominatimError {
   return new NominatimError('invalid_request', { parameter });
 }
 
@@ -54,7 +69,7 @@ function validateTimeout(timeoutMs = MAX_TIMEOUT_MS) {
   return timeoutMs;
 }
 
-function coordinate(value, min, max, parameter) {
+function coordinate(value: unknown, min: number, max: number, parameter: string): number {
   if (typeof value !== 'number' && (typeof value !== 'string' || value.trim() === '')) {
     throw invalid(parameter);
   }
@@ -65,7 +80,7 @@ function coordinate(value, min, max, parameter) {
 
 // Use a soft geographic bias, never a bounded filter. Internally the supplied
 // corners are understood as west, south, east, north (longitude/latitude).
-function validateViewbox(viewbox) {
+function validateViewbox(viewbox: unknown): string {
   const parts = typeof viewbox === 'string' ? viewbox.split(',') : viewbox;
   if (!Array.isArray(parts) || parts.length !== 4) throw invalid('viewbox');
   const [west, south, east, north] = parts.map((part, i) =>
@@ -75,8 +90,11 @@ function validateViewbox(viewbox) {
   return [west, south, east, north].join(',');
 }
 
-function searchParameters(query, { structured, viewbox, includeNames } = {}) {
-  const parameters = {
+function searchParameters(
+  query: unknown,
+  { structured, viewbox, includeNames }: SearchOptions = {},
+): Record<string, string> {
+  const parameters: Record<string, string> = {
     format: 'jsonv2',
     countrycodes: 'vn',
     addressdetails: '1',
@@ -105,7 +123,7 @@ function searchParameters(query, { structured, viewbox, includeNames } = {}) {
   return parameters;
 }
 
-function reverseParameters(lat, lon, { zoom = 18 } = {}) {
+function reverseParameters(lat: unknown, lon: unknown, { zoom = 18 }: ReverseOptions = {}) {
   if (!Number.isInteger(zoom) || zoom < 0 || zoom > 18) throw invalid('zoom');
   return {
     lat: coordinate(lat, -90, 90, 'lat'),
@@ -117,7 +135,13 @@ function reverseParameters(lat, lon, { zoom = 18 } = {}) {
   };
 }
 
-export function createProvider({ mode = 'fixture', baseUrl }) {
+export function createProvider({
+  mode = 'fixture',
+  baseUrl,
+}: {
+  mode?: Provider['mode'];
+  baseUrl?: string;
+}): Provider {
   if (mode === 'off')
     return {
       mode,
@@ -157,9 +181,14 @@ export function createProvider({ mode = 'fixture', baseUrl }) {
   const base = new URL(baseUrl);
   if (!['http:', 'https:'].includes(base.protocol)) throw new Error('Invalid Nominatim URL');
 
-  async function get(path, parameters, { timeoutMs, signal: callerSignal } = {}) {
+  // The response is not validated here, hence any.
+  async function get(
+    path: string,
+    parameters: Record<string, string | number>,
+    { timeoutMs, signal: callerSignal }: { timeoutMs?: number; signal?: AbortSignal } = {},
+  ): Promise<any> {
     const url = new URL(path, base);
-    url.search = new URLSearchParams(parameters);
+    url.search = new URLSearchParams(parameters as Record<string, string>).toString();
     const timeout = AbortSignal.timeout(validateTimeout(timeoutMs));
     const signal = callerSignal ? AbortSignal.any([timeout, callerSignal]) : timeout;
     try {
