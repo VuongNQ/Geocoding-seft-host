@@ -21,6 +21,16 @@ export function send(response: ServerResponse, status: number, data: unknown): v
   response.end(JSON.stringify(data));
 }
 
+// The envelope of 101-hds-drs-map, used by /api/geocode.
+export function sendEnvelope(
+  response: ServerResponse,
+  code: number,
+  message: string,
+  data: unknown = null,
+): void {
+  send(response, code, { code, message, data });
+}
+
 export function sendBusy(response: ServerResponse): void {
   response.setHeader('Retry-After', '2');
   send(response, 429, { error: 'busy' });

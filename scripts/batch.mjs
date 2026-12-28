@@ -112,7 +112,7 @@ function csvRow(values) {
 
 async function geocode(endpoint, address) {
   try {
-    const response = await fetch(endpoint.replace(/\/+$/, '') + '/api/geocode', {
+    const response = await fetch(endpoint.replace(/\/+$/, '') + '/api/geocode/raw', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...apiKeyHeader() },
       redirect: 'error',

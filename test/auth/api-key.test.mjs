@@ -47,7 +47,7 @@ test('address endpoints require the key, health and page stay reachable', async 
       headers: { 'Content-Type': 'application/json', ...headers },
       body: JSON.stringify({ address: 'Phường Bồng Sơn, Gia Lai' }),
     });
-  for (const path of ['/api/geocode', '/api/geocode/compact', '/api/address/convert']) {
+  for (const path of ['/api/geocode/raw', '/api/geocode/compact', '/api/address/convert']) {
     assert.equal((await post(path)).status, 401, path);
     assert.equal((await post(path, { 'X-API-Key': key + 'x' })).status, 401, path);
     assert.equal((await post(path, apiKeyHeader(key))).status, 200, path);

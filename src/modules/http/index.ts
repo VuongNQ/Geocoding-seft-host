@@ -3,6 +3,7 @@ export {
   readJson,
   send,
   sendBusy,
+  sendEnvelope,
   sendFailure,
   sendIncomplete,
   setSecurityHeaders,

@@ -6,6 +6,8 @@ import { createAddressConfirmations } from './modules/confirmations/index.ts';
 import {
   compactGeocodeResponse,
   createGeocodeService,
+  geocodeItem,
+  itemErrors,
   normalizeAddress,
   withGoogleMapsUrl,
 } from './modules/geocoding/index.ts';
@@ -14,6 +16,7 @@ import {
   readJson,
   send,
   sendBusy,
+  sendEnvelope,
   sendFailure,
   sendIncomplete,
   setSecurityHeaders,
@@ -194,7 +197,8 @@ async function handleGeocodeCompact({
   );
 }
 
-async function handleGeocode({
+// The full evidence, for the page, the scripts and address confirmations.
+async function handleGeocodeRaw({
   request,
   response,
   address,
@@ -222,7 +226,7 @@ async function handleGeocode({
 }
 
 const addressRoutes = new Map<string, AddressRoute>([
-  ['/api/geocode', { apiKey: true, handle: withMapOption(handleGeocode) }],
+  ['/api/geocode/raw', { apiKey: true, handle: withMapOption(handleGeocodeRaw) }],
   ['/api/geocode/compact', { apiKey: true, handle: withMapOption(handleGeocodeCompact) }],
   ['/api/address/convert', { apiKey: true, handle: handleConvert }],
   ['/api/geocode/confirm', { apiKey: false, handle: withConfirmationToken(handleConfirm) }],
@@ -264,6 +268,42 @@ async function handleAddressRequest(
   }
 }
 
+// Synthetic coordinates must not pass for real ones where they are stored.
+const providerName = provider.mode === 'fixture' ? 'fixture' : 'nominatim';
+
+// Called by 101-hds-drs-map, with its request item, result and envelope.
+async function handleGeocode(request: IncomingMessage, response: ServerResponse) {
+  if (!apiKey.authorized(request.headers['x-api-key'])) {
+    return sendEnvelope(response, 401, 'Invalid API key');
+  }
+  if (!isJson(request)) return sendEnvelope(response, 415, 'Expected application/json');
+  if (active >= maxRequests) {
+    response.setHeader('Retry-After', '2');
+    return sendEnvelope(response, 429, 'Service busy');
+  }
+  active++;
+  const signal = disconnectSignal(response);
+  try {
+    const { data, status, error } = await readJson(request);
+    if (status === 413) return sendEnvelope(response, 413, 'Request too large');
+    const errors = error ? [{ loc: ['body'], msg: 'invalid JSON' }] : itemErrors(data);
+    if (errors.length) {
+      return sendEnvelope(response, 422, 'Cannot process the given data', { errors });
+    }
+    return sendEnvelope(
+      response,
+      200,
+      'OK',
+      await geocodeItem(data, lookUp, { signal, provider: providerName }),
+    );
+  } catch {
+    if (signal.aborted) return;
+    return sendEnvelope(response, 500, 'Internal server error');
+  } finally {
+    active--;
+  }
+}
+
 // Node applies the longer of the two timeouts to the body, whichever name it has,
 // so headersTimeout (60 s by default) must stay below requestTimeout.
 const timeouts = {
@@ -279,6 +319,7 @@ const server = createServer(timeouts, (request, response) => {
     if (asset) return response.writeHead(200, { 'Content-Type': asset.type }).end(asset.data);
     if (path === '/api/health') return handleHealth(response);
   }
+  if (request.method === 'POST' && path === '/api/geocode') return handleGeocode(request, response);
   const route = request.method === 'POST' && addressRoutes.get(path);
   if (!route) return send(response, 404, { error: 'not_found' });
   return handleAddressRequest(request, response, route);

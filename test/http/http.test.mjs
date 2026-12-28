@@ -108,11 +108,11 @@ test('HTTP server: security headers, bad requests and shared health checks', asy
   };
   const address = JSON.stringify({ address: 'Phường Bồng Sơn, Gia Lai' });
   assert.deepEqual(await post('/api/missing', address), [404, 'not_found']);
-  assert.deepEqual(await post('/api/geocode', address, 'text/plain'), [415, 'expected_json']);
-  assert.deepEqual(await post('/api/geocode', '{'), [400, 'invalid_json']);
-  assert.deepEqual(await post('/api/geocode', 'null'), [400, 'invalid_address']);
+  assert.deepEqual(await post('/api/geocode/raw', address, 'text/plain'), [415, 'expected_json']);
+  assert.deepEqual(await post('/api/geocode/raw', '{'), [400, 'invalid_json']);
+  assert.deepEqual(await post('/api/geocode/raw', 'null'), [400, 'invalid_address']);
   const tooLarge = JSON.stringify({ address: 'a'.repeat(9000) });
-  assert.deepEqual(await post('/api/geocode', tooLarge), [413, 'request_too_large']);
+  assert.deepEqual(await post('/api/geocode/raw', tooLarge), [413, 'request_too_large']);
   const badDate = JSON.stringify({ address: 'Phường Bồng Sơn, Gia Lai', sourceDate: 1 });
   assert.deepEqual(await post('/api/address/convert', badDate), [
     400,
@@ -169,7 +169,7 @@ test('compact reports an interrupted search without candidates as 503, the full 
   assert.equal(compact.status, 503);
   assert.equal(compact.headers.get('retry-after'), '2');
   assert.deepEqual(await compact.json(), { error: 'search_incomplete', reason: 'upstream_http' });
-  const full = await post('/api/geocode');
+  const full = await post('/api/geocode/raw');
   assert.equal(full.status, 200);
   assert.equal((await full.json()).searchStatus, 'partial');
 });

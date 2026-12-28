@@ -1,3 +1,4 @@
+export { geocodeItem, itemErrors } from './geocode-item.ts';
 export { compactGeocodeResponse } from './geocode-compact.ts';
 export { createGeocodeService } from './geocode-service.ts';
 export { normalizeAddress } from './geocode.ts';

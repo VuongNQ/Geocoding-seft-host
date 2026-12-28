@@ -236,11 +236,11 @@ macOS / Linux / WSL (Windows PowerShell dùng ví dụ API ở mục 7):
 ```sh
 curl -i http://127.0.0.1:3000/api/health
 
-curl -fsS http://127.0.0.1:3000/api/geocode \
+curl -fsS http://127.0.0.1:3000/api/geocode/raw \
   -H 'Content-Type: application/json' \
   -d '{"address":"53/5a Đường Nhiêu Tứ, Phú Nhuận, Hồ Chí Minh"}'
 
-curl -fsS http://127.0.0.1:3000/api/geocode \
+curl -fsS http://127.0.0.1:3000/api/geocode/raw \
   -H 'Content-Type: application/json' \
   -d '{"address":"Lộc Giang, X. Ân Tường Đông, H. Hoài Ân, Bình Định"}'
 ```
@@ -450,7 +450,7 @@ Invoke-RestMethod -Uri "$apiUrl/api/health" | ConvertTo-Json -Depth 30
 
 $payload = @{ address = '53/5a Đường Nhiêu Tứ, Phú Nhuận, Hồ Chí Minh' } | ConvertTo-Json -Compress
 $body = [System.Text.Encoding]::UTF8.GetBytes($payload)
-$result = Invoke-RestMethod -Method Post -Uri "$apiUrl/api/geocode" -ContentType 'application/json; charset=utf-8' -Body $body
+$result = Invoke-RestMethod -Method Post -Uri "$apiUrl/api/geocode/raw" -ContentType 'application/json; charset=utf-8' -Body $body
 $result | ConvertTo-Json -Depth 100
 
 $compact = Invoke-RestMethod -Method Post -Uri "$apiUrl/api/geocode/compact" -ContentType 'application/json; charset=utf-8' -Body $body
@@ -577,7 +577,7 @@ Sau mỗi lần tra cứu, khối **JSON tra cứu đầy đủ** hiển thị �
 
 ### API rút gọn cho DRS Map — POST /api/geocode/compact
 
-Dùng cùng body `{"address":"..."}` như `POST /api/geocode`. Endpoint mới dùng chung luồng Rules Parser, catalog hành chính, Confidence Scoring, cache và dedup; chỉ rút gọn JSON ở bước trả response. Không phát sinh truy vấn Nominatim bổ sung để tạo response. API đầy đủ và các API xác nhận thủ công vẫn giữ nguyên.
+Dùng cùng body `{"address":"..."}` như `POST /api/geocode/raw`. Endpoint mới dùng chung luồng Rules Parser, catalog hành chính, Confidence Scoring, cache và dedup; chỉ rút gọn JSON ở bước trả response. Không phát sinh truy vấn Nominatim bổ sung để tạo response. API đầy đủ và các API xác nhận thủ công vẫn giữ nguyên.
 
 ```bash
 curl -fsS http://127.0.0.1:3000/api/geocode/compact \
@@ -649,9 +649,82 @@ jq '[.[] | select(.status == "needs_review") |
 
 Test riêng: `node --test test/geocoding/geocode-compact.test.mjs`.
 
+### API tra một địa chỉ cho DRS Map — POST /api/geocode
+
+Dành cho `101-hds-drs-map` gọi nội bộ. Body và `data` giống một phần tử `items` trong request và response của `POST /api/v1/geocodes/batch` bên 101, thêm `geocode` là dữ liệu để lưu vào bảng `address_geocodes`. Đổi contract thì phải sửa cả hai service.
+
+```bash
+curl -fsS http://127.0.0.1:3000/api/geocode \
+  -H 'Content-Type: application/json' \
+  -d '{"address":"Lộc Giang, X. Ân Tường Đông, H. Hoài Ân, Bình Định","external_ref":"HD001","address_type":"rs"}'
+```
+
+```json
+{
+  "code": 200,
+  "message": "OK",
+  "data": {
+    "external_ref": "HD001",
+    "address_type": "rs",
+    "status": "LOCATED",
+    "location": { "lat": 14.28, "lng": 108.95 },
+    "is_approximate_location": true,
+    "location_storable_until": null,
+    "geocode": {
+      "address": "Lộc Giang, X. Ân Tường Đông, H. Hoài Ân, Bình Định",
+      "status": "found",
+      "lat": 14.28,
+      "lng": 108.95,
+      "precision": "APPROXIMATE",
+      "partial_match": false,
+      "formatted_address": "Lộc Giang, Xã Hoài Ân, Gia Lai, Việt Nam",
+      "score": 0.89,
+      "review_reason": "area_only",
+      "candidates": [
+        {
+          "lat": 14.28,
+          "lng": 108.95,
+          "formatted_address": "Lộc Giang, Xã Hoài Ân, Gia Lai, Việt Nam",
+          "precision": "APPROXIMATE",
+          "partial_match": false,
+          "score": 0.89
+        }
+      ],
+      "error_message": null,
+      "provider": "nominatim",
+      "geocoded_at": "2026-12-28T04:19:15.533Z"
+    }
+  }
+}
+```
+
+- `address` bắt buộc, tối đa 500 ký tự; `external_ref` (tối đa 50) và `address_type` (tối đa 20) tùy chọn, trả lại nguyên vẹn.
+- `LOCATED`: có tọa độ. `is_approximate_location=false` chỉ khi khớp đúng số nhà và được Confidence Scoring chọn; tâm thôn/xã và mọi kết quả `needs_review` đều là `true`.
+- `NO_GEOCODE`: không có ứng viên, hoặc ứng viên nằm ngoài khu vực hành chính ghi trong địa chỉ.
+- `GEOCODING_UNAVAILABLE`: geocoder tắt, lỗi, bận, tra cứu dở dang hoặc quá 30 giây; gửi lại sau. HTTP vẫn là 200.
+- `location_storable_until` luôn `null` vì tọa độ OSM không có hạn lưu.
+- `geocode`: tên trường trùng tên cột của `address_geocodes`; `null` khi địa chỉ không có chữ hoặc số.
+
+| Trường | Giá trị |
+|---|---|
+| `status` | `found`, `not_found`, `error`, ứng với `LOCATED`, `NO_GEOCODE`, `GEOCODING_UNAVAILABLE` |
+| `precision` | `ROOFTOP`: đúng số nhà; `GEOMETRIC_CENTER`: tòa nhà, hẻm, đường; `APPROXIMATE`: khu vực. Tọa độ đã chọn luôn là `APPROXIMATE` khi `is_approximate_location=true`; mức khớp gốc nằm trong `candidates` |
+| `partial_match` | `true` khi chưa khớp đủ phần chi tiết hoặc khu vực hành chính của địa chỉ |
+| `score` | Điểm Confidence Scoring chia 100, từ 0 tới 1; `null` khi tắt chấm điểm. Không cùng công thức với điểm 101 tự chấm |
+| `review_reason` | `null`: tin được; `area_only`: chỉ là tâm thôn; còn lại là `reason` của `/raw`, ví dụ `below_min_score` |
+| `candidates` | Mọi ứng viên có tọa độ, kể cả ứng viên bị loại khi `status=not_found` |
+| `error_message` | Mã lỗi khi `status=error`, ví dụ `busy`, `timeout`, `upstream_timeout`; không chứa địa chỉ |
+| `provider` | `nominatim`, hoặc `fixture` khi chạy dữ liệu giả lập |
+| `geocoded_at` | Thời điểm 102 trả lời (UTC); kết quả lấy từ cache có thể được tra trước đó |
+
+- 101 tự đặt `address_key` (từ `address`), `expires_at` (theo cấu hình TTL), `id`, `created_at` và `updated_at`.
+- Lỗi cũng dùng `{code, message, data}`: 401, 413, 415, 422 (`data.errors`), 429, 500. API này không lưu hợp đồng như bên 101.
+
+**Thay đổi không tương thích:** response đầy đủ trước đây của `POST /api/geocode` (`candidates`, `attempts`, `suggested`, `confirmationReceipt`...) nay ở `POST /api/geocode/raw`, giữ nguyên request, response và mã lỗi. UI, `npm run batch` và `benchmark:geocode` dùng `/raw`.
+
 ### Link mở Google Maps — `includeGoogleMapsUrl`
 
-Thêm `"includeGoogleMapsUrl": true` vào body của `POST /api/geocode` hoặc `POST /api/geocode/compact` để nhận thêm `googleMapsUrl`. Mặc định là `false` và response không có trường này. Giá trị không phải boolean trả HTTP 400 `invalid_include_google_maps_url`.
+Thêm `"includeGoogleMapsUrl": true` vào body của `POST /api/geocode/raw` hoặc `POST /api/geocode/compact` để nhận thêm `googleMapsUrl`. Mặc định là `false` và response không có trường này. Giá trị không phải boolean trả HTTP 400 `invalid_include_google_maps_url`.
 
 ```bash
 curl -fsS http://127.0.0.1:3000/api/geocode/compact \
@@ -771,7 +844,7 @@ docker compose restart demo
 docker compose exec demo ls -lh /app/data/geonames.sqlite
 ```
 
-Kiểm tra `geonames.status` và `snapshot` trong **POST /api/geocode**, không phải health API. `unavailable` cho biết chưa đọc được chỉ mục; `disabled` cho biết đã tắt quan sát. Không cần dừng hay import lại Nominatim để cập nhật GeoNames.
+Kiểm tra `geonames.status` và `snapshot` trong **POST /api/geocode/raw**, không phải health API. `unavailable` cho biết chưa đọc được chỉ mục; `disabled` cho biết đã tắt quan sát. Không cần dừng hay import lại Nominatim để cập nhật GeoNames.
 
 Script đọc VN.txt, chọn lớp A (hành chính) và P (điểm dân cư), lưu ID, tên, bí danh, chuỗi địa bàn cha khi có, ngày trích xuất và SHA-256 của ZIP. Chỉ mục mới thay file cũ sau khi build thành công. Có thể chạy lại theo lịch của host; repo chưa tự cài đặt lịch đồng bộ. Giữ bản ZIP/checksum để tái hiện benchmark. Nếu chạy fixture tại host sau import, GeoNames dùng dữ liệu thật nhưng tọa độ fixture vẫn giả lập.
 
@@ -807,7 +880,7 @@ Chạy nhiều lượt và lấy trung vị. Windows PowerShell dùng `Measure-C
 
 **Luồng quan sát.** Sau khi chuẩn hóa, API tra lần lượt các thành phần phân cách bằng dấu phẩy, từ chi tiết tới địa bàn rộng hơn. Ở thành phần đầu tiên có kết quả, ứng dụng tìm cả tên và bí danh, xếp các gợi ý theo số tên đơn vị cha khớp ngữ cảnh rồi ưu tiên khớp có dấu. Giao diện cho xem tối đa 5 ứng viên cùng tổng số trùng tên. Trường matchedParents cho biết chính xác cấp cha nào khớp. Một tên duy nhất hoặc một tỉnh trùng tên chỉ là gợi ý. Các mã địa bàn cũ và mới đôi khi thiếu liên kết trong nguồn, khi đó giao diện hiển thị phần thông tin xác định được.
 
-POST /api/geocode bổ sung trường `geonames` gồm trạng thái, snapshot, từ khóa đã khớp, cờ `parentFallback`, tổng số và danh sách ứng viên. Các trạng thái gồm `found`, `ambiguous`, `no_match`, `unavailable` và `disabled`. Chỉ mục thiếu hoặc lỗi vẫn cho phép tra Nominatim. Để tắt quan sát, đặt biến môi trường `GEONAMES_MODE=off` cho Node hoặc đặt trong .env rồi tạo lại service demo bằng Compose.
+POST /api/geocode/raw bổ sung trường `geonames` gồm trạng thái, snapshot, từ khóa đã khớp, cờ `parentFallback`, tổng số và danh sách ứng viên. Các trạng thái gồm `found`, `ambiguous`, `no_match`, `unavailable` và `disabled`. Chỉ mục thiếu hoặc lỗi vẫn cho phép tra Nominatim. Để tắt quan sát, đặt biến môi trường `GEONAMES_MODE=off` cho Node hoặc đặt trong .env rồi tạo lại service demo bằng Compose.
 
 **Đánh giá theo lô.** Chạy script batch trên cùng một CSV có nhãn xã/thôn. Các cột `geonames_term`, `geonames_status`, `geonames_total`, `geonames_parent_fallback`, `geonames_ids` và `geonames_snapshot` cho phép đếm tỷ lệ tìm được, tỷ lệ mơ hồ và đối chiếu thủ công top 5. Ghi riêng các dòng chỉ tìm được thành phần địa chỉ rộng hơn. Chế độ này thu thập bằng chứng để chọn quy tắc thử tiếp theo. Việc thay đổi thứ tự truy vấn hoặc đưa gợi ý vào viewbox cần một lượt đánh giá riêng trên tập có nhãn.
 
@@ -859,7 +932,7 @@ Kiểm tra `vnPolygon.status=ready`, `snapshot.provinces=34`, `snapshot.wards=33
 
 ### Đọc kết quả GIS
 
-`POST /api/geocode` trả `vnPolygon.expected` và `vnPolygon.pointChecks`. Chỉ mục `candidateIndex` tính từ 0 trong `candidates`. Kiểm tra tối đa ba ứng viên đầu, ưu tiên giữ ứng viên được đề xuất nếu nó nằm ngoài nhóm này. `truncated=true` khi còn ứng viên chưa kiểm tra. Các điểm fixture trả `synthetic`. Giao diện hiển thị trong mục **Đối chiếu không gian**. API compact giữ nguyên định dạng.
+`POST /api/geocode/raw` trả `vnPolygon.expected` và `vnPolygon.pointChecks`. Chỉ mục `candidateIndex` tính từ 0 trong `candidates`. Kiểm tra tối đa ba ứng viên đầu, ưu tiên giữ ứng viên được đề xuất nếu nó nằm ngoài nhóm này. `truncated=true` khi còn ứng viên chưa kiểm tra. Các điểm fixture trả `synthetic`. Giao diện hiển thị trong mục **Đối chiếu không gian**. API compact giữ nguyên định dạng.
 
 | Trạng thái điểm | Diễn giải |
 |---|---|
@@ -984,7 +1057,7 @@ Các biến dưới đây nằm trong `.env.example`. Tạo hoặc bổ sung và
 | `ADDRESS_CONFIRMATION_MODE` | off | off / apply: lưu và tra lại lựa chọn của người vận hành |
 | `ADDRESS_CONFIRMATION_TOKEN` | rỗng | Secret tối thiểu 24 ký tự khi bật lưu xác nhận; không commit vào Git |
 | `ADDRESS_CONFIRMATION_DB` | /app/cache/address-confirmations.sqlite (Docker) | SQLite dùng volume geocode-cache; host mặc định data/cache/address-confirmations.sqlite |
-| `GEOCODE_API_KEY` | trống | Khóa dùng chung, tối thiểu 24 ký tự. Khi đặt, `/api/geocode`, `/api/geocode/compact` và `/api/address/convert` yêu cầu header `X-API-Key`, sai hoặc thiếu trả 401. `npm run batch` và `benchmark:geocode` đọc cùng biến này từ shell. Bắt buộc đặt trước khi cho máy khác truy cập API |
+| `GEOCODE_API_KEY` | trống | Khóa dùng chung, tối thiểu 24 ký tự. Khi đặt, `/api/geocode`, `/api/geocode/raw`, `/api/geocode/compact` và `/api/address/convert` yêu cầu header `X-API-Key`, sai hoặc thiếu trả 401. `npm run batch` và `benchmark:geocode` đọc cùng biến này từ shell. Bắt buộc đặt trước khi cho máy khác truy cập API |
 | `GEOCODE_MAX_CONCURRENT` | 4 | Số địa chỉ xử lý cùng lúc, 1–32. Tăng thì phải đo lại tải Nominatim |
 | `GEOCODE_MAX_QUEUE` | 16 | Số request được chờ khi đã đủ lượt xử lý, 0–256; 0 = trả 429 ngay |
 | `GEOCODE_QUEUE_TIMEOUT_MS` | 5000 | Thời gian chờ tối đa trong hàng đợi, 1–30000; quá hạn trả 429 kèm `Retry-After` |
@@ -1168,7 +1241,7 @@ Bật khi cần tái sử dụng lựa chọn đã được người vận hành
 4. Trong demo nhập token, chọn nút **Xác nhận** bên cạnh ứng viên đã kiểm tra. Có thể dùng **Tra lựa chọn đã lưu** để tra lại mà không gọi Nominatim.
 
 API:
-- `POST /api/geocode` trả `candidates[].confirmationReceipt` cho ứng viên có tọa độ hợp lệ, không mâu thuẫn hành chính. Phiếu ký số có hạn 20 phút, gắn với địa chỉ đầu vào và đúng ứng viên đã trả về. Không chấp nhận lat/lon do client tự gửi. Nếu có Bearer token hợp lệ, response cũng trả `confirmedAddress` khi đã có lựa chọn.
+- `POST /api/geocode/raw` trả `candidates[].confirmationReceipt` cho ứng viên có tọa độ hợp lệ, không mâu thuẫn hành chính. Phiếu ký số có hạn 20 phút, gắn với địa chỉ đầu vào và đúng ứng viên đã trả về. Không chấp nhận lat/lon do client tự gửi. Nếu có Bearer token hợp lệ, response cũng trả `confirmedAddress` khi đã có lựa chọn.
 - `POST /api/geocode/confirm`: header `Authorization: Bearer <token>`, body `{"address":"...","receipt":"..."}`. Trả `status=saved` và `confirmedAddress`. Lưu lại cùng địa chỉ sẽ thay lựa chọn trước đó.
 - `POST /api/geocode/confirmed`: cùng header, body `{"address":"..."}`. Trả `status=found` hoặc `no_match`. **Không gọi provider/parser**; có thể tra ngay cả khi `GEOCODER_MODE=off`. Đây là đường tra cứu tiết kiệm chi phí cho địa chỉ lặp lại. Nếu no_match, phía gọi tiếp tục API geocode bình thường.
 - Mã trạng thái 401 khi token không hợp lệ, 409 khi dịch vụ xác nhận chưa sẵn sàng, 400 khi phiếu không hợp lệ/hết hạn.
@@ -1180,7 +1253,7 @@ ADDRESS='12 Đường Mẫu, Phường Mẫu, Tỉnh Mẫu'
 # Nhập token đã cấu hình, không đưa token vào lịch sử lệnh.
 read -rs TOKEN
 echo
-curl -fsS http://localhost:3000/api/geocode \
+curl -fsS http://localhost:3000/api/geocode/raw \
   -H 'Content-Type: application/json' \
   -d "$(jq -n --arg address "$ADDRESS" '{address:$address}')" > geocode.json
 jq '.candidates | to_entries | map({index:.key,label:.value.label,precision:.value.precision,score:.value.confidenceScore,lat:.value.lat,lon:.value.lon})' geocode.json

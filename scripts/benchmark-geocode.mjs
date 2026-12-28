@@ -95,8 +95,8 @@ function endpointUrl(url) {
       'URL must be an HTTP(S) API base URL without credentials, query string, or fragment',
     );
   }
-  const path = base.pathname.replace(/\/+$/, '');
-  base.pathname = path.endsWith('/api/geocode') ? path : path + '/api/geocode';
+  const prefix = base.pathname.replace(/\/+$/, '').replace(/\/api\/geocode(\/raw)?$/, '');
+  base.pathname = prefix + '/api/geocode/raw';
   return base;
 }
 

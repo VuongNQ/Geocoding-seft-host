@@ -293,7 +293,7 @@ test(
     while ((await getHealth()).cache.status !== 'ready')
       await new Promise((resolve) => setTimeout(resolve, 10));
     const address = 'Lộc Giang, X. Ân Tường Đông, H. Hoài Ân, Bình Định';
-    const original = await post('/api/geocode', address);
+    const original = await post('/api/geocode/raw', address);
     assert.equal(original.status, 200);
     const detailed = await original.json();
     assert.equal(detailed.status, 'candidate');
@@ -319,16 +319,16 @@ test(
     assert.deepEqual(compact.coordinateSource, { provider: 'fixture', dataset: 'synthetic' });
     assert.equal('googleMapsUrl' in compact, false);
     const linkOption = { includeGoogleMapsUrl: true };
-    const linked = await (await post('/api/geocode', address, linkOption)).json();
+    const linked = await (await post('/api/geocode/raw', address, linkOption)).json();
     assert.equal(linked.cache.status, 'hit');
     assert.match(linked.suggested.googleMapsUrl, /query=14\.28%2C108\.95$/);
     assert.equal(linked.candidates[0].googleMapsUrl, linked.suggested.googleMapsUrl);
     const compactLinked = await (await post('/api/geocode/compact', address, linkOption)).json();
     assert.equal(compactLinked.googleMapsUrl, linked.suggested.googleMapsUrl);
-    const unlinked = await (await post('/api/geocode', address)).json();
+    const unlinked = await (await post('/api/geocode/raw', address)).json();
     assert.equal('googleMapsUrl' in unlinked.suggested, false);
     assert.equal('googleMapsUrl' in unlinked.candidates[0], false);
-    for (const path of ['/api/geocode', '/api/geocode/compact'])
+    for (const path of ['/api/geocode/raw', '/api/geocode/compact'])
       assert.equal((await post(path, address, { includeGoogleMapsUrl: 'true' })).status, 400);
     const current = await (
       await post('/api/geocode/compact', 'Lộc Giang, Xã Hoài Ân, Gia Lai')
@@ -342,7 +342,7 @@ test(
     assert.equal(ambiguous.updatedAddress, null);
     assert.equal(ambiguous.lat, null);
     const reviewAddress = 'Phường Bồng Sơn, Gia Lai';
-    const reviewFull = await (await post('/api/geocode', reviewAddress)).json();
+    const reviewFull = await (await post('/api/geocode/raw', reviewAddress)).json();
     assert.equal(reviewFull.status, 'needs_review');
     const reviewBefore = await getHealth();
     const review = await (await post('/api/geocode/compact', reviewAddress)).json();

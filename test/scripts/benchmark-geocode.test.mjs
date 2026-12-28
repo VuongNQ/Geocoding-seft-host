@@ -163,7 +163,7 @@ test('reports separate top-candidate and suggested accuracy, coverage and distan
     calls.map((c) => c.address),
     rows.map((r) => r.address),
   );
-  assert.ok(calls.every((c) => c.path === '/api/geocode' && c.method === 'POST'));
+  assert.ok(calls.every((c) => c.path === '/api/geocode/raw' && c.method === 'POST'));
   assert.equal(report.rows, 6);
   assert.equal(report.successfulRows, 4);
   assert.equal(report.failedRows, 2);
@@ -225,7 +225,7 @@ test('per-row threshold overrides default and candidate-level synthetic coordina
   const near = candidate('address', 10.0005, 106);
   let call = 0;
   const url = await mockServer(t, (req, res) => {
-    assert.equal(req.url, '/prefix/api/geocode');
+    assert.equal(req.url, '/prefix/api/geocode/raw');
     const selected = ++call === 3 ? { ...near, coordinateKind: 'synthetic' } : near;
     res.end(JSON.stringify(result('candidate', [selected], selected)));
   });
@@ -249,7 +249,7 @@ test('bounds requests, avoids retrying or following redirects, reports timeout a
   let requests = 0;
   const url = await mockServer(t, (req, res) => {
     requests++;
-    if (req.url === '/api/geocode' && requests === 1) return; // Intentionally never respond.
+    if (req.url === '/api/geocode/raw' && requests === 1) return; // Intentionally never respond.
     res.writeHead(302, { Location: '/forbidden' });
     res.end();
   });

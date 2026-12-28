@@ -506,7 +506,7 @@ $('query').addEventListener('submit', async (event) => {
   const apiKey = $('api-key').value.trim();
   notice('Đang tra cứu…');
   try {
-    const response = await fetch('/api/geocode', {
+    const response = await fetch('/api/geocode/raw', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...(apiKey && { 'X-API-Key': apiKey }) },
       body: JSON.stringify(request),
