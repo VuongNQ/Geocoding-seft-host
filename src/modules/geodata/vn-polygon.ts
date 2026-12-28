@@ -237,5 +237,20 @@ export function createVnPolygon({
         : 'observed',
     };
   }
-  return { status, observe, close: () => db?.close() };
+  function provinceAt(lat: number, lon: number): string | null {
+    if (mode !== 'apply' || !lookup) return null;
+    const { provinces } = lookup(lat, lon);
+    return provinces.length === 1 && provinces[0].relation === 'inside' ? provinces[0].name : null;
+  }
+  function wardBox(code: string): number[] | null {
+    if (mode !== 'apply' || !db || !lookup) return null;
+    const box = db
+      .prepare(
+        `SELECT min_lon, min_lat, max_lon, max_lat
+        FROM area JOIN bbox ON area.id=bbox.id WHERE code=?`,
+      )
+      .get(code);
+    return box ? (Object.values(box) as number[]) : null;
+  }
+  return { status, observe, provinceAt, wardBox, close: () => db?.close() };
 }

@@ -153,10 +153,37 @@ function objectLevel(row: NominatimRow): ObjectLevel {
   return 'unknown';
 }
 
+// A former ward split between several current ones has no single current name to compare with.
+// True when the row is in one of those wards, and names no other ward.
+function inSplitWard(plan: QueryPlan, entries: AdminEntry[]): boolean {
+  const { conversion } = plan;
+  if (
+    plan.adminMode !== 'apply' ||
+    conversion?.status !== 'ambiguous' ||
+    conversion.reason !== 'multiple_or_partial_relations'
+  )
+    return false;
+  const chains = conversion.candidates.map((c) => c.chain).filter((c) => c?.length === 2);
+  const former = conversion.sourceChain?.[0];
+  const wards = [...chains.map(([ward]) => ward), ...(former ? [former] : [])];
+  return (
+    chains.some(
+      ([ward, city]) =>
+        matchesAdministrativeTier(ward, 'ward', entries) &&
+        matchesAdministrativeTier(city, 'city', entries),
+    ) &&
+    entries
+      .filter(({ value }) => isWard(value))
+      .every((entry) => wards.some((ward) => matchesAdministrativeTier(ward, 'ward', [entry])))
+  );
+}
+
+// detailFound: the row is the road or the village of the address, not only a place in its area.
 function adminEvidence(
   row: NominatimRow,
   plan: QueryPlan,
   object: ObjectLevel,
+  detailFound = false,
 ): AdministrationEvidence {
   const address = row.address ?? {};
   const parts = plan.parts ?? (plan.normalized ?? '').split(/,\s*/u).filter(Boolean);
@@ -222,13 +249,12 @@ function adminEvidence(
       ],
     ],
   ];
+  const entries = administrativeEntries(address, object, row.name);
+  // Without the road or the village, choosing one of the wards would be a guess.
+  const possibleWard = detailFound && inSplitWard(plan, entries);
   for (const [level, actual] of tierFields) {
     if (!p[level]) continue;
-    const matches = matchesAdministrativeTier(
-      p[level],
-      level,
-      administrativeEntries(address, object, row.name),
-    );
+    const matches = matchesAdministrativeTier(p[level], level, entries);
     // Bare suburb/municipality values can have uncertain administrative level.
     const explicit =
       level === 'ward'
@@ -236,7 +262,8 @@ function adminEvidence(
         : level === 'district'
           ? actual.filter(isDistrict).concat(fieldsIn(address, ['district', 'county']))
           : actual;
-    const conflict = !matches && explicit.length > 0;
+    const renamed = possibleWard && level !== 'district';
+    const conflict = !matches && !renamed && explicit.length > 0;
     levels.push(
       evidence(
         matches ? 'match' : conflict ? 'mismatch' : 'unknown',
@@ -246,7 +273,9 @@ function adminEvidence(
           ? 'explicit_component_match'
           : conflict
             ? 'explicit_component_conflict'
-            : 'component_unverified',
+            : renamed
+              ? 'possible_current_ward'
+              : 'component_unverified',
         { level },
       ),
     );
@@ -384,9 +413,6 @@ export function candidateFrom(
           : 'house_number_not_verified',
   );
 
-  const administration = adminEvidence(row, plan, object);
-  const administrativeMatch =
-    administration.status === 'match' ? true : administration.status === 'mismatch' ? false : null;
   const coarseQuery =
     [
       'area_only',
@@ -416,6 +442,19 @@ export function candidateFrom(
     [...literalLocalities, row.name ?? ''].some((v) => isSameLocality(l, v)),
   );
   const localityMatches = matchedLocalities.length === localities.length;
+  // Before the administrative part of the address: a ward alone is not a detail.
+  const hasDetail =
+    (plan.parts?.length ?? 0) > (plan.conversion?.sourceChain?.length ?? Number.POSITIVE_INFINITY);
+  const villageFound =
+    object === 'village' &&
+    (localities.length
+      ? localities.some(
+          (l) => !/^tổ(?: dân phố)?$/u.test(l.type) && isSameLocality(l, row.name ?? ''),
+        )
+      : hasDetail && validName(plan.detail?.[0], row.name));
+  const administration = adminEvidence(row, plan, object, streetMatches || villageFound);
+  const administrativeMatch =
+    administration.status === 'match' ? true : administration.status === 'mismatch' ? false : null;
   const localityEvidence: LocalityEvidence | null = localities.length
     ? evidence(
         localityMatches ? 'match' : matchedLocalities.length ? 'partial' : 'unknown',

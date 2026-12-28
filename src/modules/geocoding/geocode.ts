@@ -7,6 +7,7 @@ import {
 import { getAdministrativeMapping } from '../administrative/index.ts';
 import { enrichPlan, discoverVariants, MAX_QUERY_VARIANTS } from './query-planner.ts';
 import { candidateFrom, compareCandidates } from './candidate-validation.ts';
+import { variantsWithoutProvince, withProvince } from './missing-province.ts';
 import { NominatimError } from './provider.ts';
 import { contradictsSuggestion } from '../geodata/index.ts';
 import { scoreCandidate, chooseCandidate, compareScores } from './confidence-scoring.ts';
@@ -154,6 +155,8 @@ const isMatchingVillage = (c: Candidate) =>
 const isMatchingAddress = (c: Candidate) =>
   !c.reviewOnly && c.administrativeMatch === true && c.detailMatches && c.matchLevel === 'address';
 
+const isArea = (c: Candidate) => ['ward', 'locality', 'district', 'area'].includes(c.objectLevel);
+
 async function observeReverse(
   provider: Provider,
   candidate: Candidate | undefined,
@@ -242,7 +245,10 @@ export async function geocode(
   let searchStatus: GeocodeResult['searchStatus'] = 'complete';
   let searchStopReason: string = 'variants_exhausted';
 
-  for (let i = 0; i < plan.variants.length && i < MAX_QUERY_VARIANTS; i++) {
+  let maxVariants = MAX_QUERY_VARIANTS;
+  let withoutProvince: QueryVariant[] | undefined;
+
+  for (let i = 0; i < plan.variants.length && i < maxVariants; i++) {
     options.signal?.throwIfAborted();
     const variant = plan.variants[i];
     const current = [...candidates.values()];
@@ -302,7 +308,8 @@ export async function geocode(
     }
     attempts.push({ ...variant, resultCount: rows.length, results: rows });
     const validRows: NominatimRow[] = [];
-    for (const row of rows) {
+    for (const rawRow of rows) {
+      const row = withProvince(rawRow, options.vnPolygon);
       const candidate = candidateFrom(
         row,
         variant.kind,
@@ -310,6 +317,9 @@ export async function geocode(
         reviewOnly ? { ...variant, reviewOnly: true } : variant,
       );
       if (!candidate) continue;
+      if (withoutProvince?.includes(variant) && candidate.administrativeMatch !== true) continue;
+      // "Phường A, Tỉnh B" also finds a "Bệnh viện tỉnh B" in that ward: not the ward itself.
+      if (row !== rawRow && variant.scope === 'area' && !isArea(candidate)) continue;
       validRows.push(row);
       const key =
         candidate.osmType && candidate.osmId
@@ -324,6 +334,17 @@ export async function geocode(
       0,
       ...discovered.slice(0, Math.max(0, MAX_QUERY_VARIANTS - plan.variants.length)),
     );
+    // Last resort, once every search that names the province has failed.
+    const isLast = i + 1 >= Math.min(plan.variants.length, maxVariants);
+    if (
+      isLast &&
+      !withoutProvince &&
+      ![...candidates.values()].some((c) => c.administrativeMatch === true)
+    ) {
+      withoutProvince = variantsWithoutProvince(plan, options.vnPolygon);
+      plan.variants.splice(i + 1, Infinity, ...withoutProvince);
+      maxVariants = plan.variants.length;
+    }
   }
 
   const localAddressPoints = options.localPoints?.lookup(address);

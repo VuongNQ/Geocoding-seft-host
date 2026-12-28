@@ -258,6 +258,10 @@ export interface PolygonObserver {
     preferred: Candidate | null,
     providerMode: Provider['mode'],
   ): PolygonObservation;
+  // Both return null when unsure, and when polygons may not change a result.
+  provinceAt?(lat: number, lon: number): string | null;
+  // west, south, east, north
+  wardBox?(code: string): number[] | null;
 }
 
 export interface GeocodeAdminResolver {
