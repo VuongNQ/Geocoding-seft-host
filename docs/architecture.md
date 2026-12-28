@@ -16,7 +16,10 @@ flowchart TD
   plan --> search["Tìm trên Nominatim, lần lượt từng truy vấn"]
   search --> score["Chấm điểm, chọn đề xuất"]
   score --> gis["Đối chiếu ranh giới xã"]
-  gis --> save["Ghi cache nếu tra cứu hoàn tất"]
+  gis --> goong{"Có đề xuất, hoặc GOONG_MODE=off?"}
+  goong -->|không| ask["Hỏi Goong một lần, chấm điểm lại"]
+  goong -->|có| save
+  ask --> save["Ghi cache nếu tra cứu hoàn tất"]
   save --> response
 ```
 
@@ -31,13 +34,14 @@ flowchart TD
 | Bổ sung tỉnh | Xử lý xã thiếu tỉnh trong OSM; tìm lại không kèm tỉnh khi mọi truy vấn đều không khớp | [missing-province.ts](../src/modules/geocoding/missing-province.ts) |
 | Chấm điểm | So ứng viên với từng thành phần của địa chỉ, áp dụng ngưỡng | [candidate-validation.ts](../src/modules/geocoding/candidate-validation.ts), [confidence-scoring.ts](../src/modules/geocoding/confidence-scoring.ts) |
 | Đối chiếu | Đề xuất nằm ngoài xã bị chuyển sang `needs_review`. GeoNames và WOF chỉ ghi thêm bằng chứng | [geodata/](../src/modules/geodata/) |
+| Goong (tùy chọn) | Khi `GOONG_MODE=fallback` và OSM không có đề xuất | [goong/](../src/modules/goong/), [goong-candidates.ts](../src/modules/geocoding/goong-candidates.ts) |
 | Trả kết quả | `/geocode` theo contract của 101; `/compact` rút gọn; `/raw` đầy đủ | [geocode-item.ts](../src/modules/geocoding/geocode-item.ts), [geocode-compact.ts](../src/modules/geocoding/geocode-compact.ts) |
 
 Quy tắc chi tiết của từng bước: [geocoding.md](geocoding.md). Bổ sung tỉnh và loại đề xuất lệch xã cần `ADMIN_RESOLVER_MODE=apply` và `VN_POLYGON_MODE=apply`.
 
 ## Nguyên tắc
 
-- **Tọa độ chỉ lấy từ Nominatim/OSM.** Các nguồn khác chỉ giúp lập truy vấn, bổ sung tên tỉnh hoặc đối chiếu.
+- **Tọa độ chỉ lấy từ Nominatim/OSM, và từ Goong khi `GOONG_MODE=fallback`.** Các nguồn khác chỉ giúp lập truy vấn, bổ sung tên tỉnh hoặc đối chiếu.
 - **Không đoán khi mơ hồ.** Xã cũ bị chia hoặc điểm không đủ ngưỡng thì trả `needs_review`. `POST /api/geocode` không có trạng thái này nên trả tọa độ với `is_approximate_location=true`.
 - **Nguồn phụ lỗi thì vẫn chạy.** Thiếu GeoNames, WOF, GIS hoặc Redis không làm hỏng tra cứu; xem trạng thái ở `/api/health`.
 - **Tra cứu dở dang không được coi là không tìm thấy.** Kết quả này không được lưu cache.
@@ -54,6 +58,7 @@ Quy tắc chi tiết của từng bước: [geocoding.md](geocoding.md). Bổ su
 | `src/modules/address/` | Phân tích và chuẩn hóa địa chỉ Việt Nam, khóa địa chỉ |
 | `src/modules/administrative/` | Chuyển đổi địa giới cũ và mới |
 | `src/modules/geodata/` | Đọc GeoNames, WOF, GIS Việt Nam, điểm địa chỉ cục bộ, hình học ranh giới |
+| `src/modules/goong/` | Gọi Goong Geocode V2: API key, giới hạn lượt gọi |
 | `src/modules/geocoding/` | Lập truy vấn, gọi Nominatim, kiểm tra và chấm điểm ứng viên, dạng kết quả rút gọn |
 | `src/modules/cache/` | Cache Redis, gộp yêu cầu trùng và hàng đợi |
 | `src/modules/confirmations/` | Lưu lựa chọn của người vận hành |

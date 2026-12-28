@@ -76,7 +76,7 @@ curl -fsS http://127.0.0.1:3000/api/geocode \
 - `LOCATED`: có tọa độ. `is_approximate_location=false` chỉ khi khớp đúng số nhà và được Confidence Scoring chọn; tâm thôn/xã và mọi kết quả `needs_review` đều là `true`.
 - `NO_GEOCODE`: không có ứng viên, hoặc ứng viên nằm ngoài khu vực hành chính ghi trong địa chỉ.
 - `GEOCODING_UNAVAILABLE`: geocoder tắt, lỗi, bận, tra cứu dở dang hoặc quá 30 giây; gửi lại sau. HTTP vẫn là 200.
-- `location_storable_until` luôn `null` vì tọa độ OSM không có hạn lưu.
+- `location_storable_until` luôn `null`: tọa độ OSM không có hạn lưu, còn Goong không công bố hạn.
 - `geocode`: tên trường trùng tên cột của `address_geocodes`; `null` khi địa chỉ không có chữ hoặc số.
 
 | Trường | Giá trị |
@@ -88,7 +88,7 @@ curl -fsS http://127.0.0.1:3000/api/geocode \
 | `review_reason` | `null`: tin được; `area_only`: chỉ là tâm thôn; còn lại là `reason` của `/raw`, ví dụ `below_min_score` |
 | `candidates` | Mọi ứng viên có tọa độ, kể cả ứng viên bị loại khi `status=not_found` |
 | `error_message` | Mã lỗi khi `status=error`, ví dụ `busy`, `timeout`, `upstream_timeout`; không chứa địa chỉ |
-| `provider` | `nominatim`, hoặc `fixture` khi chạy dữ liệu giả lập |
+| `provider` | Nguồn của tọa độ đã chọn: `nominatim`, `goong` khi bật `GOONG_MODE=fallback`, hoặc `fixture` khi chạy dữ liệu giả lập. Không có tọa độ thì là `nominatim` |
 | `geocoded_at` | Thời điểm 102 trả lời (UTC); kết quả lấy từ cache có thể được tra trước đó |
 
 - 101 tự đặt `address_key` (từ `address`), `expires_at` (theo cấu hình TTL), `id`, `created_at` và `updated_at`.
@@ -131,7 +131,7 @@ Ví dụ response từ fixture (tọa độ giả lập, catalog hardcode legacy
 - `normalizedAddress` là chuỗi đầu vào đã được chuẩn hóa theo pipeline trước khi đổi địa giới; giữ nguyên các chi tiết số nhà, hẻm, thôn/ấp/tổ.
 - `updatedAddress` thay duy nhất phần chuỗi hành chính đã có mapping xác định. Với `ADMIN_RESOLVER_MODE=apply`, `administrativeStatus=exact` là chuyển đổi xác định và `current` là đã ở hệ thống hiện hành; `legacy` là mapping hardcode trước đây. Nếu chuyển đổi mơ hồ, thiếu dữ liệu, tắt dịch vụ hoặc ở chế độ quan sát, `updatedAddress=null`; xem `administrativeStatus` (`ambiguous`, `unresolved`, `disabled`, `observed_exact` / `observed_current` / `observed_ambiguous` / `observed_unresolved`).
 - `lat`, `lon`, `confidenceScore`, `matchLevel` và `coordinateKind` chỉ lấy từ ứng viên `suggested` đã được Confidence Scoring chọn sau khi search hoàn tất. Không tự lấy `candidates[0]`, không dùng xác nhận thủ công như một kết quả scoring. Khi điểm hoặc chênh lệch không đủ, tọa độ nằm ngoài xã theo địa chỉ (`polygon_mismatch`), search còn partial, scoring tắt hoặc không có ứng viên, các trường này đều là `null`. `status` và `reason` cho biết vì sao cần duyệt hoặc không tìm thấy.
-- `coordinateSource` cho biết `lat`, `lon` bên cạnh nó lấy từ đâu; `null` khi không có tọa độ. Dữ liệu thật trả `{"provider":"nominatim","dataset":"openstreetmap","osmType":"way","osmId":123}`, trong đó `osmType`/`osmId` là đối tượng OSM đã cho tọa độ. Fixture trả `{"provider":"fixture","dataset":"synthetic"}`. GeoNames, WOF, polygon GIS và điểm nội bộ chỉ dùng để đối chiếu, không bao giờ là nguồn của `lat`, `lon`.
+- `coordinateSource` cho biết `lat`, `lon` bên cạnh nó lấy từ đâu; `null` khi không có tọa độ. Dữ liệu thật trả `{"provider":"nominatim","dataset":"openstreetmap","osmType":"way","osmId":123}`, trong đó `osmType`/`osmId` là đối tượng OSM đã cho tọa độ. Tọa độ từ Goong trả `{"provider":"goong","dataset":"goong","placeId":"..."}` và `coordinateKind=goong_representative`. Fixture trả `{"provider":"fixture","dataset":"synthetic"}`. GeoNames, WOF, polygon GIS và điểm nội bộ chỉ dùng để đối chiếu, không bao giờ là nguồn của `lat`, `lon`.
 - Khi `status=needs_review`, `reviewCandidate` hiển thị ứng viên để kiểm tra: ưu tiên `selection.top` do Confidence Scoring xếp hạng; nếu chưa có top hợp lệ (ví dụ scoring tắt), dùng ứng viên có tọa độ hợp lệ đầu tiên trong danh sách đã xếp hạng theo bằng chứng. Trường này không phải kết quả lựa chọn, không thay đổi trạng thái hay tự điền `lat/lon` chính thức. `reviewCandidate=null` khi không có ứng viên hợp lệ hoặc trạng thái là `candidate` / `unresolved`.
 - `routingEligible=false` được giữ để không tự động đưa tọa độ đại diện hoặc giả lập vào lộ trình. `candidate` là đề xuất, không đồng nghĩa địa chỉ đã được người vận hành xác minh. Kết quả cập nhật hành chính và kết quả chọn tọa độ độc lập: có thể xác định địa chỉ mới nhưng chưa chọn được tọa độ (hoặc ngược lại).
 - Không có biến môi trường mới. Khuyến nghị `ADMIN_RESOLVER_MODE=apply` và `CONFIDENCE_SCORING_MODE=apply`. Mọi ngưỡng scoring đều lấy từ cấu hình hiện tại. Lỗi request và lỗi upstream giữ nguyên HTTP status như API đầy đủ, trừ trường hợp tra cứu dở dang bên dưới.
@@ -174,6 +174,16 @@ Test riêng: `node --test test/geocoding/geocode-compact.test.mjs`.
 
 Sau mỗi lần tra cứu, khối **JSON tra cứu đầy đủ** hiển thị địa chỉ gốc (request), mã HTTP và toàn bộ response API DRS. Nút **Sao chép JSON** lấy đúng nội dung đang hiển thị. Mỗi phần tử attempts chứa results với nguyên dữ liệu ứng viên mà Nominatim trả về cho truy vấn đó (tối đa 5), bao gồm các trường gốc như address, place_rank, importance, boundingbox và osm_id khi có. Ứng viên bị lọc khỏi kết quả DRS vẫn xuất hiện trong results. GeoNames hiển thị toàn bộ dữ liệu quan sát mà API trả về. Lỗi HTTP và lỗi kết nối cũng có JSON chẩn đoán.
 
+Khi `GOONG_MODE=fallback`, response có thêm `fallback` và ứng viên từ Goong có `provider: "goong"`, `placeId`:
+
+| `fallback.status` | Ý nghĩa |
+|---|---|
+| `not_needed` | OSM đã có đề xuất, không gọi Goong |
+| `found`, `no_match` | Đã hỏi Goong, có hoặc không có ứng viên dùng được |
+| `rejected` | Kết quả của Goong nằm ngoài xã ghi trong địa chỉ, giữ kết quả OSM |
+| `unavailable` | Goong lỗi hoặc hết lượt trong ngày, xem `fallback.error.reason`; giữ kết quả OSM |
+| `skipped_incomplete` | Tra cứu Nominatim dở dang nên không gọi Goong |
+
 ## Link mở Google Maps — `includeGoogleMapsUrl`
 
 Thêm `"includeGoogleMapsUrl": true` vào body của `POST /api/geocode/raw` hoặc `POST /api/geocode/compact` để nhận thêm `googleMapsUrl`. Mặc định là `false` và response không có trường này. Giá trị không phải boolean trả HTTP 400 `invalid_include_google_maps_url`.
@@ -191,7 +201,7 @@ curl -fsS http://127.0.0.1:3000/api/geocode/compact \
 - API đầy đủ: có trong từng phần tử `candidates[]` và trong `suggested`.
 - API rút gọn: có ở cấp ngoài cùng (`null` khi `lat`, `lon` là `null`) và trong `reviewCandidate`.
 - Link theo [Maps URLs](https://developers.google.com/maps/documentation/urls/get-started), không cần API key. Service không gọi Google; link chỉ chứa tọa độ, không chứa địa chỉ. Google chỉ nhận tọa độ khi có người mở link.
-- Link ghim đúng tọa độ do Nominatim/OSM trả về, không phải kết quả geocoding của Google và không làm tăng độ chính xác.
+- Link ghim đúng tọa độ trong response (OSM hoặc Goong), không phải kết quả geocoding của Google và không làm tăng độ chính xác.
 
 ## Chuyển đổi địa chỉ cũ–mới — POST /api/address/convert
 

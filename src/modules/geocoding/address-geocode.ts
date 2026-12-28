@@ -100,7 +100,7 @@ export function addressGeocode(
   const candidates = result.candidates.filter(hasCoordinates).map(toCandidate);
   if (!choice) return record(address, provider, { candidates });
   const chosen = toCandidate(choice.candidate);
-  return record(address, provider, {
+  return record(address, choice.candidate.provider ?? provider, {
     status: 'found',
     ...chosen,
     formatted_address: chosen.formatted_address || null,

@@ -49,6 +49,12 @@ export function readConfig(env: Env = process.env) {
     // nominatim: tìm trên dữ liệu OSM thật, cần NOMINATIM_URL. fixture: dữ liệu giả lập để test.
     // off: không gọi Nominatim, chỉ trả các kết quả đã có trong cache.
     provider: mode(env, 'GEOCODER_MODE', ['fixture', 'nominatim', 'off'], 'fixture'),
+    // fallback: khi OSM không có gợi ý cho địa chỉ thì hỏi thêm Goong một lần. Mỗi lần gọi có tính
+    // phí và gửi địa chỉ ra ngoài. Cần GOONG_API_KEY, chỉ có tác dụng khi GEOCODER_MODE=nominatim.
+    goong: mode(env, 'GOONG_MODE', ['off', 'fallback'], 'off'),
+    // Số lần gọi Goong tối đa mỗi ngày (giờ Việt Nam), hết lượt thì chỉ dùng OSM. Đếm trong bộ nhớ
+    // của từng instance, khởi động lại thì đếm lại từ đầu.
+    goongDailyLimit: positiveInt(env, 'GOONG_DAILY_LIMIT', 1000, 1_000_000),
     // Đối chiếu địa danh với GeoNames (GEONAMES_DB).
     geonames: mode(env, 'GEONAMES_MODE', ['off', 'observe'], 'observe'),
     // Đối chiếu địa danh với Who's On First (WOF_DB).

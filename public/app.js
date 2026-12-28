@@ -403,7 +403,10 @@ function render(result, requestAddress) {
   for (const candidate of result.candidates) {
     const row = $('candidates').insertRow();
     row.insertCell().textContent =
-      candidate.label + ' · ' + (levelLabels[candidate.matchLevel] ?? candidate.matchLevel);
+      candidate.label +
+      ' · ' +
+      (levelLabels[candidate.matchLevel] ?? candidate.matchLevel) +
+      (candidate.provider === 'goong' ? ' · Nguồn: Goong' : '');
     row.insertCell().textContent =
       candidate.administrativeMatch === null
         ? 'Chưa đối chiếu'
