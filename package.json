@@ -7,7 +7,7 @@
     "node": ">=24"
   },
   "scripts": {
-    "start": "node src/api.mjs",
+    "start": "node src/api.ts",
     "test": "node --test \"test/**/*.test.mjs\"",
     "sync:geonames": "node scripts/import-geonames.mjs",
     "batch": "node scripts/batch.mjs",
@@ -17,6 +17,7 @@
     "sync:vn-polygon": "node scripts/import-vn-polygon.mjs",
     "benchmark:parser": "node scripts/benchmark-parser.mjs",
     "benchmark:geocode": "node scripts/benchmark-geocode.mjs",
+    "typecheck": "tsc",
     "format": "prettier --write .",
     "format:check": "prettier --check ."
   },
@@ -25,6 +26,8 @@
     "adm-zip": "0.6.1"
   },
   "devDependencies": {
-    "prettier": "3.10.3"
+    "@types/node": "24.19.5",
+    "prettier": "3.10.3",
+    "typescript": "7.1.2"
   }
 }

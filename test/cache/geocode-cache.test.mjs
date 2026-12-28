@@ -4,9 +4,9 @@ import {
   createCache,
   cachedProvider,
   createDeduplicator,
-} from '../../src/modules/cache/geocode-cache.mjs';
-import { inputKey } from '../../src/modules/address/address-key.mjs';
-import { readConfig } from '../../src/modules/shared/config.mjs';
+} from '../../src/modules/cache/geocode-cache.ts';
+import { inputKey } from '../../src/modules/address/address-key.ts';
+import { readConfig } from '../../src/modules/shared/config.ts';
 import { fakeRedis } from '../helpers/fake-redis.mjs';
 
 test('exact key keeps distinct houses, slash, suffix and administrative chain', () => {

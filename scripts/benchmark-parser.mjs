@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
-import { createAddressParser } from '../src/modules/address/index.mjs';
-import { normalizeAddress } from '../src/modules/geocoding/index.mjs';
+import { createAddressParser } from '../src/modules/address/index.ts';
+import { normalizeAddress } from '../src/modules/geocoding/index.ts';
 
 const path = process.argv[2] ?? 'examples/parser-benchmark.json';
 const rows = JSON.parse(await readFile(path, 'utf8'));

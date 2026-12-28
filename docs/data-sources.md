@@ -1,0 +1,189 @@
+# Nguồn dữ liệu
+
+| Nguồn | Vai trò | Nơi lưu |
+|---|---|---|
+| OSM / Nominatim | Nguồn duy nhất của tọa độ trả về | Volume `nominatim-data` |
+| [Catalog hành chính](#nguồn-chuyển-đổi-hành-chính-việt-nam) | Đổi tỉnh, huyện, xã cũ ↔ mới | `data/admin.sqlite` |
+| [GIS Việt Nam](#đối-chiếu-polygon-việt-nam) | Kiểm tra tọa độ có nằm trong xã; bổ sung tỉnh cho xã thiếu tỉnh trong OSM | `data/vn-boundaries.sqlite` |
+| [GeoNames](#đối-chiếu-địa-danh-với-geonames) | Đối chiếu địa danh, không đổi kết quả | `data/geonames.sqlite` |
+| [Who’s On First](#whos-on-first-wof--việt-nam) | Đối chiếu địa danh và ranh giới, không đổi kết quả | `data/whosonfirst.sqlite` |
+
+Lệnh cập nhật từng nguồn: [operations.md](operations.md#cập-nhật-dữ-liệu).
+
+## Nguồn chuyển đổi hành chính Việt Nam
+
+Catalog tham khảo được pin tại [HuyChuong/vietnam-administrative-units, revision 17bc7dd](https://github.com/HuyChuong/vietnam-administrative-units/tree/17bc7dd44aa71b1aff671664c6ccb2bd21ed5e32), attribution Địa Chỉ Việt ([dữ liệu mở](https://diachiviet.com/du-lieu-mo/), CC BY 4.0). Hai CSV có 3.321 xã/phường/đặc khu hiện tại, 34 tỉnh/thành và 10.618 quan hệ cũ–mới. Đếm quan hệ không phải đếm số đơn vị cũ riêng biệt; có dòng thiếu mã cũ, chia tách và quan hệ trung gian. Đây là nguồn cộng đồng, cần đối chiếu với Nghị quyết 202/2025/QH15, các nghị quyết sắp xếp cấp xã và Quyết định 19/2025/QĐ-TTg trước khi dùng như dữ liệu pháp lý. Không tuyên bố bao phủ lịch sử mọi năm.
+
+`admin-init` tự tải và kiểm tra checksum, số dòng, quan hệ và integrity SQLite trước khi thay file. Lần sau reuse snapshot. Để chạy offline, đặt hai CSV đúng revision trong `./data/admin-source` và `ADMIN_SOURCE_DIR=/app/data/admin-source`. Import thủ công:
+
+```sh
+docker compose run --rm --build --no-deps admin-init --force
+docker compose restart demo
+# Hoặc dùng Node 24 trên host
+npm run sync:admin -- --source data/admin-source
+```
+
+## Đối chiếu polygon Việt Nam
+
+DRS dùng [Vietnamese Provinces Database GIS v5.2.0](https://github.com/thanglequoc/vietnamese-provinces-database/releases/tag/v5.2.0) để kiểm tra tọa độ có nằm trong xã theo địa chỉ hay không. Nguồn này bổ sung cho WOF, GeoNames và Admin Resolver. Chỉ mục hiện hành có 34 tỉnh/thành và 3.321 đơn vị cấp xã. Mốc danh mục là 20/09/2026. Mốc này không xác nhận ngày đo thực địa của từng đường biên.
+
+### Bật trên máy đang chạy
+
+Giữ nguyên mật khẩu, cấu hình Nominatim, parser, WOF và các volume. Docker mặc định bật `VN_POLYGON_MODE=apply`. File `.env` đang có `VN_POLYGON_MODE=observe` vẫn giữ `observe`, cần tự đổi. Để so sánh mã cấp xã, dùng `ADMIN_RESOLVER_MODE=observe` hoặc giữ `apply` nếu đang dùng. Với `legacy` hoặc `off`, GIS vẫn tìm được vùng chứa điểm nhưng thiếu mã kỳ vọng để kết luận khớp. Để tắt riêng GIS, đặt `VN_POLYGON_MODE=off`.
+
+| Chế độ | Tác dụng |
+|---|---|
+| `off` | Không đối chiếu |
+| `observe` | Chỉ ghi `vnPolygon` vào response |
+| `apply` | Như `observe`, thêm: ứng viên đề xuất có trạng thái `mismatch` chuyển sang `needs_review` với `reason=polygon_mismatch`. Chỉ có tác dụng khi `ADMIN_RESOLVER_MODE=apply`; với chế độ khác, GIS chạy như `observe` và health báo `vnPolygon.mode=observe` |
+
+**Xã thiếu tỉnh trong OSM:** ở một số tỉnh (Khánh Hòa, Hưng Yên), xã trong Nominatim không gắn với tỉnh, nên câu tìm "xã, tỉnh" trả 0 kết quả; ở Tuyên Quang, tên tỉnh nằm sai trường. Khi `VN_POLYGON_MODE=apply` và `ADMIN_RESOLVER_MODE=apply`, service lấy tỉnh từ polygon chứa tọa độ. Nếu mọi câu tìm có tên tỉnh đều không khớp, service tìm lại không kèm tỉnh (`hypothesis=province_missing_in_osm`) và chỉ nhận kết quả đúng xã, đúng tỉnh. Test riêng: `node --test test/geocoding/missing-province.test.mjs`.
+
+```dotenv
+VN_POLYGON_MODE=apply
+ADMIN_RESOLVER_MODE=apply
+```
+
+Khi Nominatim đang chạy, dùng các lệnh sau từ thư mục dự án. Chọn cùng Compose project với stack hiện có.
+
+```sh
+docker compose run --rm --build --no-deps admin-init
+docker compose run --rm --build --no-deps vn-polygon-init --force
+docker compose up -d --build --no-deps demo
+docker compose exec demo node -e "fetch('http://127.0.0.1:3000/api/health').then(r=>r.json()).then(h=>console.log(h.vnPolygon,h.administrative.status))"
+```
+
+Kiểm tra `vnPolygon.status=ready`, `snapshot.provinces=34`, `snapshot.wards=3321` và `administrative.status=ready`. Không cần nhập lại OSM. Khi chỉ thay chỉ mục đang dùng, chạy `docker compose restart demo`. Sau khi thay biến môi trường, tạo lại container demo bằng `docker compose up -d --no-deps demo`.
+
+### Đồng bộ và xác minh
+
+- Job `vn-polygon-init` dùng bản [ZIP gốc cố định](https://raw.githubusercontent.com/thanglequoc/vietnamese-provinces-database/62b1abdfe39625289c37a58ef6678e9db3d37f84/json/vn_provinces_wards_geojson.zip) khoảng 50 MB. Cần cho phép HTTPS đến `raw.githubusercontent.com`. Chỉ mục SQLite khoảng 160 MiB, cần chỗ trống cho cả bản cũ và bản tạm khi đồng bộ lại.
+- Job kiểm tra SHA-256 của ZIP, đọc từng GeoJSON, kiểm tra vòng khép kín, tọa độ, diện tích khác 0 và danh sách cặp mã tỉnh/xã đối chiếu với `xa.csv` ở revision `17bc7dd`. Sau khi kiểm tra SQLite và R-tree, job mới thay file trên cùng filesystem. Không chạy đồng thời hai job ghi cùng chỉ mục.
+- Khởi động tự động dùng lại chỉ mục hợp lệ. Khi nguồn không khả dụng, job tự động ghi lỗi và cho phép demo chạy. Xem `docker compose logs vn-polygon-init` và health, vì `ready` của geocoder và trạng thái GIS độc lập. Cập nhật thủ công bằng `--force` trả mã lỗi khi thất bại và giữ bản cũ.
+- Offline trên Docker, đặt ZIP nguyên bản vào `./data/vn_provinces_wards_geojson.zip` rồi đặt `VN_POLYGON_ZIP=/app/data/vn_provinces_wards_geojson.zip`. Có thể dùng `docker compose run --rm --build --no-deps vn-polygon-init --zip /app/data/vn_provinces_wards_geojson.zip`.
+- Trên host có Node.js 24, chạy `npm ci` và `npm run sync:vn-polygon`. Có thể thêm `-- --force` hoặc `-- --zip data/vn_provinces_wards_geojson.zip`. Đặt biến môi trường cho tiến trình Node khi chạy trực tiếp. Để kiểm thử thêm với ZIP thật, đặt `VN_POLYGON_TEST_ZIP` trỏ tới file ZIP trước khi chạy `npm test`. Bài kiểm thử dùng DB tạm riêng.
+
+### Đọc kết quả GIS
+
+`POST /api/geocode/raw` trả `vnPolygon.expected` và `vnPolygon.pointChecks`. Chỉ mục `candidateIndex` tính từ 0 trong `candidates`. Kiểm tra tối đa ba ứng viên đầu, ưu tiên giữ ứng viên được đề xuất nếu nó nằm ngoài nhóm này. `truncated=true` khi còn ứng viên chưa kiểm tra. Các điểm fixture trả `synthetic`. Giao diện hiển thị trong mục **Đối chiếu không gian**. API compact giữ nguyên định dạng.
+
+| Trạng thái điểm | Diễn giải |
+|---|---|
+| `match` / `mismatch` | Một xã và một tỉnh nhất quán về hình học, so sánh với mã duy nhất từ catalog hiện hành hoặc chuyển đổi cũ → mới toàn bộ |
+| `ambiguous` | Có nhiều vùng cùng cấp chứa điểm, hoặc địa chỉ cũ có quan hệ chưa xác định. Xem `spatialStatus` và `expected.status` để phân biệt |
+| `boundary` | Tọa độ nằm trên biên một vùng. Biên chung có nhiều vùng khớp trả `ambiguous` |
+| `inconsistent` | Mã tỉnh của xã khác tỉnh chứa tọa độ |
+| `no_coverage` | Thiếu vùng chứa điểm ở một hoặc cả hai cấp |
+| `no_context` | Thiếu mã kỳ vọng hoặc mốc danh mục không tương thích |
+| `unavailable` / `invalid_coordinate` | Dữ liệu không đọc được hoặc tọa độ đầu vào không hợp lệ |
+
+R-tree lọc theo khung bao, sau đó DRS kiểm tra từng polygon, kể cả vùng loại trừ bên trong. Không giới hạn tìm kiếm theo tỉnh kỳ vọng. Ví dụ điểm thử `lat=22.520, lon=103.937` thuộc cả `02647`, `02683`, `02746` trên bản v5.2.0 ([issue #203](https://github.com/thanglequoc/vietnamese-provinces-database/issues/203)). Hệ thống giữ cả ba kết quả. Một hình học hợp lệ vẫn có thể chồng lấn hình học khác.
+
+Ở chế độ `apply`, chỉ `mismatch` mới rút đề xuất. `ambiguous`, `boundary`, `inconsistent`, `no_coverage`, `no_context` và lỗi dữ liệu không đổi kết quả. GIS không chọn ứng viên khác thay thế, không đổi truy vấn, điểm tin cậy, thứ tự `candidates` hay `routingEligible`; ứng viên bị rút vẫn nằm ở `selection.top` và `reviewCandidate`. Điểm gần ranh giới có thể bị báo lệch do sai số của OSM hoặc polygon, nên cần người duyệt. Khớp địa bàn chưa xác minh số nhà hoặc sai số ≤ 500 m. Bộ hiện hành không thay thế polygon lịch sử hay `ADMIN_BOUNDARY_FILE` đã kiểm định cho `/api/address/convert`. Không dùng tọa độ do geocoder vừa sinh để tự chọn xã khi chia tách.
+
+Nguồn hình học theo [tài liệu GIS](https://github.com/thanglequoc/vietnamese-provinces-database/blob/v5.2.0/docs/gis/README.md) là [bản đồ tra cứu của Nhà xuất bản Tài nguyên – Môi trường và Bản đồ Việt Nam](https://sapnhap.bando.com.vn/). Kiểm tra điều kiện tái sử dụng dữ liệu gốc trước khi triển khai thương mại. Mã nguồn kho dữ liệu có [giấy phép MIT](https://github.com/thanglequoc/vietnamese-provinces-database/blob/v5.2.0/LICENSE). Repo DRS không lưu ZIP hay SQLite.
+
+## Đối chiếu địa danh với GeoNames
+
+Chỉ mục `data/geonames.sqlite` được tạo bằng Node.js và được API đọc ở chế độ chỉ đọc.
+
+### Môi trường riêng cho đồng bộ GeoNames ngoài Docker (tùy chọn)
+
+| Thành phần | Cấu hình |
+|---|---|
+| Host | macOS/Linux/Windows (PowerShell hoặc WSL), Git; Docker tùy chọn cho import trực tiếp bằng Node |
+| Runtime trên host | Node.js >= 24, npm |
+| Thư viện import | `adm-zip` từ package-lock.json, `node:sqlite` |
+| API/UI trong Docker | Node.js 24 |
+| Nominatim | `mediagis/nominatim:5.3` (image độc lập, đóng gói sẵn runtime nội bộ) |
+| Batch CSV tùy chọn | `npm run batch` hoặc gọi REST API |
+| Outbound HTTPS cho GeoNames | download.geonames.org, registry.npmjs.org khi npm ci |
+
+Chạy tất cả các lệnh từ thư mục gốc của repo. Cấu hình file `.env` từ `.env.example` và đặt mật khẩu Nominatim riêng trước khi chạy Docker Compose lần đầu.
+
+### Import GeoNames trên host (tùy chọn)
+
+Thông thường Docker job `geonames-init` tự xử lý. Các lệnh dưới dành cho dev/benchmark ngoài Docker.
+
+```sh
+npm ci
+npm run sync:geonames
+```
+
+Lệnh tải bản Việt Nam mới nhất từ GeoNames, giải nén VN.txt và tạo SQLite bằng Node.js. Nếu đã có bản tải sẵn:
+
+```sh
+npm run sync:geonames -- --zip /path/to/VN.zip
+```
+
+Để lưu một snapshot thử nghiệm riêng:
+
+```sh
+npm run sync:geonames -- --zip /path/to/VN.zip --output data/geonames-node.sqlite
+```
+
+### Tích hợp Docker với chỉ mục đã tạo
+
+Lần đầu cài bằng Docker, job geonames-init tự tạo index theo [quy trình cài mới](installation.md#cài-mới). Nếu tự nhập trên host hoặc refresh job Docker trong khi demo đang chạy, restart sau khi import:
+
+```sh
+docker compose restart demo
+docker compose exec demo ls -lh /app/data/geonames.sqlite
+```
+
+Kiểm tra `geonames.status` và `snapshot` trong health; `POST /api/geocode/raw` trả kết quả đối chiếu của từng địa chỉ. `unavailable` cho biết chưa đọc được chỉ mục; `disabled` cho biết đã tắt quan sát. Không cần dừng hay import lại Nominatim để cập nhật GeoNames.
+
+Script đọc VN.txt, chọn lớp A (hành chính) và P (điểm dân cư), lưu ID, tên, bí danh, chuỗi địa bàn cha khi có, ngày trích xuất và SHA-256 của ZIP. Chỉ mục mới thay file cũ sau khi build thành công. Có thể chạy lại theo lịch của host; repo chưa tự cài đặt lịch đồng bộ. Giữ bản ZIP/checksum để tái hiện benchmark. Nếu chạy fixture tại host sau import, GeoNames dùng dữ liệu thật nhưng tọa độ fixture vẫn giả lập.
+
+**Luồng quan sát.** Sau khi chuẩn hóa, API tra lần lượt các thành phần phân cách bằng dấu phẩy, từ chi tiết tới địa bàn rộng hơn. Ở thành phần đầu tiên có kết quả, ứng dụng tìm cả tên và bí danh, xếp các gợi ý theo số tên đơn vị cha khớp ngữ cảnh rồi ưu tiên khớp có dấu. Giao diện cho xem tối đa 5 ứng viên cùng tổng số trùng tên. Trường matchedParents cho biết chính xác cấp cha nào khớp. Một tên duy nhất hoặc một tỉnh trùng tên chỉ là gợi ý. Các mã địa bàn cũ và mới đôi khi thiếu liên kết trong nguồn, khi đó giao diện hiển thị phần thông tin xác định được.
+
+POST /api/geocode/raw bổ sung trường `geonames` gồm trạng thái, snapshot, từ khóa đã khớp, cờ `parentFallback`, tổng số và danh sách ứng viên. Các trạng thái gồm `found`, `ambiguous`, `no_match`, `unavailable` và `disabled`. Chỉ mục thiếu hoặc lỗi vẫn cho phép tra Nominatim. Để tắt quan sát, đặt biến môi trường `GEONAMES_MODE=off` cho Node hoặc đặt trong .env rồi tạo lại service demo bằng Compose.
+
+**Đánh giá theo lô.** Chạy script batch trên cùng một CSV có nhãn xã/thôn. Các cột `geonames_term`, `geonames_status`, `geonames_total`, `geonames_parent_fallback`, `geonames_ids` và `geonames_snapshot` cho phép đếm tỷ lệ tìm được, tỷ lệ mơ hồ và đối chiếu thủ công top 5. Ghi riêng các dòng chỉ tìm được thành phần địa chỉ rộng hơn. Chế độ này thu thập bằng chứng để chọn quy tắc thử tiếp theo. Việc thay đổi thứ tự truy vấn hoặc đưa gợi ý vào viewbox cần một lượt đánh giá riêng trên tập có nhãn.
+
+Nguồn tên, bí danh và mã địa danh: [GeoNames](https://www.geonames.org/), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Chỉ mục được lọc theo quốc gia, loại đối tượng và chuẩn hóa tên từ [bản trích xuất chính thức](https://download.geonames.org/export/dump/).
+
+## Who’s On First (WOF) — Việt Nam
+
+Nguồn thứ ba của PoC là [Who’s On First administrative Vietnam](https://github.com/whosonfirst-data/whosonfirst-data-admin-vn), một gazetteer hành chính (không phải tile map hay cơ sở dữ liệu số nhà). Luồng Node.js: chuẩn hóa địa chỉ → Address Parser → GeoNames + WOF (đối chiếu địa danh) → Nominatim/OSM → ứng viên và JSON. WOF chỉ cung cấp bằng chứng, không lọc cứng, không chọn tọa độ thay Nominatim hoặc thay đổi routingEligible.
+
+### Cài và cập nhật dữ liệu
+
+Docker job `wof-init` tự đồng bộ với cấu hình `WOF_INCLUDE_BOUNDARIES`. Xem [lệnh cập nhật bằng Docker](operations.md#cập-nhật-dữ-liệu). Các lệnh bên dưới là tùy chọn ngoài Docker, cần Node.js >=24, Git, outbound HTTPS tới github.com. Không cần DB server bổ sung. Từ thư mục repo:
+
+```sh
+npm run sync:wof -- --include-boundaries
+# Nếu demo đang chạy:
+docker compose restart demo
+```
+
+Lệnh clone shallow dữ liệu Việt Nam từ repo chính thức, đọc bản GeoJSON chính (bỏ file hình học alternate), dựng `data/whosonfirst.sqlite` và thay thế file cũ nguyên tử sau khi thành công. Nếu bỏ flag `--include-boundaries` (chế độ mặc định), không tải hình học vào SQLite; chỉ lưu ID, tên/bí danh, placetype, lifecycle, chuỗi cha, tọa độ đại diện, nguồn geometry, snapshot ngày import, Git revision (nếu biết) và SHA-256 dữ liệu đầu vào. Dữ liệu thô trong thư mục tạm được xóa sau import. Có thể clone trước hoặc dùng bản export đã tải sẵn (thư mục chứa `data/`):
+
+```sh
+npm run sync:wof -- --source /path/to/whosonfirst-data-admin-vn
+npm run sync:wof -- --output data/whosonfirst-test.sqlite
+```
+
+Lặp lại lệnh sync để cập nhật. Sau khi import thành công, chạy `docker compose restart demo` để mở SQLite mới. `WOF_MODE=observe` mặc định; đặt `WOF_MODE=off` trong .env rồi tạo lại demo để tắt. Chỉ mục chưa có hoặc không đọc được trả unavailable, không ngăn Nominatim xử lý. Không xóa volume hay import lại OSM.
+
+### Đánh giá
+
+- API health có trường whosonfirst với status ready/unavailable/disabled và snapshot.
+- JSON geocode có `whosonfirst`: term, parentFallback, total, candidates (tối đa 5), snapshot, license. Tìm từ địa danh chi tiết tới rộng hơn theo tên/bí danh, so khớp theo dấu và không dấu; xét từng hierarchy riêng biệt. UI hiển thị mã WOF, placetype, tên cha, độ khớp, lifecycle và tọa độ đại diện. Kết quả gốc vẫn trong JSON copy.
+- Không sử dụng bản ghi deprecated/funky; giữ lịch sử/superseded ở dạng historical để đánh giá địa chỉ cũ, unknown nếu trạng thái không rõ. Cờ current chỉ phản ánh dữ liệu nguồn, không chứng minh địa giới hiện hành tại Việt Nam. Placetype WOF không đồng nghĩa cấp xã/huyện/phường trong hệ thống hành chính Việt Nam. Không tự gán tọa độ số nhà từ centroid.
+- CSV batch có thêm wof_status, wof_total, wof_ids, wof_term, wof_parent_fallback, wof_snapshot. Đối chiếu top 5 với bộ nhãn địa chỉ DRS ẩn danh; GeoNames và WOF có thể dùng chung nguồn gốc dữ liệu nên không xem hai kết quả khớp là hai chứng cứ độc lập.
+- Nguồn và giấy phép: [Who’s On First / LICENSE](https://github.com/whosonfirst-data/whosonfirst-data-admin-vn/blob/master/LICENSE.md), [nguồn thành phần](https://github.com/whosonfirst/whosonfirst-sources/blob/master/sources/README.md). Dữ liệu tổng hợp từ nhiều nguồn, có yêu cầu attribution khác nhau; giữ các attribution khi sử dụng/phân phối, bao gồm GeoNames và Yahoo! GeoPlanet khi áp dụng.
+
+Vẫn cần đo thời gian import, dung lượng thực tế và độ phủ địa giới sau sáp nhập trên máy UAT; WOF không yêu cầu tăng RAM/SSD cố định cho tới khi đo.
+
+### Kiểm tra ranh giới WOF (tùy chọn)
+
+Mặc định Docker init bật boundary. Nếu cần refresh:
+
+```sh
+docker compose run --rm --no-deps -e WOF_INCLUDE_BOUNDARIES=true wof-init --force
+docker compose restart demo
+curl -sS http://127.0.0.1:3000/api/health
+```
+
+Import hình học Polygon/MultiPolygon làm tăng dung lượng và thời gian đồng bộ. Kiểm tra `whosonfirst.boundaries` trong health; index cũ không chứa geometry vẫn chạy bình thường. JSON `whosonfirst.pointChecks` ghi kết quả point-in-polygon của tối đa 3 ứng viên Nominatim đối với các địa danh WOF cùng ngữ cảnh. Ranh giới cũ, thiếu hoặc bất nhất chỉ là bằng chứng tham khảo; không xác minh ranh giới chính thức 2025 hoặc số nhà.

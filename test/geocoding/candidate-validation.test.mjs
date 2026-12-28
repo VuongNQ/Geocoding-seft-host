@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { parseRules } from '../../src/modules/address/address-parser.mjs';
-import { getAdministrativeMapping } from '../../src/modules/administrative/admin-mapping.mjs';
+import { parseRules } from '../../src/modules/address/address-parser.ts';
+import { getAdministrativeMapping } from '../../src/modules/administrative/admin-mapping.ts';
 import {
   candidateFrom,
   compareCandidates,
-} from '../../src/modules/geocoding/candidate-validation.mjs';
+} from '../../src/modules/geocoding/candidate-validation.ts';
 
 const input = '53/5a Đường Nhiêu Tứ, Phú Nhuận, Hồ Chí Minh';
 const planFor = (normalized = input) => ({

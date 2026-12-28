@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { test } from 'node:test';
-import { createProvider } from '../../src/modules/geocoding/provider.mjs';
+import { createProvider } from '../../src/modules/geocoding/provider.ts';
 
 async function mockProvider(t, handler) {
   const server = createServer(handler);

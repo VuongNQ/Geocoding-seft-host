@@ -4,8 +4,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createAdminResolver } from '../../src/modules/administrative/admin-resolver.mjs';
-import { createAdminBoundary } from '../../src/modules/administrative/admin-boundary.mjs';
+import { createAdminResolver } from '../../src/modules/administrative/admin-resolver.ts';
+import { createAdminBoundary } from '../../src/modules/administrative/admin-boundary.ts';
 
 test('catalog resolves whole relations conservatively and never guesses splits or reverse', () => {
   const dir = mkdtempSync(join(tmpdir(), 'drs-admin-'));

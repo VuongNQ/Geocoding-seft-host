@@ -1,5 +1,5 @@
-import { inputKey } from '../src/modules/address/index.mjs';
-import { apiKeyHeader } from '../src/modules/auth/index.mjs';
+import { inputKey } from '../src/modules/address/index.ts';
+import { apiKeyHeader } from '../src/modules/auth/index.ts';
 import { readFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
@@ -95,8 +95,8 @@ function endpointUrl(url) {
       'URL must be an HTTP(S) API base URL without credentials, query string, or fragment',
     );
   }
-  const path = base.pathname.replace(/\/+$/, '');
-  base.pathname = path.endsWith('/api/geocode') ? path : path + '/api/geocode';
+  const prefix = base.pathname.replace(/\/+$/, '').replace(/\/api\/geocode(\/raw)?$/, '');
+  base.pathname = prefix + '/api/geocode/raw';
   return base;
 }
 

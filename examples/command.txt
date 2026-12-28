@@ -1,7 +1,7 @@
 # Run from the repository root. Real addresses and results stay in data/private/ (not in Git).
 API_URL="http://127.0.0.1:3000"
 INPUT="data/private/addresses-36.csv"
-ENDPOINT="/api/geocode/compact"   # or /api/geocode for the full response
+ENDPOINT="/api/geocode/compact"   # or /api/geocode/raw for the full response
 OUTPUT="data/private/geocoding-results-compact.json"
 # export GEOCODE_API_KEY=...      # only when the API requires a key
 

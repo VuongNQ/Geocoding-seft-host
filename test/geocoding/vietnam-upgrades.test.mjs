@@ -4,15 +4,15 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createAdminResolver } from '../../src/modules/administrative/admin-resolver.mjs';
-import { createAddressParser } from '../../src/modules/address/address-parser.mjs';
-import { geocode, queryPlan } from '../../src/modules/geocoding/geocode.mjs';
+import { createAdminResolver } from '../../src/modules/administrative/admin-resolver.ts';
+import { createAddressParser } from '../../src/modules/address/address-parser.ts';
+import { geocode, queryPlan } from '../../src/modules/geocoding/geocode.ts';
 import {
   enrichPlan,
   discoverVariants,
   MAX_QUERY_VARIANTS,
-} from '../../src/modules/geocoding/query-planner.mjs';
-import { readConfig } from '../../src/modules/shared/config.mjs';
+} from '../../src/modules/geocoding/query-planner.ts';
+import { readConfig } from '../../src/modules/shared/config.ts';
 
 function withCatalog(t) {
   const dir = mkdtempSync(join(tmpdir(), 'drs-vn-upgrades-'));

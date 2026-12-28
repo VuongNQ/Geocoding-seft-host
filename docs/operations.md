@@ -1,0 +1,112 @@
+# Vận hành
+
+Khởi động theo mode, cập nhật dữ liệu, bổ sung tên đường, sao lưu. Khi có lỗi, xem [troubleshooting.md](troubleshooting.md).
+
+## Chọn lệnh khởi động theo mode
+
+Sửa `.env` bằng editor trước, sau đó chọn đúng dòng. Các lệnh Compose một dòng sau chạy được trên macOS, Linux và PowerShell. Chỉ dùng `--no-deps` khi index/dependency đã sẵn sàng.
+
+| `GEOCODER_MODE` | Khởi động / cập nhật | Dừng Nominatim khi không dùng |
+|---|---|---|
+| `nominatim` | `docker compose up -d --build --remove-orphans demo nominatim` | |
+| `off` hoặc `fixture` | `docker compose up -d --build demo` | `docker compose stop nominatim` |
+
+`off` chỉ tắt geocoder. Có thể đặt các mode nguồn dữ liệu thành off độc lập khi chỉ cần chuyển đổi hành chính.
+
+Biến đã export trong shell có thể ghi đè `.env` của Compose. Nếu sửa `.env` nhưng mode không đổi, kiểm tra các biến shell và `docker compose config --environment` trên máy riêng; output có thể chứa secret, không đưa nguyên output vào ticket/log công khai. `docker compose restart demo` chỉ khởi động lại process với environment cũ; dùng `up -d` để áp dụng `.env` mới.
+
+## Cập nhật dữ liệu
+
+| Dữ liệu | Lệnh cập nhật bằng Docker |
+|---|---|
+| GeoNames | `docker compose run --rm --no-deps geonames-init --force` |
+| WOF (tên + boundary) | `docker compose run --rm --no-deps -e WOF_INCLUDE_BOUNDARIES=true wof-init --force` |
+| WOF (chỉ tên) | `docker compose run --rm --no-deps -e WOF_INCLUDE_BOUNDARIES=false wof-init --force` |
+| GIS Việt Nam | `docker compose run --rm --build --no-deps vn-polygon-init --force` rồi `docker compose restart demo` |
+| Liên kết địa giới | `docker compose run --rm --build --no-deps admin-init --force`; restart demo. Snapshot được cố định theo revision, nâng revision bằng PR. |
+| OSM/Nominatim | Snapshot hoặc replication; không thay SQLite để cập nhật OSM |
+| Tên đường, hẻm tự bổ sung | `npm run sync:roads -- <file.csv> --apply`, xem [hướng dẫn](#bổ-sung-tên-đường-hẻm-vào-nominatim) |
+
+Refresh thủ công bằng `--force` yêu cầu tải/import lại ngay cả khi đã có index hợp lệ hoặc mode off. Nếu cần build image init mới trước refresh, thêm `--build` vào `docker compose run`. Chỉ bật WOF name-only khi thực sự muốn bỏ boundary; giữ .env nhất quán với cấu hình đó, nếu không lần up tiếp theo sẽ lại tự nâng cấp boundary.
+
+Có thể chạy hai refresh khác nguồn song song; chỉ restart demo sau khi **cả hai lệnh đã thành công**:
+
+```sh
+docker compose run --rm --no-deps geonames-init --force
+docker compose run --rm --no-deps wof-init --force
+docker compose restart demo
+```
+
+Một job thất bại không ghi đè DB cũ. Không thực hiện cùng lúc nhiều job/script ghi cùng một DB. Init chỉ kiểm tra reuse, không tự lên lịch làm mới snapshot; cập nhật là thao tác vận hành riêng. Không cần build lại demo nếu chỉ đổi dữ liệu SQLite. Giữ snapshot/checksum nếu cần tái hiện benchmark.
+
+Dùng dữ liệu đã tải sẵn (file/checkout phải nằm trong ./data để container truy cập được):
+
+```sh
+docker compose run --rm --no-deps geonames-init --force --zip /app/data/VN.zip
+docker compose run --rm --no-deps wof-init --force --source /app/data/wof-vn
+docker compose restart demo
+```
+
+Thư mục `./data/wof-vn` phải chứa thư mục con `data/` của bộ export WOF. Các lệnh `npm run sync:geonames` và `npm run sync:wof` vẫn được hỗ trợ cho dev/benchmark chạy trên host, không bắt buộc khi triển khai Docker. Không chạy host import đồng thời với job Docker cho cùng nguồn.
+
+Với OSM, `UPDATE_MODE=none` giữ snapshot PoC; đổi `PBF_URL` không đồng nghĩa tự import lại DB đã tồn tại. Để thử một PBF mới độc lập, dùng Compose project/port khác và volume mới, không xóa DB đang chạy. Sau khi nghiệm thu, có thể đánh giá replication bằng `UPDATE_MODE=continuous` và áp dụng có kiểm soát với backup, kiểm tra `dataUpdated` qua API health. Để benchmark có thể lặp lại, lưu snapshot PBF, checksum, image digest đã kiểm chứng và giữ `UPDATE_MODE=none`.
+
+### Bổ sung tên đường, hẻm vào Nominatim
+
+Dùng khi OSM thiếu tên đường hoặc thiếu hẻm. Dữ liệu chỉ nằm trong Nominatim của bạn, không đưa lên openstreetmap.org. Cần Node 24 và Docker trên host, Nominatim đang chạy.
+
+1. Chép `examples/duong-hem-mau.csv` thành `data/private/duong-hem.csv` (thư mục này không vào Git) rồi điền, mỗi dòng một đường/hẻm. Giữ một file duy nhất cho mọi thành phố.
+2. Kiểm tra, chưa thay đổi database: `npm run sync:roads -- data/private/duong-hem.csv`
+3. Sửa các lỗi và cảnh báo, rồi nạp: `npm run sync:roads -- data/private/duong-hem.csv --apply`
+4. Đổi `GEOCODE_SOURCE_VERSION` trong `.env` rồi chạy `docker compose up -d demo` để không dùng kết quả cache cũ.
+
+| Cột | Cách điền |
+|---|---|
+| `ma` | Số nguyên riêng cho từng dòng, từ 1 đến 9999999. Không đổi và không dùng lại sau khi đã nạp. |
+| `ten` | Tên đầy đủ, ví dụ `Hẻm 53 Nhiêu Tứ`, `Đường Nhiêu Tứ` |
+| `ten_khac` | Tên gọi khác, cách nhau bằng `;` (có thể trống) |
+| `osm_way_id` | **Đường đã có trên bản đồ nhưng thiếu tên:** ID của way, nhiều đoạn thì cách nhau bằng dấu cách |
+| `toa_do` | **Đường chưa có trên bản đồ:** các điểm dọc đường `vĩ độ,kinh độ`, cách nhau bằng `;`, ít nhất 2 điểm |
+| `nguon` | Nguồn của tên/tọa độ, ví dụ `khảo sát 12/2026`. Không lấy từ Google Maps. |
+| `xoa` | `x` để gỡ phần đã nạp của dòng này; giữ nguyên `osm_way_id`/`toa_do` |
+| `ghi_chu` | Tùy ý, script bỏ qua |
+
+Mỗi dòng chỉ điền một trong hai cột `osm_way_id` và `toa_do`. Để lấy ID: mở [openstreetmap.org](https://www.openstreetmap.org), phóng to tới con đường, bấm nút **?** (Query features) rồi bấm vào đường; số trong địa chỉ `/way/123456` là ID. Ví dụ nội dung (ID và tọa độ chỉ để minh họa):
+
+```csv
+ma,ten,ten_khac,osm_way_id,toa_do,nguon,xoa,ghi_chu
+1,Hẻm 12 Đường Mẫu,Hẻm Chùa Mẫu,123456 123457,,khảo sát 12/2026,,
+2,Hẻm 14 Đường Mẫu,,,"10.78010,106.67010; 10.78060,106.67060",khảo sát 12/2026,,
+```
+
+- Excel: lưu dạng **CSV UTF-8**. File phân cách bằng dấu `;` cũng đọc được.
+- Có một dòng lỗi thì không dòng nào được nạp. Tên đã có trong OSM không bị ghi đè; muốn thêm cách gọi khác thì điền đúng tên OSM vào `ten` và tên kia vào `ten_khac`.
+- Cảnh báo "vẽ trùng way" nghĩa là đường vẽ nằm trên một đường đã có. Nếu đúng là đường đó, thay `toa_do` bằng ID được in ra; lần nạp sau sẽ tự gỡ đường vẽ thừa.
+- Chạy lại cùng CSV là an toàn, chỉ phần thay đổi được nạp. Xóa dòng khỏi CSV không gỡ dữ liệu đã nạp, phải dùng `xoa`.
+- **Dựng lại database OSM thì phải nạp lại CSV này.** Nếu bật replication, chạy lại định kỳ vì bản cập nhật của OSM có thể ghi đè way đã bổ sung tên. Không chạy cùng lúc với replication.
+- File `output/duong-hem.osc` là đúng nội dung được nạp bằng `nominatim add-data --file`. File này sinh theo trạng thái database lúc chạy, nên lưu CSV chứ không lưu file `.osc`.
+- Đường tự vẽ không nối vào mạng đường OSM, chỉ dùng để tìm địa chỉ, không dùng để định tuyến. Không hỗ trợ Nominatim dùng flatnode file.
+
+## Dừng, sao lưu và nâng cấp
+
+Các lệnh dùng được trên cả ba OS:
+
+```sh
+docker compose ps -a
+docker compose logs --tail=100 demo nominatim
+docker compose stop
+# Chạy lại stack
+docker compose up -d demo nominatim
+```
+
+| Dữ liệu | Nơi lưu | Cách giữ lại |
+|---|---|---|
+| OSM/PostgreSQL | named volume `nominatim-data` của Compose project | Backup DB/volume nhất quán khi Nominatim đã dừng, hoặc dùng quy trình backup PostgreSQL phù hợp; không copy file DB đang ghi |
+| GeoNames / WOF / catalog / GIS / điểm nội bộ | `./data` trên host | Dừng các job import và demo trước khi sao chép cả thư mục; giữ metadata nguồn/snapshot |
+| Lựa chọn xác nhận đã lưu | named volume `geocode-cache` | Dừng demo trước khi backup volume; đây là dữ liệu cần giữ, không phải cache dù tên volume là vậy |
+| Cache geocode | named volume `redis-cache` | Không cần backup, tự tạo lại khi có request |
+| Cấu hình | `.env`, revision Git, image/version nguồn | Lưu ở nơi riêng có kiểm soát truy cập; không commit secret |
+
+Named volume không nằm trong checkout Git và không tự đi theo bản sao `./data`. Xác định đúng tên volume thực tế bằng `docker volume ls` và mount của `docker inspect` cho container dự án; xem [backup/restore Docker volumes](https://docs.docker.com/engine/storage/volumes/#back-up-restore-or-migrate-data-volumes). Kiểm thử restore ở project độc lập trước khi thay môi trường đang chạy. Không chạy `docker compose down -v`: lệnh này xóa cả DB OSM và dữ liệu lựa chọn đã lưu. `docker compose down` giữ named volumes nhưng dừng/xóa container và network.
+
+Khi nâng cấp trên mọi OS: kiểm tra `git status`, backup, `git fetch origin`, `git switch develop`, `git pull --ff-only`, bổ sung biến mới vào `.env` bằng editor rồi dùng [bảng chọn lệnh theo mode](#chọn-lệnh-khởi-động-theo-mode) với `--build`. Giữ nguyên thư mục/tên Compose project (`-p`/`COMPOSE_PROJECT_NAME` nếu đã đặt), Docker context, mật khẩu DB và cổng để tái sử dụng đúng volume. Không dùng force checkout hoặc tự reset thay đổi local. Sau nâng cấp kiểm tra lại API health và một địa chỉ mẫu.

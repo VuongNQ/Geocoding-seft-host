@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { createApiKey, apiKeyHeader } from '../../src/modules/auth/api-key.mjs';
+import { createApiKey, apiKeyHeader } from '../../src/modules/auth/api-key.ts';
 
 const key = 'test-key-with-enough-characters';
 
@@ -15,7 +15,7 @@ test('no key leaves the API open, a short key is refused', () => {
 });
 
 test('address endpoints require the key, health and page stay reachable', async (t) => {
-  const child = spawn(process.execPath, ['src/api.mjs'], {
+  const child = spawn(process.execPath, ['src/api.ts'], {
     cwd: new URL('../../', import.meta.url),
     env: {
       PATH: process.env.PATH,
@@ -47,7 +47,7 @@ test('address endpoints require the key, health and page stay reachable', async 
       headers: { 'Content-Type': 'application/json', ...headers },
       body: JSON.stringify({ address: 'Phường Bồng Sơn, Gia Lai' }),
     });
-  for (const path of ['/api/geocode', '/api/geocode/compact', '/api/address/convert']) {
+  for (const path of ['/api/geocode/raw', '/api/geocode/compact', '/api/address/convert']) {
     assert.equal((await post(path)).status, 401, path);
     assert.equal((await post(path, { 'X-API-Key': key + 'x' })).status, 401, path);
     assert.equal((await post(path, apiKeyHeader(key))).status, 200, path);

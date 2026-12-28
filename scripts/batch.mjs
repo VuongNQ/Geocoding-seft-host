@@ -3,9 +3,9 @@ import { open, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { inputKey } from '../src/modules/address/index.mjs';
-import { mode } from '../src/modules/shared/index.mjs';
-import { apiKeyHeader } from '../src/modules/auth/index.mjs';
+import { inputKey } from '../src/modules/address/index.ts';
+import { mode } from '../src/modules/shared/index.ts';
+import { apiKeyHeader } from '../src/modules/auth/index.ts';
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
 
@@ -112,7 +112,7 @@ function csvRow(values) {
 
 async function geocode(endpoint, address) {
   try {
-    const response = await fetch(endpoint.replace(/\/+$/, '') + '/api/geocode', {
+    const response = await fetch(endpoint.replace(/\/+$/, '') + '/api/geocode/raw', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...apiKeyHeader() },
       redirect: 'error',

@@ -5,7 +5,7 @@ import { dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import { readCsv } from './batch.mjs';
-import { mode } from '../src/modules/shared/index.mjs';
+import { mode } from '../src/modules/shared/index.ts';
 
 export const REVISION = '17bc7dd44aa71b1aff671664c6ccb2bd21ed5e32';
 const base =
