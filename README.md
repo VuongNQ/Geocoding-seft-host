@@ -707,11 +707,13 @@ Demo có ba ánh xạ địa giới Bình Định cũ → Gia Lai theo Nghị qu
 | `scripts/` | Lệnh import dữ liệu, batch, benchmark |
 | `test/` | Toàn bộ test, chia thư mục theo module; `test/helpers/` chứa phần giả lập |
 
-Mỗi module chỉ công khai những gì có trong `index.mjs` của nó. `src/api.mjs`, các script và module khác import qua `index.mjs`, không import file bên trong. Riêng test được import trực tiếp file cần kiểm thử.
+Mỗi module chỉ công khai những gì có trong `index.mjs` (hoặc `index.ts`) của nó. `src/api.mjs`, các script và module khác import qua file index đó, không import file bên trong. Riêng test được import trực tiếp file cần kiểm thử.
 
 ## Kiểm tra và tài liệu
 
 Trước khi commit: `npm run format` định dạng code bằng Prettier, `npm run format:check` chỉ kiểm tra. Markdown và thư mục `examples/` không được định dạng tự động.
+
+Source đang chuyển dần sang TypeScript: `shared` và `address` đã xong, các module còn lại vẫn là `.mjs`. Node 24 chạy thẳng file `.ts`, không có bước build. Node chỉ bỏ type chứ không kiểm tra, nên phải chạy `npm run typecheck` trước khi commit. Import ghi rõ đuôi `.ts`; không dùng `enum`, `namespace` hay parameter properties.
 
 `npm test` kiểm tra parser, alias địa giới, query planner, xếp hạng, Nominatim Search/Reverse qua HTTP mô phỏng, GeoNames/WOF, boundary và benchmark. Không thay thế kiểm thử import/độ chính xác trên dữ liệu thực tế.
 

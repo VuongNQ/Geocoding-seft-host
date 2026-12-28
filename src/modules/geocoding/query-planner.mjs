@@ -1,7 +1,7 @@
-import { expandAdminPrefix, parsedAlley, parseAlleyRoad } from '../address/index.mjs';
+import { expandAdminPrefix, parsedAlley, parseAlleyRoad } from '../address/index.ts';
 import { verifiedAdminChain } from './candidate-validation.mjs';
 import { adminContextEvidence } from '../administrative/index.mjs';
-import { normalizeText, roadKey } from '../shared/index.mjs';
+import { normalizeText, roadKey } from '../shared/index.ts';
 
 export const MAX_QUERY_VARIANTS = 12;
 const planParts = (plan) => plan.parts ?? plan.normalized.split(', ');

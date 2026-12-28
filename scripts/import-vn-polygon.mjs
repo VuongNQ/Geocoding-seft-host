@@ -4,7 +4,7 @@ import { dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
-import { mode } from '../src/modules/shared/index.mjs';
+import { mode } from '../src/modules/shared/index.ts';
 import { GIS, GIS_DB, readSnapshot, prepareBoundary } from '../src/modules/geodata/index.mjs';
 
 const archiveUrl =

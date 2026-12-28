@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
-import { normalizeAdminNumber, expandAdminPrefix } from '../address/index.mjs';
+import { normalizeAdminNumber, expandAdminPrefix } from '../address/index.ts';
 import { getAdministrativeMapping } from './admin-mapping.mjs';
-import { foldText, normalizeText, toneKey } from '../shared/index.mjs';
+import { foldText, normalizeText, toneKey } from '../shared/index.ts';
 
 const type = /^(thành phố|tỉnh|quận|huyện|thị xã|phường|xã|thị trấn|đặc khu)\s+/u;
 function name(value) {

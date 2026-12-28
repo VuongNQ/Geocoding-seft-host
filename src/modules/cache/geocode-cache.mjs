@@ -1,6 +1,6 @@
 import { createClient, TimeoutError, TimeoutReadError } from '@redis/client';
-import { inputKey } from '../address/index.mjs';
-import { digest } from '../shared/index.mjs';
+import { inputKey } from '../address/index.ts';
+import { digest } from '../shared/index.ts';
 
 const KEY_PREFIX = 'geocode:';
 

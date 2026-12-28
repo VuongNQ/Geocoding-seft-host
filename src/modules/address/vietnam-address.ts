@@ -1,9 +1,9 @@
-import { normalizeText } from '../shared/index.mjs';
+import { normalizeText } from '../shared/index.ts';
 
 // Syntax corrections only; never invent a street abbreviation or historic ward.
 export const hamletPrefix = /^(thôn|ấp|làng|khu phố|xóm|bản|khóm|tổ(?: dân phố)?)\s+(.+)$/iu;
-export function expandAdminPrefix(part) {
-  const expansions = {
+export function expandAdminPrefix(part: unknown): string {
+  const expansions: Record<string, string> = {
     'đk.': 'đặc khu',
     'tx.': 'thị xã',
     'tt.': 'thị trấn',
@@ -16,15 +16,15 @@ export function expandAdminPrefix(part) {
   };
   return String(part ?? '').replace(
     /^(đk\.|tx\.|tt\.|tp\.|x\.|p\.|h\.|q\.|t\.)\s*/iu,
-    (_, prefix) => expansions[prefix.toLowerCase()] + ' ',
+    (_, prefix: string) => expansions[prefix.toLowerCase()] + ' ',
   );
 }
 export const adminTypes = /^(thành phố|tỉnh|quận|huyện|thị xã|phường|xã|thị trấn|đặc khu)\s+/iu;
-export function normalizeAdminNumber(value) {
+export function normalizeAdminNumber(value: unknown): string {
   return String(value ?? '').replace(/^(phường|quận)\s+0+(\d+)$/iu, '$1 $2');
 }
 // Spellings that never match the administrative catalog. The catalog uses the 2025 name "Huế".
-const provinceNames = {
+const provinceNames: Record<string, string> = {
   'tt huế': 'Huế',
   'tt. huế': 'Huế',
   'thị trấn huế': 'Huế', // "TT. HUẾ" after prefix expansion
@@ -34,7 +34,7 @@ const provinceNames = {
   kontum: 'Kon Tum',
 };
 // District abbreviations are only read inside their own province.
-const districtNames = {
+const districtNames: Record<string, Record<string, string>> = {
   'đắk lắk': { bmt: 'Buôn Ma Thuột' },
   'bình dương': { tdm: 'Thủ Dầu Một' },
   'bình thuận': { lagi: 'La Gi' },
@@ -43,7 +43,7 @@ const districtNames = {
 };
 const districtPrefix = /^(quận|huyện|thị xã|thành phố)\s+/iu;
 
-function expandPlaceNames(parts) {
+function expandPlaceNames(parts: string[]): string[] {
   const result = [...parts];
   let last = result.length - 1;
   if (normalizeText(result[last]) === 'việt nam') last--;
@@ -58,7 +58,10 @@ function expandPlaceNames(parts) {
   return result;
 }
 
-export function normalizeVietnamParts(parts, { admin = true, rural = true } = {}) {
+export function normalizeVietnamParts(
+  parts: string[],
+  { admin = true, rural = true }: { admin?: boolean; rural?: boolean } = {},
+): string[] {
   if (admin) {
     // "=-ẤP 7" and "PHƯỜNG: 5" are spreadsheet and form residue.
     parts = parts
@@ -82,7 +85,7 @@ export function normalizeVietnamParts(parts, { admin = true, rural = true } = {}
     return [part];
   });
 }
-export function localityName(value) {
+export function localityName(value: unknown): string {
   return String(value ?? '')
     .trim()
     .replace(hamletPrefix, '$2')
@@ -101,7 +104,7 @@ const tiers = [
   /^(thành phố|tỉnh) /iu,
 ];
 
-export function splitAdministrativeSuffix(part) {
+export function splitAdministrativeSuffix(part: string): string[] {
   const marks = [...part.matchAll(marker)];
   if (!marks.length) return [part];
   const detail = part.slice(0, marks[0].index);

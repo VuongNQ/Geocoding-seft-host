@@ -18,7 +18,7 @@ import {
   setSecurityHeaders,
   shareFor,
 } from './modules/http/index.mjs';
-import { readConfig } from './modules/shared/index.mjs';
+import { readConfig } from './modules/shared/index.ts';
 
 const config = readConfig();
 const apiKey = createApiKey(process.env.GEOCODE_API_KEY);

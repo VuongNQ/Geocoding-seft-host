@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { prepareBoundary, pointRelation, validPoint } from '../geodata/index.mjs';
-import { digest } from '../shared/index.mjs';
+import { digest } from '../shared/index.ts';
 
 // Only local, reviewed GeoJSON is accepted. Caller provides an independently
 // verified point and accuracy. Geocoder candidate points are never fed here.

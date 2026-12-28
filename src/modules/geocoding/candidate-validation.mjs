@@ -6,9 +6,9 @@ import {
   expandAdminPrefix,
   parsedAlley,
   parseAlleyRoad,
-} from '../address/index.mjs';
+} from '../address/index.ts';
 import { adminContextEvidence } from '../administrative/index.mjs';
-import { normalizeText, roadKey, toneKey } from '../shared/index.mjs';
+import { normalizeText, roadKey, toneKey } from '../shared/index.ts';
 
 const villagePrefix = /^(thôn|ấp|làng|khu phố|xóm|bản|khóm|tổ(?: dân phố)?)\s+/iu;
 function nameKey(value) {

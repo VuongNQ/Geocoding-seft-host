@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { parseRules } from '../../src/modules/address/address-parser.mjs';
+import { parseRules } from '../../src/modules/address/address-parser.ts';
 import { getAdministrativeMapping } from '../../src/modules/administrative/admin-mapping.mjs';
 import {
   candidateFrom,

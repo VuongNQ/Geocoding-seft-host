@@ -1,15 +1,35 @@
-import { foldText } from '../shared/index.mjs';
-import { hamletPrefix, adminTypes } from './vietnam-address.mjs';
+import { foldText } from '../shared/index.ts';
+import { hamletPrefix, adminTypes } from './vietnam-address.ts';
+import type {
+  AddressComponents,
+  AddressField,
+  AddressParser,
+  Alley,
+  AlleyRoad,
+  ComponentSource,
+  Locality,
+  ParsedParts,
+  ParserOptions,
+  UnclassifiedPart,
+} from './types.ts';
 
 // Explicit Vietnamese syntax takes precedence over statistical predictions.
-const fields = ['house_number', 'road', 'hamlet', 'ward', 'district', 'city', 'country'];
-const prefixes = [
+const fields: AddressField[] = [
+  'house_number',
+  'road',
+  'hamlet',
+  'ward',
+  'district',
+  'city',
+  'country',
+];
+const prefixes: [AddressField, RegExp][] = [
   ['ward', /^(phường|xã|thị trấn|đặc khu)\s+(.+)$/iu],
   ['district', /^(quận|huyện|thị xã)\s+(.+)$/iu],
   ['city', /^(tỉnh|thành phố)\s+(.+)$/iu],
   ['hamlet', /^(thôn|ấp|làng|khu phố|xóm|bản)\s+(.+)$/iu],
 ];
-const isHcm = (s) =>
+const isHcm = (s: unknown): boolean =>
   ['ho chi minh', 'ho chi minh city', 'hcm', 'tphcm', 'tp hcm'].includes(
     foldText(s).replace(/^thanh pho\s+/, ''),
   );
@@ -18,7 +38,7 @@ const alleyRoad =
   /^(hẻm|ngõ|ngách|kiệt)\s+(\d+[\p{L}]?(?:\/\d+[\p{L}]?)*)\s+(?:(?:đường|phố)\s+)?(.+)$/iu;
 const alleyOnly = /^(hẻm|ngõ|ngách|kiệt)\s+\d+[\p{L}]?(?:\/\d+[\p{L}]?)*$/iu;
 
-export function parseAlleyRoad(road) {
+export function parseAlleyRoad(road: unknown): AlleyRoad | null {
   const match = String(road ?? '')
     .trim()
     .match(alleyRoad);
@@ -32,7 +52,10 @@ export function parseAlleyRoad(road) {
 
 // A slash in a house number is not sufficient evidence that the first segment
 // is an alley. Expose this as a query hypothesis, without changing the number.
-export function inferAlley({ house_number = null, road = null } = {}) {
+export function inferAlley({
+  house_number = null,
+  road = null,
+}: Partial<AddressComponents> = {}): Alley | null {
   const explicit = parseAlleyRoad(road);
   if (explicit)
     return {
@@ -54,17 +77,24 @@ export function inferAlley({ house_number = null, road = null } = {}) {
   };
 }
 
-export function parseRules(normalized, { enhanced = true, rural = true } = {}) {
+export function parseRules(
+  normalized: string,
+  { enhanced = true, rural = true }: ParserOptions = {},
+): ParsedParts {
   return parseParts(normalized.split(', ').filter(Boolean), { enhanced, rural });
 }
 
-function parseParts(parts, { enhanced, rural }) {
-  const components = Object.fromEntries(fields.map((field) => [field, null]));
-  const sources = {};
-  const unclassified = [];
-  const detailIndexes = [];
-  const localities = [];
-  const set = (field, value, source = 'rules') => {
+function parseParts(parts: string[], { enhanced, rural }: Required<ParserOptions>): ParsedParts {
+  const components = Object.fromEntries(fields.map((field) => [field, null])) as AddressComponents;
+  const sources: ParsedParts['sources'] = {};
+  const unclassified: UnclassifiedPart[] = [];
+  const detailIndexes: number[] = [];
+  const localities: Locality[] = [];
+  const set = (
+    field: AddressField,
+    value: string | undefined,
+    source: ComponentSource = 'rules',
+  ) => {
     if (!components[field] && value) {
       components[field] = value;
       sources[field] = source;
@@ -97,7 +127,7 @@ function parseParts(parts, { enhanced, rural }) {
       rural && part.match(/^(.+?)\s+((?:thôn|ấp|khóm|khu phố|xóm|bản|làng)\s+.+)$/iu);
     if (embedded && /^(đường|phố)\s+/iu.test(embedded[1])) {
       set('road', embedded[1].replace(/^(đường|phố)\s+/iu, ''));
-      const h = embedded[2].match(hamletPrefix);
+      const h = embedded[2].match(hamletPrefix)!;
       set('hamlet', h[2]);
       localities.push({
         index,
@@ -118,12 +148,12 @@ function parseParts(parts, { enhanced, rural }) {
         index === parts.length - 2 &&
         !isHcm(part)
       ) {
-        set('district', part.match(match[1])[2]);
+        set('district', part.match(match[1])![2]);
         continue;
       }
       set(
         match[0],
-        match[0] === 'city' && isHcm(part) ? 'Thành phố Hồ Chí Minh' : part.match(match[1])[2],
+        match[0] === 'city' && isHcm(part) ? 'Thành phố Hồ Chí Minh' : part.match(match[1])![2],
       );
     } else if (index === parts.length - 1 && isHcm(part)) {
       set('city', 'Thành phố Hồ Chí Minh');
@@ -190,18 +220,23 @@ function parseParts(parts, { enhanced, rural }) {
 }
 
 // A null alley is a computed negative result. Only older callers omit the field.
-export function parsedAlley(parsed) {
-  return parsed && Object.hasOwn(parsed, 'alley') ? parsed.alley : inferAlley(parsed?.components);
+export function parsedAlley(parsed?: Partial<ParsedParts> | null): Alley | null {
+  return parsed && Object.hasOwn(parsed, 'alley')
+    ? (parsed.alley ?? null)
+    : inferAlley(parsed?.components);
 }
 
-function suspiciousRoad(road) {
+function suspiciousRoad(road: string | null): boolean {
   const text = (road ?? '').replace(/^(?:tỉnh|huyện) lộ (?=\d)/iu, '');
   return /(?:^|\s)(?:phường|quận|huyện|thị xã|thị trấn|đặc khu|thành phố|tỉnh)\s+\S|(?:^|\s)(?:tp|q|p|h|x)\.\s*\S|\s+xã\s+\S/iu.test(
     text,
   );
 }
 
-export function createAddressParser({ enhanced = true, rural = true } = {}) {
+export function createAddressParser({
+  enhanced = true,
+  rural = true,
+}: ParserOptions = {}): AddressParser {
   return {
     mode: 'rules',
     async parse(normalized, parts = normalized.split(', ').filter(Boolean)) {

@@ -6,7 +6,7 @@ import {
 } from '../../src/modules/geocoding/confidence-scoring.mjs';
 import { compareCandidates } from '../../src/modules/geocoding/candidate-validation.mjs';
 import { geocode } from '../../src/modules/geocoding/geocode.mjs';
-import { readConfig } from '../../src/modules/shared/config.mjs';
+import { readConfig } from '../../src/modules/shared/config.ts';
 
 const plan = { parsed: { components: { ward: 'Phường Mẫu', city: 'Tỉnh Mẫu' } } };
 const base = {

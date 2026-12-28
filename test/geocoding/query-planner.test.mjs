@@ -4,7 +4,7 @@ import {
   parseRules,
   parseAlleyRoad,
   inferAlley,
-} from '../../src/modules/address/address-parser.mjs';
+} from '../../src/modules/address/address-parser.ts';
 import {
   getAdministrativeMapping,
   adminContextEvidence,

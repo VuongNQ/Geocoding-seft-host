@@ -3,7 +3,7 @@ import {
   adminTypes,
   expandAdminPrefix,
   createAddressParser,
-} from '../address/index.mjs';
+} from '../address/index.ts';
 import { getAdministrativeMapping } from '../administrative/index.mjs';
 import { enrichPlan, discoverVariants, MAX_QUERY_VARIANTS } from './query-planner.mjs';
 import { candidateFrom, compareCandidates } from './candidate-validation.mjs';

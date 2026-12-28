@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createAddressParser, parseRules } from '../../src/modules/address/address-parser.mjs';
+import { createAddressParser, parseRules } from '../../src/modules/address/address-parser.ts';
 import { geocode, queryPlan } from '../../src/modules/geocoding/geocode.mjs';
 
 const sample = '53/5a Đường Nhiêu Tứ, Phú Nhuận, Hồ Chí Minh';

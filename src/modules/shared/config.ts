@@ -1,27 +1,35 @@
-export function mode(env, name, values, fallback) {
+export type Env = Record<string, string | undefined>;
+
+export function mode<const T extends string>(
+  env: Env,
+  name: string,
+  values: readonly T[],
+  fallback: NoInfer<T>,
+): T {
   const value = env[name] ?? fallback;
-  if (!values.includes(value)) throw new Error('Invalid ' + name + ': ' + value);
-  return value;
+  const known = values.find((item) => item === value);
+  if (known === undefined) throw new Error('Invalid ' + name + ': ' + value);
+  return known;
 }
-export function positiveInt(env, name, fallback, max) {
+export function positiveInt(env: Env, name: string, fallback: number, max: number): number {
   const value = Number(env[name] ?? fallback);
   if (!Number.isSafeInteger(value) || value < 1 || value > max) throw new Error('Invalid ' + name);
   return value;
 }
-export function nonNegativeInt(env, name, fallback, max) {
+export function nonNegativeInt(env: Env, name: string, fallback: number, max: number): number {
   const raw = env[name] ?? fallback;
   const value = raw === '' ? NaN : Number(raw);
   if (!Number.isSafeInteger(value) || value < 0 || value > max) throw new Error('Invalid ' + name);
   return value;
 }
-function redisUrl(env) {
+function redisUrl(env: Env): string {
   const value = env.REDIS_URL?.trim() || 'redis://127.0.0.1:6379';
   // The value stays out of the error, it may contain a password.
   if (!URL.canParse(value) || !['redis:', 'rediss:'].includes(new URL(value).protocol))
     throw new Error('Invalid REDIS_URL');
   return value;
 }
-export function readConfig(env = process.env) {
+export function readConfig(env: Env = process.env) {
   return {
     provider: mode(env, 'GEOCODER_MODE', ['fixture', 'nominatim', 'off'], 'fixture'),
     geonames: mode(env, 'GEONAMES_MODE', ['off', 'observe'], 'observe'),
@@ -56,3 +64,5 @@ export function readConfig(env = process.env) {
     osmVersion: env.GEOCODE_SOURCE_VERSION?.trim() || '',
   };
 }
+
+export type Config = ReturnType<typeof readConfig>;

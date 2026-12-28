@@ -1,5 +1,5 @@
 // Shared comparison keys. Display values keep their original spelling.
-export const normalizeText = (value) =>
+export const normalizeText = (value: unknown): string =>
   String(value ?? '')
     .normalize('NFC')
     .trim()
@@ -7,7 +7,7 @@ export const normalizeText = (value) =>
     .toLocaleLowerCase('vi');
 
 // Also drops accents, so only use it where unaccented input is acceptable.
-export const foldText = (value) =>
+export const foldText = (value: unknown): string =>
   normalizeText(value)
     .normalize('NFD')
     .replace(/\p{Mn}/gu, '')
@@ -17,7 +17,7 @@ export const foldText = (value) =>
 // Moving the mark to the end of the syllable makes both spellings compare equal
 // while different tones ("Hòa", "Hóa") stay different.
 const toneMark = /[\u0300\u0301\u0303\u0309\u0323]/gu;
-export const toneKey = (value) =>
+export const toneKey = (value: unknown): string =>
   normalizeText(value)
     .normalize('NFD')
     .replace(/[\p{L}\p{Mn}]+/gu, (syllable) => {
@@ -25,4 +25,5 @@ export const toneKey = (value) =>
       return tones ? syllable.replace(toneMark, '') + tones.join('') : syllable;
     });
 
-export const roadKey = (value) => normalizeText(value).replace(/^(đường|phố)\s+/u, '');
+export const roadKey = (value: unknown): string =>
+  normalizeText(value).replace(/^(đường|phố)\s+/u, '');

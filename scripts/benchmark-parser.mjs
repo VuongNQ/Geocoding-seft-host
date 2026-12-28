@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { createAddressParser } from '../src/modules/address/index.mjs';
+import { createAddressParser } from '../src/modules/address/index.ts';
 import { normalizeAddress } from '../src/modules/geocoding/index.mjs';
 
 const path = process.argv[2] ?? 'examples/parser-benchmark.json';

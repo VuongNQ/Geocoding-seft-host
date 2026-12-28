@@ -1,4 +1,4 @@
-import { foldText } from '../shared/index.mjs';
+import { foldText } from '../shared/index.ts';
 
 // Verified full-chain aliases only. Never infer a 2025 ward from the old district
 // alone. A locality split across wards (for example old Ward 15) is not a mapping.

@@ -1,4 +1,4 @@
-import { createAddressParser, inputKey } from '../address/index.mjs';
+import { createAddressParser, inputKey } from '../address/index.ts';
 import { createAdminBoundary, createAdminResolver } from '../administrative/index.mjs';
 import { cachedProvider, createCache, createDeduplicator } from '../cache/index.mjs';
 import {
@@ -7,7 +7,7 @@ import {
   createVnPolygon,
   createWofObserver,
 } from '../geodata/index.mjs';
-import { digest } from '../shared/index.mjs';
+import { digest } from '../shared/index.ts';
 import { geocode } from './geocode.mjs';
 import { createProvider, NominatimError } from './provider.mjs';
 

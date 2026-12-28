@@ -2,7 +2,7 @@ import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync, chmodSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { inputKey } from '../address/index.mjs';
+import { inputKey } from '../address/index.ts';
 
 const hash = (value) => createHash('sha256').update(value).digest('hex');
 const addressKey = (address) => hash(inputKey(address));

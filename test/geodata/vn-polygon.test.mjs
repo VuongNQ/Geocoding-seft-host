@@ -10,7 +10,7 @@ import {
   observeCandidates,
   GIS,
 } from '../../src/modules/geodata/vn-polygon.mjs';
-import { readConfig } from '../../src/modules/shared/config.mjs';
+import { readConfig } from '../../src/modules/shared/config.ts';
 import { geocode } from '../../src/modules/geocoding/geocode.mjs';
 import { compactGeocodeResponse } from '../../src/modules/geocoding/geocode-compact.mjs';
 import { importVnPolygon, indexAreas } from '../../scripts/import-vn-polygon.mjs';
