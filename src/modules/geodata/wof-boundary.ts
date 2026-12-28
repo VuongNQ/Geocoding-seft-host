@@ -1,22 +1,27 @@
+import type { Geometry, PointRelation, Position, PreparedBoundary, Ring } from './types.ts';
+
 // Optional WOF source geometry, not a legal boundary or coordinates for an address.
 // GeoJSON positions are longitude, latitude (WGS84). Vietnam's WOF geometries
 // do not require antimeridian wrapping; reject such rings rather than guess.
 const EPS = 1e-10;
 export const MAX_BOUNDARY_POSITIONS = 500_000;
 
-export function validPoint(lat, lon) {
+export function validPoint(lat: unknown, lon: unknown): boolean {
   return (
-    Number.isFinite(lat) && Number.isFinite(lon) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180
+    Number.isFinite(lat) &&
+    Number.isFinite(lon) &&
+    Math.abs(lat as number) <= 90 &&
+    Math.abs(lon as number) <= 180
   );
 }
 
-function polygonsOf(geometry) {
+function polygonsOf(geometry: Geometry | null | undefined): Ring[][] | null {
   if (geometry?.type === 'Polygon') return [geometry.coordinates];
   if (geometry?.type === 'MultiPolygon') return geometry.coordinates;
   return null;
 }
 
-function samePosition(a, b) {
+function samePosition(a: Position, b: Position): boolean {
   return a[0] === b[0] && a[1] === b[1];
 }
 
@@ -26,32 +31,32 @@ function samePosition(a, b) {
  * computationally expensive general topology repair. Malformed/over-budget
  * geometry is skipped by the importer; the gazetteer record remains usable.
  */
-export function prepareBoundary(geometry) {
+export function prepareBoundary(geometry: Geometry | null | undefined): PreparedBoundary | null {
   const polygons = polygonsOf(geometry);
   if (!Array.isArray(polygons) || !polygons.length) return null;
 
   let count = 0;
-  const bbox = [Infinity, Infinity, -Infinity, -Infinity];
-  const clean = [];
+  const bbox: PreparedBoundary['bbox'] = [Infinity, Infinity, -Infinity, -Infinity];
+  const clean: Ring[][] = [];
   for (const polygon of polygons) {
     if (!Array.isArray(polygon) || !polygon.length) return null;
-    const rings = [];
+    const rings: Ring[] = [];
     for (const ring of polygon) {
       if (!Array.isArray(ring) || ring.length < 4 || count + ring.length > MAX_BOUNDARY_POSITIONS)
         return null;
       count += ring.length;
-      const positions = [];
+      const positions: Position[] = [];
       for (const point of ring) {
         if (!Array.isArray(point) || !validPoint(point[1], point[0])) return null;
         const [lon, lat] = point;
-        if (positions.length && Math.abs(lon - positions.at(-1)[0]) > 180) return null;
+        if (positions.length && Math.abs(lon - positions.at(-1)![0]) > 180) return null;
         positions.push([lon, lat]);
         bbox[0] = Math.min(bbox[0], lon);
         bbox[1] = Math.min(bbox[1], lat);
         bbox[2] = Math.max(bbox[2], lon);
         bbox[3] = Math.max(bbox[3], lat);
       }
-      if (!samePosition(positions[0], positions.at(-1))) return null;
+      if (!samePosition(positions[0], positions.at(-1)!)) return null;
       // Translate before summing for numerical stability on small polygons.
       const [x0, y0] = positions[0];
       let area2 = 0;
@@ -66,13 +71,16 @@ export function prepareBoundary(geometry) {
     clean.push(rings);
   }
   return {
-    geometry: { type: geometry.type, coordinates: geometry.type === 'Polygon' ? clean[0] : clean },
+    geometry: {
+      type: geometry!.type,
+      coordinates: geometry!.type === 'Polygon' ? clean[0] : clean,
+    } as Geometry,
     bbox,
     positions: count,
   };
 }
 
-function onSegment(x, y, a, b) {
+function onSegment(x: number, y: number, a: Position, b: Position): boolean {
   const dx = b[0] - a[0],
     dy = b[1] - a[1];
   if (dx === 0 && dy === 0) return Math.abs(x - a[0]) <= EPS && Math.abs(y - a[1]) <= EPS;
@@ -86,7 +94,7 @@ function onSegment(x, y, a, b) {
   return Math.abs(dx * (y - a[1]) - dy * (x - a[0])) <= EPS * Math.hypot(dx, dy);
 }
 
-function ringRelation(ring, lat, lon) {
+function ringRelation(ring: Ring, lat: number, lon: number): PointRelation {
   let inside = false;
   for (let i = 1; i < ring.length; i++) {
     const a = ring[i - 1],
@@ -99,7 +107,7 @@ function ringRelation(ring, lat, lon) {
   return inside ? 'inside' : 'outside';
 }
 
-function polygonRelation(polygon, lat, lon) {
+function polygonRelation(polygon: Ring[], lat: number, lon: number): PointRelation {
   const outer = ringRelation(polygon[0], lat, lon);
   if (outer !== 'inside') return outer;
   let boundary = false;
@@ -112,19 +120,27 @@ function polygonRelation(polygon, lat, lon) {
 }
 
 /** Classify a point relative to the union of the stored polygons. */
-export function pointRelation(geometry, lat, lon) {
+export function pointRelation(
+  geometry: Geometry | null | undefined,
+  lat: number,
+  lon: number,
+): PointRelation {
   if (!validPoint(lat, lon)) return 'unavailable';
   return preparedPointRelation(prepareBoundary(geometry), lat, lon);
 }
 
 // Reuse a validated immutable shape for repeated queries in the same area.
-export function preparedPointRelation(prepared, lat, lon) {
+export function preparedPointRelation(
+  prepared: PreparedBoundary | null,
+  lat: number,
+  lon: number,
+): PointRelation {
   if (!prepared || !validPoint(lat, lon)) return 'unavailable';
   const [minLon, minLat, maxLon, maxLat] = prepared.bbox;
   if (lon < minLon - EPS || lat < minLat - EPS || lon > maxLon + EPS || lat > maxLat + EPS)
     return 'outside';
   let boundary = false;
-  for (const polygon of polygonsOf(prepared.geometry)) {
+  for (const polygon of polygonsOf(prepared.geometry)!) {
     const relation = polygonRelation(polygon, lat, lon);
     if (relation === 'inside') return 'inside';
     if (relation === 'boundary') boundary = true;

@@ -10,6 +10,14 @@ import type {
   OsmAddress,
   Resolution,
 } from '../administrative/index.ts';
+import type {
+  CandidatePoint,
+  GeonamesObservation,
+  LocalPointLookup,
+  PolygonObservation,
+  WofObservation,
+  WofPointCheck,
+} from '../geodata/index.ts';
 import type { Config } from '../shared/index.ts';
 
 export type ObjectLevel =
@@ -224,23 +232,23 @@ export interface SearchAttempt extends QueryVariant {
   error?: ErrorDetails;
 }
 
-// Reports of modules that are still JavaScript. Replace with their own types once converted.
-export interface Observation {
-  status: string;
-  [key: string]: unknown;
-}
-
-export interface LocalPoints extends Observation {
-  candidates?: { lat: number; lon: number }[];
+export interface ReverseValidation {
+  status: 'disabled' | 'synthetic' | 'no_candidate' | 'unavailable' | 'observed' | 'no_match';
+  candidateRef?: CandidatePoint;
+  raw?: NominatimRow | null;
+  evidence?: Candidate | null;
+  error?: ErrorDetails;
+  routingEligible?: false;
 }
 
 // What geocode() needs from the other modules, so that tests can pass simple stand-ins.
 export interface PlaceObserver {
-  observe(plan: QueryPlan): Observation;
+  observe(plan: QueryPlan): GeonamesObservation;
 }
 
-export interface PointObserver extends PlaceObserver {
-  checkPoint?(observation: Observation, lat: number, lon: number): Observation;
+export interface PointObserver {
+  observe(plan: QueryPlan): WofObservation;
+  checkPoint?(observation: WofObservation, lat: number, lon: number): WofPointCheck;
 }
 
 export interface PolygonObserver {
@@ -249,7 +257,7 @@ export interface PolygonObserver {
     conversion: Conversion | null | undefined,
     preferred: Candidate | null,
     providerMode: Provider['mode'],
-  ): Observation;
+  ): PolygonObservation;
 }
 
 export interface GeocodeAdminResolver {
@@ -275,7 +283,7 @@ export interface GeocodeOptions extends Partial<
   reverseMode?: Config['reverse'];
   wofPointMode?: Config['wofPoint'];
   adminResolver?: GeocodeAdminResolver;
-  localPoints?: { lookup(address: string): LocalPoints };
+  localPoints?: { lookup(address: string): LocalPointLookup };
   vnPolygon?: PolygonObserver;
   signal?: AbortSignal;
 }
@@ -284,14 +292,14 @@ export interface GeocodeResult {
   mode: Config['provider'];
   normalizedAddress: string;
   addressParser: ParsedAddress;
-  localAddressPoints?: LocalPoints;
+  localAddressPoints?: LocalPointLookup;
   selection?: Selection;
   queryFeatures: Pick<Config, 'vnNormalization' | 'contextSearch' | 'ruralSearch'>;
   administrativeMapping: AdministrativeMapping | null;
   administrativeConversion?: Conversion;
-  geonames?: Observation;
-  whosonfirst?: Observation;
-  vnPolygon?: Observation;
+  geonames?: GeonamesObservation;
+  whosonfirst?: WofObservation;
+  vnPolygon?: PolygonObservation;
   searchStatus: 'complete' | 'partial';
   // Also holds the upstream error reason of a partial search.
   searchStopReason: string;
@@ -300,7 +308,7 @@ export interface GeocodeResult {
     skipped: number;
     skippedVariants: { kind: string; reason: string }[];
   };
-  reverseValidation: Observation;
+  reverseValidation: ReverseValidation;
   status: 'candidate' | 'needs_review' | 'unresolved';
   reason:
     | 'search_incomplete'

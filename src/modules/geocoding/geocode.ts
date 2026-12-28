@@ -8,7 +8,7 @@ import { getAdministrativeMapping } from '../administrative/index.ts';
 import { enrichPlan, discoverVariants, MAX_QUERY_VARIANTS } from './query-planner.ts';
 import { candidateFrom, compareCandidates } from './candidate-validation.ts';
 import { NominatimError } from './provider.ts';
-import { contradictsSuggestion } from '../geodata/index.mjs';
+import { contradictsSuggestion } from '../geodata/index.ts';
 import { scoreCandidate, chooseCandidate, compareScores } from './confidence-scoring.ts';
 import type { AddressComponents, AddressParser, ParsedAddress } from '../address/index.ts';
 import type {
@@ -24,12 +24,12 @@ import type {
   GeocodeOptions,
   GeocodeResult,
   NominatimRow,
-  Observation,
   PlaceObserver,
   PointObserver,
   Provider,
   QueryPlan,
   QueryVariant,
+  ReverseValidation,
   SearchAttempt,
 } from './types.ts';
 
@@ -161,7 +161,7 @@ async function observeReverse(
   mode: Config['reverse'] | undefined,
   remainingMs: number,
   signal: AbortSignal | undefined,
-): Promise<Observation> {
+): Promise<ReverseValidation> {
   if (mode !== 'observe') return { status: 'disabled' };
   if (provider.mode === 'fixture') return { status: 'synthetic' };
   if (!candidate) return { status: 'no_candidate' };

@@ -1,12 +1,12 @@
 import { createAddressParser, inputKey } from '../address/index.ts';
 import { createAdminBoundary, createAdminResolver } from '../administrative/index.ts';
-import { cachedProvider, createCache, createDeduplicator } from '../cache/index.mjs';
+import { cachedProvider, createCache, createDeduplicator } from '../cache/index.ts';
 import {
   createLocalAddressPoints,
   createObserver,
   createVnPolygon,
   createWofObserver,
-} from '../geodata/index.mjs';
+} from '../geodata/index.ts';
 import { digest } from '../shared/index.ts';
 import { geocode } from './geocode.ts';
 import { createProvider, NominatimError } from './provider.ts';
@@ -17,7 +17,7 @@ import type { GeocodeResult, Provider } from './types.ts';
 
 type CachedResult = GeocodeResult & { cache: { status: 'hit' | 'miss' | 'disabled' } };
 
-// Connects the data sources, the cache and the queue to the geocoder. HTTP stays in src/api.mjs.
+// Connects the data sources, the cache and the queue to the geocoder. HTTP stays in src/api.ts.
 export function createGeocodeService(config: Config, env: Env = process.env) {
   const localPoints = createLocalAddressPoints({
     mode: config.localPoints,
@@ -96,7 +96,7 @@ export function createGeocodeService(config: Config, env: Env = process.env) {
     negativeTtl: config.negativeTtl,
     namespace,
   });
-  const dedup = createDeduplicator(config.dedup === 'exact', config.maxConcurrent, {
+  const dedup = createDeduplicator<CachedResult>(config.dedup === 'exact', config.maxConcurrent, {
     maxQueued: config.maxQueued,
     queueTimeoutMs: config.queueTimeoutMs,
   });
@@ -133,7 +133,7 @@ export function createGeocodeService(config: Config, env: Env = process.env) {
     );
   }
 
-  async function execute(address: string, key: string, signal: AbortSignal) {
+  async function execute(address: string, key: string, signal: AbortSignal): Promise<CachedResult> {
     const hit = await cache.get('response', key);
     if (hit) {
       metrics.responseHits++;
@@ -164,7 +164,7 @@ export function createGeocodeService(config: Config, env: Env = process.env) {
   function lookUp(address: string, signal?: AbortSignal): Promise<CachedResult | null> {
     metrics.requests++;
     const key = inputKey(address);
-    return dedup.run(key, (jobSignal: AbortSignal) => execute(address, key, jobSignal), signal);
+    return dedup.run(key, (jobSignal) => execute(address, key, jobSignal), signal);
   }
 
   return {

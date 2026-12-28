@@ -1,7 +1,8 @@
-import { createServer } from 'node:http';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { readFile } from 'node:fs/promises';
-import { createApiKey } from './modules/auth/index.mjs';
-import { createAddressConfirmations } from './modules/confirmations/index.mjs';
+import { createApiKey } from './modules/auth/index.ts';
+import { createAddressConfirmations } from './modules/confirmations/index.ts';
 import {
   compactGeocodeResponse,
   createGeocodeService,
@@ -17,8 +18,25 @@ import {
   sendIncomplete,
   setSecurityHeaders,
   shareFor,
-} from './modules/http/index.mjs';
+} from './modules/http/index.ts';
 import { readConfig } from './modules/shared/index.ts';
+
+interface AddressContext {
+  request: IncomingMessage;
+  response: ServerResponse;
+  address: string;
+  // The request body: only its address has been validated.
+  data: any;
+  signal: AbortSignal;
+}
+interface MapContext extends AddressContext {
+  includeGoogleMapsUrl: boolean;
+}
+type Handler<Context = AddressContext> = (context: Context) => unknown;
+interface AddressRoute {
+  apiKey: boolean;
+  handle: Handler;
+}
 
 const config = readConfig();
 const apiKey = createApiKey(process.env.GEOCODE_API_KEY);
@@ -43,13 +61,13 @@ const {
 } = createGeocodeService(config);
 // /api/health needs no key, so repeated calls must not add load on Nominatim.
 const providerStatus = shareFor(1000, () => provider.status());
-const assets = new Map(
+const assets = new Map<string, { type: string; data: Buffer }>(
   await Promise.all(
     [
       ['/', 'index.html', 'text/html'],
       ['/app.js', 'app.js', 'text/javascript'],
       ['/styles.css', 'styles.css', 'text/css'],
-    ].map(async ([path, file, type]) => [
+    ].map(async ([path, file, type]): Promise<[string, { type: string; data: Buffer }]> => [
       path,
       {
         type: type + '; charset=utf-8',
@@ -59,7 +77,7 @@ const assets = new Map(
   ),
 );
 
-async function handleHealth(response) {
+async function handleHealth(response: ServerResponse) {
   const health = {
     apiKeyRequired: apiKey.required,
     mode: provider.mode,
@@ -99,7 +117,7 @@ async function handleHealth(response) {
 }
 
 // Wraps the operator endpoints, which have their own bearer token.
-function withConfirmationToken(handle) {
+function withConfirmationToken(handle: Handler): Handler {
   return (context) => {
     const { request, response } = context;
     if (confirmations.status().status !== 'ready') {
@@ -112,19 +130,19 @@ function withConfirmationToken(handle) {
   };
 }
 
-function handleConfirm({ response, address, data }) {
+function handleConfirm({ response, address, data }: AddressContext) {
   const saved = confirmations.confirm(address, data.receipt);
   return send(response, saved.status === 'saved' ? 200 : 400, saved);
 }
 
-function handleConfirmed({ response, address }) {
+function handleConfirmed({ response, address }: AddressContext) {
   return send(response, 200, confirmations.lookup(address));
 }
 
-const isOptionalDate = (value) =>
+const isOptionalDate = (value: unknown): boolean =>
   value === undefined || (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value));
 
-function handleConvert({ response, address, data }) {
+function handleConvert({ response, address, data }: AddressContext) {
   const { direction, sourceDate, targetDate, point } = data;
   if (
     ![undefined, 'auto', 'old_to_new', 'new_to_old'].includes(direction) ||
@@ -140,14 +158,14 @@ function handleConvert({ response, address, data }) {
   const result = adminResolver.convert(parts, { direction, sourceDate, targetDate, point });
   const selected = result.selected ?? (result.status === 'exact' ? result.candidates[0] : null);
   const convertedAddress = selected
-    ? [...parts.slice(0, -result.sourceChain.length), ...selected.chain].join(', ')
+    ? [...parts.slice(0, -result.sourceChain!.length), ...selected.chain].join(', ')
     : null;
   // Observe mode exposes the reference result but does not change geocode plans.
   return send(response, 200, { address, ...result, convertedAddress });
 }
 
 // Links are added per request, so cached and deduplicated results stay link-free.
-function withMapOption(handle) {
+function withMapOption(handle: Handler<MapContext>): Handler {
   return (context) => {
     const { includeGoogleMapsUrl = false } = context.data;
     if (typeof includeGoogleMapsUrl !== 'boolean') {
@@ -157,7 +175,12 @@ function withMapOption(handle) {
   };
 }
 
-async function handleGeocodeCompact({ response, address, signal, includeGoogleMapsUrl }) {
+async function handleGeocodeCompact({
+  response,
+  address,
+  signal,
+  includeGoogleMapsUrl,
+}: MapContext) {
   const result = await lookUp(address, signal);
   if (result === null) return sendBusy(response);
   // Without this, a caller would record a failed search as an address that does not exist.
@@ -171,7 +194,13 @@ async function handleGeocodeCompact({ response, address, signal, includeGoogleMa
   );
 }
 
-async function handleGeocode({ request, response, address, signal, includeGoogleMapsUrl }) {
+async function handleGeocode({
+  request,
+  response,
+  address,
+  signal,
+  includeGoogleMapsUrl,
+}: MapContext) {
   const result = await lookUp(address, signal);
   if (result === null) return sendBusy(response);
   // Receipts and confirmations are request-time metadata; never persist them
@@ -192,7 +221,7 @@ async function handleGeocode({ request, response, address, signal, includeGoogle
   });
 }
 
-const addressRoutes = new Map([
+const addressRoutes = new Map<string, AddressRoute>([
   ['/api/geocode', { apiKey: true, handle: withMapOption(handleGeocode) }],
   ['/api/geocode/compact', { apiKey: true, handle: withMapOption(handleGeocodeCompact) }],
   ['/api/address/convert', { apiKey: true, handle: handleConvert }],
@@ -200,16 +229,20 @@ const addressRoutes = new Map([
   ['/api/geocode/confirmed', { apiKey: false, handle: withConfirmationToken(handleConfirmed) }],
 ]);
 
-const isJson = (request) =>
+const isJson = (request: IncomingMessage): boolean =>
   request.headers['content-type']?.split(';')[0].trim().toLowerCase() === 'application/json';
-const isAddress = (value) =>
+const isAddress = (value: unknown): value is string =>
   typeof value === 'string' && /[\p{L}\p{N}]/u.test(value) && value.length <= 500;
 
 // Bodies being read and requests joined to an identical one also count here.
 const maxRequests = config.maxConcurrent + config.maxQueued + 16;
 let active = 0;
 
-async function handleAddressRequest(request, response, route) {
+async function handleAddressRequest(
+  request: IncomingMessage,
+  response: ServerResponse,
+  route: AddressRoute,
+) {
   if (route.apiKey && !apiKey.authorized(request.headers['x-api-key'])) {
     return send(response, 401, { error: 'invalid_api_key' });
   }
@@ -240,7 +273,7 @@ const timeouts = {
 };
 const server = createServer(timeouts, (request, response) => {
   setSecurityHeaders(response);
-  const path = request.url.split('?', 1)[0];
+  const path = request.url!.split('?', 1)[0];
   if (request.method === 'GET') {
     const asset = assets.get(path);
     if (asset) return response.writeHead(200, { 'Content-Type': asset.type }).end(asset.data);
@@ -251,5 +284,10 @@ const server = createServer(timeouts, (request, response) => {
   return handleAddressRequest(request, response, route);
 });
 server.listen(Number(process.env.PORT ?? 3000), process.env.HOST ?? '127.0.0.1', () => {
-  console.log('DRS geocoding (' + provider.mode + ') listening on port ' + server.address().port);
+  console.log(
+    'DRS geocoding (' +
+      provider.mode +
+      ') listening on port ' +
+      (server.address() as AddressInfo).port,
+  );
 });

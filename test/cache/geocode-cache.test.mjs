@@ -4,7 +4,7 @@ import {
   createCache,
   cachedProvider,
   createDeduplicator,
-} from '../../src/modules/cache/geocode-cache.mjs';
+} from '../../src/modules/cache/geocode-cache.ts';
 import { inputKey } from '../../src/modules/address/address-key.ts';
 import { readConfig } from '../../src/modules/shared/config.ts';
 import { fakeRedis } from '../helpers/fake-redis.mjs';

@@ -1,12 +1,12 @@
 import type { AddressComponents } from '../address/index.ts';
 import type { AdminLevel } from '../administrative/index.ts';
+import type { LocalPointLookup } from '../geodata/index.ts';
 import type { Coordinates } from './coordinates.ts';
 import type {
   AdministrationEvidence,
   Candidate,
   CandidateRef,
   ConfidenceBreakdown,
-  LocalPoints,
   QueryPlan,
   Selection,
 } from './types.ts';
@@ -24,7 +24,7 @@ function distanceMeters(a: Coordinates, b: Coordinates): number {
 export function scoreCandidate(
   candidate: Candidate,
   plan: QueryPlan,
-  localPoints?: LocalPoints | null,
+  localPoints?: LocalPointLookup | null,
 ): Candidate {
   const v: Partial<Candidate['validation']> = candidate.validation ?? {},
     p: Partial<AddressComponents> = plan.parsed?.components ?? {};

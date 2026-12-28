@@ -4,7 +4,7 @@ import { chmod, mkdir, mkdtemp, readFile, rename, rm } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { parseArgs } from 'node:util';
-import { key } from '../src/modules/geodata/index.mjs';
+import { key } from '../src/modules/geodata/index.ts';
 
 const SOURCE = 'https://download.geonames.org/export/dump/VN.zip';
 const { values } = parseArgs({

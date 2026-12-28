@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createLocalAddressPoints } from '../../src/modules/geodata/local-address-points.mjs';
+import { createLocalAddressPoints } from '../../src/modules/geodata/local-address-points.ts';
 import {
   candidateFrom,
   compareCandidates,

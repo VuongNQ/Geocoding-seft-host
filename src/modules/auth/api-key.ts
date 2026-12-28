@@ -1,7 +1,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 
 const MIN_LENGTH = 24;
-const hash = (value) => createHash('sha256').update(value).digest();
+const hash = (value: string): Buffer => createHash('sha256').update(value).digest();
 
 // Optional shared key for the address endpoints, sent as X-API-Key. The
 // Authorization header is already used by the operator confirmation token.
@@ -12,10 +12,10 @@ export function createApiKey(key = '') {
   const expected = key ? hash(key) : null;
   return {
     required: Boolean(expected),
-    authorized: (header) =>
+    authorized: (header: unknown): boolean =>
       !expected || (typeof header === 'string' && timingSafeEqual(hash(header), expected)),
   };
 }
 
-export const apiKeyHeader = (key = process.env.GEOCODE_API_KEY) =>
+export const apiKeyHeader = (key = process.env.GEOCODE_API_KEY): Record<string, string> =>
   key ? { 'X-API-Key': key } : {};

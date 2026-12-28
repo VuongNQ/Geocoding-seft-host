@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { inputKey } from '../src/modules/address/index.ts';
 import { mode } from '../src/modules/shared/index.ts';
-import { apiKeyHeader } from '../src/modules/auth/index.mjs';
+import { apiKeyHeader } from '../src/modules/auth/index.ts';
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
 

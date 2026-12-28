@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { prepareBoundary, pointRelation, validPoint } from '../geodata/index.mjs';
+import { prepareBoundary, pointRelation, validPoint, type Geometry } from '../geodata/index.ts';
 import { digest } from '../shared/index.ts';
 import type {
   AdminBoundary,
@@ -9,10 +9,6 @@ import type {
   ConversionCandidate,
   VerifiedPoint,
 } from './types.ts';
-
-type Ring = number[][];
-type Geometry =
-  { type: 'Polygon'; coordinates: Ring[] } | { type: 'MultiPolygon'; coordinates: Ring[][] };
 
 // Only local, reviewed GeoJSON is accepted. Caller provides an independently
 // verified point and accuracy. Geocoder candidate points are never fed here.
@@ -37,7 +33,7 @@ export function createAdminBoundary({
         const shape = prepareBoundary(feature.geometry);
         if (!/^\d{5}$/.test(code) || !shape || shapes.has(code))
           throw new Error('Invalid boundary');
-        shapes.set(code, shape.geometry as Geometry);
+        shapes.set(code, shape.geometry);
       }
       if (!shapes.size) throw new Error('Empty boundary file');
       snapshot = { date: data.date, source: data.source, sha256: digest(data), count: shapes.size };

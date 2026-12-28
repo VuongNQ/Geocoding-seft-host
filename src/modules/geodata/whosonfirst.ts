@@ -1,17 +1,57 @@
-import { DatabaseSync } from 'node:sqlite';
-import { contextKey, key } from './geonames.mjs';
-import { pointRelation, validPoint } from './wof-boundary.mjs';
+import { DatabaseSync, type StatementSync } from 'node:sqlite';
+import { contextKey, key } from './geonames.ts';
+import { pointRelation, validPoint } from './wof-boundary.ts';
+import type {
+  ObservedPlan,
+  PointRelation,
+  WofCandidate,
+  WofObservation,
+  WofPointCheck,
+  WofStatus,
+} from './types.ts';
+
+interface PlaceRow {
+  id: number;
+  name: string;
+  placetype: string;
+  lifecycle: string;
+  // JSON, see HierarchyPlace.
+  hierarchies: string;
+  lat: number | null;
+  lon: number | null;
+  coordinate_kind: string | null;
+  geometry_source: string | null;
+  exactMatch: number;
+}
+interface HierarchyPlace {
+  id: number;
+  name: string;
+  names: string[];
+  placetype: string;
+}
+interface BoundaryRow {
+  name: string;
+  placetype: string;
+  lifecycle: string;
+  geometry_source: string | null;
+  boundary_id: number | null;
+  geometry: string | null;
+}
 
 export const WOF_SOURCE = 'https://github.com/whosonfirst-data/whosonfirst-data-admin-vn';
 export const WOF_LICENSE = WOF_SOURCE + '/blob/master/LICENSE.md';
 
-export function createWofObserver(path, enabled = true) {
-  let db, snapshot, lookup, boundaryLookup;
+export function createWofObserver(path: string, enabled = true) {
+  let db: DatabaseSync | null | undefined,
+    snapshot: WofStatus['snapshot'] | undefined,
+    lookup: StatementSync | undefined,
+    boundaryLookup: StatementSync | null | undefined;
   let boundaryRecords = 0;
   if (enabled) {
     try {
       db = new DatabaseSync(path, { readOnly: true });
-      snapshot = db.prepare('SELECT date, sha256, revision, records FROM snapshot').get();
+      snapshot = db.prepare('SELECT date, sha256, revision, records FROM snapshot').get() as
+        WofStatus['snapshot'] | undefined;
       if (!snapshot || !snapshot.records) throw new Error('Empty snapshot');
       lookup = db.prepare(`SELECT p.*, max(a.exact = ?) AS exactMatch
         FROM alias a JOIN place p ON p.id = a.place_id WHERE a.folded = ? GROUP BY p.id`);
@@ -24,7 +64,7 @@ export function createWofObserver(path, enabled = true) {
     // the name/hierarchy observer. Avoid loading geometry for bbox misses.
     if (db) {
       try {
-        boundaryRecords = db.prepare('SELECT count(*) AS n FROM boundary').get().n;
+        boundaryRecords = db.prepare('SELECT count(*) AS n FROM boundary').get()!.n as number;
         if (boundaryRecords > 0)
           boundaryLookup = db.prepare(`SELECT p.name, p.placetype, p.lifecycle, p.geometry_source,
           b.place_id AS boundary_id, CASE WHEN
@@ -38,7 +78,7 @@ export function createWofObserver(path, enabled = true) {
       }
     }
   }
-  function status() {
+  function status(): WofStatus {
     return {
       mode: enabled ? 'observe' : 'off',
       status: !enabled ? 'disabled' : db ? 'ready' : 'unavailable',
@@ -51,10 +91,10 @@ export function createWofObserver(path, enabled = true) {
       },
     };
   }
-  function observe(plan) {
+  function observe(plan: ObservedPlan): WofObservation {
     const base = { ...status(), candidates: [], total: 0 };
     if (base.status !== 'ready') return base;
-    const empty = { ...base, status: 'no_match' };
+    const empty: WofObservation = { ...base, status: 'no_match' };
     try {
       const parts = plan.parts ?? plan.normalized.split(', ').filter(Boolean);
       for (const [index, term] of parts.entries()) {
@@ -65,17 +105,17 @@ export function createWofObserver(path, enabled = true) {
         )
           continue;
         const search = key(term);
-        const rows = lookup.all(search.exact, search.folded);
+        const rows = lookup!.all(search.exact, search.folded) as unknown as PlaceRow[];
         if (!rows.length) continue;
         // Do not combine parents from incompatible WOF alternative hierarchies.
         // Compare original and mapped administrative chains separately.
         const contexts = [parts.slice(index + 1)];
         if (plan.areas) contexts.push(plan.areas.current);
         const expected = contexts.map((chain) => new Set(chain.map(contextKey)));
-        const candidates = rows.map((row) => {
-          const hierarchies = JSON.parse(row.hierarchies);
-          let parents = [],
-            matchedParents = [];
+        const candidates = rows.map((row): WofCandidate => {
+          const hierarchies: HierarchyPlace[][] = JSON.parse(row.hierarchies);
+          let parents: string[] = [],
+            matchedParents: string[] = [];
           for (const hierarchy of hierarchies) {
             const names = hierarchy.map((p) => p.name);
             for (const context of expected) {
@@ -106,7 +146,7 @@ export function createWofObserver(path, enabled = true) {
             routingEligible: false,
           };
         });
-        const lifecycleRank = { current: 2, unknown: 1, historical: 0 };
+        const lifecycleRank: Record<string, number> = { current: 2, unknown: 1, historical: 0 };
         candidates.sort(
           (a, b) =>
             b.matchedParents.length - a.matchedParents.length ||
@@ -134,12 +174,16 @@ export function createWofObserver(path, enabled = true) {
    * evidence, not proof of Vietnam's current official administrative area;
    * never promote a WOF centroid or containment result to a routing point.
    */
-  function checkPoint(observation, lat, lon) {
+  function checkPoint(
+    observation: WofObservation | null | undefined,
+    lat: number,
+    lon: number,
+  ): WofPointCheck {
     const observed = Array.isArray(observation?.candidates) ? observation.candidates : [];
-    const base = {
+    const base: Omit<WofPointCheck, 'status'> = {
       scope: 'contextual_wof_candidates',
       candidates: [],
-      observationTruncated: observation?.total > observed.length || observed.length > 5,
+      observationTruncated: observation?.total! > observed.length || observed.length > 5,
       routingEligible: false,
     };
     if (!enabled) return { ...base, status: 'disabled' };
@@ -150,10 +194,10 @@ export function createWofObserver(path, enabled = true) {
     if (
       !observation ||
       !['found', 'ambiguous'].includes(observation.status) ||
-      observation.snapshot?.sha256 !== snapshot.sha256
+      observation.snapshot?.sha256 !== snapshot!.sha256
     )
       return { ...base, status: 'no_context' };
-    const seen = new Set();
+    const seen = new Set<number>();
     const contextual = observed.slice(0, 5).filter((c) => {
       if (
         !Number.isSafeInteger(c?.id) ||
@@ -169,10 +213,10 @@ export function createWofObserver(path, enabled = true) {
     if (!contextual.length) return { ...base, status: 'no_context' };
     for (const candidate of contextual) {
       const { id } = candidate;
-      let row,
-        relation = 'unavailable';
+      let row: BoundaryRow | undefined,
+        relation: PointRelation = 'unavailable';
       try {
-        row = boundaryLookup.get(lon, lat, id);
+        row = boundaryLookup.get(lon, lat, id) as BoundaryRow | undefined;
         if (row?.boundary_id != null)
           relation =
             row.geometry == null ? 'outside' : pointRelation(JSON.parse(row.geometry), lat, lon);

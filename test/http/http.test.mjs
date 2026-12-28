@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
-import { shareFor } from '../../src/modules/http/http.mjs';
+import { shareFor } from '../../src/modules/http/http.ts';
 
 async function startApi(t, nominatim) {
-  const child = spawn(process.execPath, ['src/api.mjs'], {
+  const child = spawn(process.execPath, ['src/api.ts'], {
     cwd: new URL('../../', import.meta.url),
     env: {
       PATH: process.env.PATH,

@@ -7,4 +7,4 @@ export {
   sendIncomplete,
   setSecurityHeaders,
   shareFor,
-} from './http.mjs';
+} from './http.ts';

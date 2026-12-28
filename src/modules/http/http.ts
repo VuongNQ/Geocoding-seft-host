@@ -1,3 +1,4 @@
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import { NominatimError } from '../geocoding/index.ts';
 
 const MAX_BODY_BYTES = 8192;
@@ -11,27 +12,27 @@ const SECURITY_HEADERS = {
   'Cross-Origin-Resource-Policy': 'same-origin',
 };
 
-export function setSecurityHeaders(response) {
+export function setSecurityHeaders(response: ServerResponse): void {
   for (const [name, value] of Object.entries(SECURITY_HEADERS)) response.setHeader(name, value);
 }
 
-export function send(response, status, data) {
+export function send(response: ServerResponse, status: number, data: unknown): void {
   response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
   response.end(JSON.stringify(data));
 }
 
-export function sendBusy(response) {
+export function sendBusy(response: ServerResponse): void {
   response.setHeader('Retry-After', '2');
   send(response, 429, { error: 'busy' });
 }
 
 // The geocoder failed or ran out of time part-way and nothing was found so far.
-export function sendIncomplete(response, reason) {
+export function sendIncomplete(response: ServerResponse, reason: string): void {
   response.setHeader('Retry-After', '2');
   send(response, 503, { error: 'search_incomplete', reason });
 }
 
-export function sendFailure(response, error, extra = {}) {
+export function sendFailure(response: ServerResponse, error: unknown, extra: object = {}): void {
   if (!(error instanceof NominatimError)) {
     return send(response, 500, { ...extra, error: 'internal_error' });
   }
@@ -44,7 +45,7 @@ export function sendFailure(response, error, extra = {}) {
 }
 
 // Aborts when the client disconnects before the response is complete.
-export function disconnectSignal(response) {
+export function disconnectSignal(response: ServerResponse): AbortSignal {
   const controller = new AbortController();
   response.once('close', () => {
     if (!response.writableFinished) controller.abort();
@@ -52,10 +53,15 @@ export function disconnectSignal(response) {
   return controller.signal;
 }
 
+// data is any: the routes validate it.
+type JsonBody =
+  | { data: any; status?: undefined; error?: undefined }
+  | { data?: undefined; status: number; error: 'request_too_large' | 'invalid_json' };
+
 // Returns {data}, or {status, error} when the body cannot be used.
-export async function readJson(request) {
+export async function readJson(request: IncomingMessage): Promise<JsonBody> {
   let bytes = 0;
-  const chunks = [];
+  const chunks: Buffer[] = [];
   for await (const chunk of request.iterator({ destroyOnReturn: false })) {
     bytes += chunk.length;
     if (bytes > MAX_BODY_BYTES) {
@@ -72,8 +78,12 @@ export async function readJson(request) {
 }
 
 // Concurrent callers share one call, and its outcome (also a failure) is reused for ttlMs.
-export function shareFor(ttlMs, load, now = Date.now) {
-  let pending = null;
+export function shareFor<T>(
+  ttlMs: number,
+  load: () => Promise<T>,
+  now: () => number = Date.now,
+): () => Promise<T> {
+  let pending: Promise<T> | null = null;
   let expiresAt = 0;
   return () => {
     if (!pending || now() >= expiresAt) {

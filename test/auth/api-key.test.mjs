@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { createApiKey, apiKeyHeader } from '../../src/modules/auth/api-key.mjs';
+import { createApiKey, apiKeyHeader } from '../../src/modules/auth/api-key.ts';
 
 const key = 'test-key-with-enough-characters';
 
@@ -15,7 +15,7 @@ test('no key leaves the API open, a short key is refused', () => {
 });
 
 test('address endpoints require the key, health and page stay reachable', async (t) => {
-  const child = spawn(process.execPath, ['src/api.mjs'], {
+  const child = spawn(process.execPath, ['src/api.ts'], {
     cwd: new URL('../../', import.meta.url),
     env: {
       PATH: process.env.PATH,

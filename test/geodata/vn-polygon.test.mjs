@@ -9,7 +9,7 @@ import {
   createPointLookup,
   observeCandidates,
   GIS,
-} from '../../src/modules/geodata/vn-polygon.mjs';
+} from '../../src/modules/geodata/vn-polygon.ts';
 import { readConfig } from '../../src/modules/shared/config.ts';
 import { geocode } from '../../src/modules/geocoding/geocode.ts';
 import { compactGeocodeResponse } from '../../src/modules/geocoding/geocode-compact.ts';

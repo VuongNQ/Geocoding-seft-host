@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createAddressConfirmations } from '../../src/modules/confirmations/address-confirmations.mjs';
+import { createAddressConfirmations } from '../../src/modules/confirmations/address-confirmations.ts';
 
 const address = '12/3 Đường Mẫu, Phường Mẫu, Tỉnh Mẫu';
 const candidate = {

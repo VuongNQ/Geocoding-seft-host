@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, writeFile, rm, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildWof, readPlace } from '../../scripts/import-whosonfirst.mjs';
-import { createWofObserver } from '../../src/modules/geodata/whosonfirst.mjs';
+import { createWofObserver } from '../../src/modules/geodata/whosonfirst.ts';
 import { geocode, queryPlan } from '../../src/modules/geocoding/geocode.ts';
 import { createProvider } from '../../src/modules/geocoding/provider.ts';
 

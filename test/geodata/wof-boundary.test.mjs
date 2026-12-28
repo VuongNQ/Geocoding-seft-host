@@ -5,8 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { buildWof } from '../../scripts/import-whosonfirst.mjs';
-import { createWofObserver } from '../../src/modules/geodata/whosonfirst.mjs';
-import { pointRelation, prepareBoundary } from '../../src/modules/geodata/wof-boundary.mjs';
+import { createWofObserver } from '../../src/modules/geodata/whosonfirst.ts';
+import { pointRelation, prepareBoundary } from '../../src/modules/geodata/wof-boundary.ts';
 
 // Synthetic coordinates only: no claim about real Vietnamese boundaries.
 const ring = (x0, y0, x1, y1) => [

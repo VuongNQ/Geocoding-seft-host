@@ -1,9 +1,20 @@
 import { readFileSync, statSync } from 'node:fs';
 import { createHash } from 'node:crypto';
+import type { AddressPoint, LocalPointLookup, SourceStatus } from './types.ts';
+import type { Config } from '../shared/index.ts';
+
+type Mode = Config['localPoints'];
+interface State {
+  mode: Mode;
+  status: SourceStatus;
+  records: number;
+  rejected?: number;
+  sha256?: string;
+}
 
 // Exact full-address lookup. Keep accents, numbers, slash paths and all admin
 // components. The operator is responsible for verifying the source records.
-export function pointKey(address) {
+export function pointKey(address: unknown): string {
   return String(address ?? '')
     .normalize('NFC')
     .toLocaleLowerCase('vi')
@@ -11,10 +22,12 @@ export function pointKey(address) {
     .replace(/\s+/gu, ' ')
     .replace(/\s*,\s*/gu, ',');
 }
-/** @param {{ mode?: string, path?: string }} [options] */
-export function createLocalAddressPoints({ mode = 'off', path } = {}) {
-  const index = new Map();
-  let state = { mode, status: 'disabled', records: 0 };
+export function createLocalAddressPoints({
+  mode = 'off',
+  path,
+}: { mode?: Mode; path?: string } = {}) {
+  const index = new Map<string, AddressPoint[]>();
+  let state: State = { mode, status: 'disabled', records: 0 };
   if (mode === 'observe') {
     try {
       if (!path || statSync(path).size > 100 * 1024 * 1024) throw new Error('invalid_file');
@@ -53,7 +66,7 @@ export function createLocalAddressPoints({ mode = 'off', path } = {}) {
           rejected++;
           continue;
         }
-        const item = {
+        const item: AddressPoint = {
           lat: row.lat,
           lon: row.lon,
           source: row.source,
@@ -79,7 +92,7 @@ export function createLocalAddressPoints({ mode = 'off', path } = {}) {
   }
   return {
     status: () => ({ ...state }),
-    lookup(address) {
+    lookup(address: string): LocalPointLookup {
       if (state.status !== 'ready') return { status: state.status, candidates: [] };
       const points = index.get(pointKey(address)) ?? [];
       const distinct = new Set(points.map((p) => p.lat + ',' + p.lon));

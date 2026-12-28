@@ -233,7 +233,7 @@ test(
     db.exec('COMMIT');
     db.close();
     const redis = await fakeRedis(t);
-    const child = spawn(process.execPath, ['src/api.mjs'], {
+    const child = spawn(process.execPath, ['src/api.ts'], {
       cwd: new URL('../../', import.meta.url),
       env: {
         ...process.env,

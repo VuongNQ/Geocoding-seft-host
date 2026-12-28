@@ -1,6 +1,16 @@
-import { DatabaseSync } from 'node:sqlite';
+import { DatabaseSync, type StatementSync } from 'node:sqlite';
+import type { GeonamesObservation, ObservedPlan, SourceStatus } from './types.ts';
 
-export function key(value) {
+interface PlaceRow {
+  id: number;
+  name: string;
+  code: string;
+  // JSON array of names.
+  parents: string;
+  exactMatch: number;
+}
+
+export function key(value: string): { exact: string; folded: string } {
   const exact = value
     .normalize('NFC')
     .toLowerCase()
@@ -22,7 +32,7 @@ export function key(value) {
 }
 
 // Compare parent names across sources, which spell Hồ Chí Minh City differently.
-export function contextKey(name) {
+export function contextKey(name: string): string {
   const { folded } = key(name);
   return ['ho chi minh city', 'ho chi minh city (hcmc)', 'hcm', 'tphcm', 'tp hcm'].includes(folded)
     ? 'ho chi minh'
@@ -30,14 +40,15 @@ export function contextKey(name) {
 }
 
 // The database is immutable for the lifetime of the server; restart after an import.
-export function createObserver(path, enabled = true) {
-  let db;
-  let snapshot;
-  let lookup;
+export function createObserver(path: string, enabled = true) {
+  let db: DatabaseSync | null | undefined;
+  let snapshot: GeonamesObservation['snapshot'] | undefined;
+  let lookup: StatementSync | undefined;
   if (enabled) {
     try {
       db = new DatabaseSync(path, { readOnly: true });
-      snapshot = db.prepare('SELECT date, sha256 FROM snapshot').get();
+      snapshot = db.prepare('SELECT date, sha256 FROM snapshot').get() as
+        GeonamesObservation['snapshot'] | undefined;
       if (!snapshot) throw new Error('Empty snapshot');
       lookup = db.prepare(`SELECT p.id, p.name, p.code, p.parents, max(a.exact = ?) AS exactMatch
         FROM alias a JOIN place p ON p.id = a.place_id
@@ -48,8 +59,8 @@ export function createObserver(path, enabled = true) {
     }
   }
 
-  function observe(plan) {
-    const empty = {
+  function observe(plan: ObservedPlan): GeonamesObservation {
+    const empty: GeonamesObservation = {
       mode: 'observe',
       status: 'no_match',
       snapshot: snapshot ?? null,
@@ -63,13 +74,13 @@ export function createObserver(path, enabled = true) {
       for (const [index, term] of parts.entries()) {
         if (plan.parsed?.detailIndexes.includes(index)) continue;
         const search = key(term);
-        const rows = lookup.all(search.exact, search.folded);
+        const rows = lookup!.all(search.exact, search.folded) as unknown as PlaceRow[];
         if (!rows.length) continue;
         const contexts = parts.slice(index + 1);
         if (plan.areas) contexts.push(...plan.areas.current);
         const expected = new Set(contexts.map(contextKey));
-        const candidates = rows.map((row) => {
-          const parents = JSON.parse(row.parents);
+        const candidates = rows.map((row): GeonamesObservation['candidates'][number] => {
+          const parents: string[] = JSON.parse(row.parents);
           const matchedParents = parents.filter((name) => expected.has(contextKey(name)));
           return {
             id: row.id,
@@ -103,7 +114,7 @@ export function createObserver(path, enabled = true) {
 
   return {
     observe,
-    status: () => ({
+    status: (): Pick<GeonamesObservation, 'mode' | 'snapshot'> & { status: SourceStatus } => ({
       mode: enabled ? 'observe' : 'off',
       status: !enabled ? 'disabled' : db ? 'ready' : 'unavailable',
       snapshot: snapshot ?? null,
