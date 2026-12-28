@@ -9,6 +9,9 @@ Các biến dưới đây nằm trong `.env.example`. Tạo hoặc bổ sung và
 | Biến | Mặc định | Giá trị / tác dụng |
 |---|---|---|
 | `GEOCODER_MODE` | nominatim (Docker), fixture (host) | nominatim = OSM thật; off = không gọi Nominatim; fixture = test giả lập |
+| `GOONG_MODE` | off | off / fallback: hỏi Goong khi OSM không có đề xuất, xem [Bật Goong](#bật-goong) |
+| `GOONG_API_KEY` | trống | REST API key của Goong, bắt buộc khi `GOONG_MODE=fallback`; thiếu thì demo không khởi động. Không commit vào Git |
+| `GOONG_DAILY_LIMIT` | 1000 | Số lần gọi Goong tối đa mỗi ngày theo giờ Việt Nam, 1–1000000; hết lượt thì chỉ dùng OSM |
 | `GEONAMES_MODE` | observe | off / observe |
 | `WOF_MODE` | observe | off / observe |
 | `WOF_INCLUDE_BOUNDARIES` | true | true / false, điều khiển import geometry WOF |
@@ -92,6 +95,27 @@ Cache nằm trong Redis, tách riêng khỏi DB nguồn, dùng chung được gi
 Cache có địa chỉ dân sự và kết quả địa lý: chỉ dùng nội bộ, phân quyền volume, TTL phù hợp, backup được kiểm soát và không đưa cache vào Git. Redis của Compose không đặt mật khẩu và chỉ mở trong mạng Compose, không publish port 6379. Khi cần xóa cache, chạy `docker compose exec redis redis-cli FLUSHDB`; không xóa volume `geocode-cache` (lựa chọn xác nhận) hay volume Nominatim. Redis tự xóa bản ghi hết TTL.
 
 Nâng cấp từ bản dùng cache SQLite: cache cũ không được chuyển sang, Redis bắt đầu trống. `GEOCODE_CACHE_DB` và `GEOCODE_CACHE_MAX_ENTRIES` không còn tác dụng, có thể bỏ khỏi `.env`. File `/app/cache/geocode.sqlite` (kèm `-wal`, `-shm`) trong volume `geocode-cache` không còn được dùng nhưng vẫn chứa địa chỉ; xóa riêng các file này sau khi nâng cấp, giữ `address-confirmations.sqlite`.
+
+## Bật Goong
+
+Goong bổ sung cho Nominatim, không thay thế. Service vẫn tìm trên OSM trước và chỉ gọi Goong một lần khi tìm xong mà không có đề xuất, hoặc đề xuất nằm ngoài xã ghi trong địa chỉ. Đặt trong `.env`:
+
+```dotenv
+GOONG_MODE=fallback
+GOONG_API_KEY=<REST API key lấy tại account.goong.io>
+```
+
+Rồi tạo lại demo bằng `docker compose up -d --build --no-deps demo`. Tắt bằng `GOONG_MODE=off`. Nên dùng cùng `ADMIN_RESOLVER_MODE=apply`: với `legacy`, địa chỉ ghi `Hà Nội` thay vì `Thành phố Hà Nội` không đủ căn cứ hành chính, nên kết quả Goong chỉ ở mức cần duyệt.
+
+- **Dữ liệu gửi đi:** chuỗi địa chỉ đã chuẩn hóa và API key. Không gửi `external_ref`, `address_type`.
+- **Điều kiện nhận:** kết quả Goong qua cùng bước đối chiếu số nhà, đường, xã, chấm điểm và ranh giới như OSM. Không khớp đủ thì là `needs_review` hoặc bị loại.
+- **Chi phí:** mỗi lần gọi có tính phí. Service gọi tối đa 4 lần/giây và dừng ở `GOONG_DAILY_LIMIT`. Số đếm nằm trong bộ nhớ của từng instance, mất khi khởi động lại; đặt thêm giới hạn trong tài khoản Goong nếu có. Khi cache bật, câu trả lời của Goong được giữ theo `GEOCODE_CACHE_TTL_SECONDS` để không trả tiền hai lần; cache tắt thì mỗi lần tra lại là một lần gọi.
+- **Goong lỗi hoặc hết lượt:** vẫn trả kết quả OSM và không lưu response đó vào cache. `/api/health` có `goong.usedToday` và `goong.lastError`, ví dụ `API_KEY_INVALID`.
+- **Nominatim lỗi:** không gọi Goong, để một sự cố không đẩy toàn bộ địa chỉ sang dịch vụ tính phí.
+- Goong không chạy với `GEOCODER_MODE=fixture` hoặc `off`.
+- Trước khi dùng thật cần Goong xác nhận quyền lưu tọa độ và dùng trong hệ thống nội bộ: [trang điều khoản công khai](https://goong.io/dieu-khoan/) không nói về lưu kết quả API.
+
+API sử dụng: [Goong Geocode V2](https://help.goong.io/kb/rest-api-v2/geocode-rest-api-v2/geocode-v2/).
 
 ## Bật Reverse Validation
 

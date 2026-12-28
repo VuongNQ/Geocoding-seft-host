@@ -131,7 +131,7 @@ const toItemResult = (item: GeocodeItem, outcome: ItemOutcome) => ({
   status: outcome.status,
   location: outcome.location ?? null,
   is_approximate_location: outcome.is_approximate_location ?? false,
-  // OSM coordinates may be kept; only providers such as Google set a limit.
+  // OSM coordinates may be kept. Goong publishes no limit for API results.
   location_storable_until: null,
   // null for a blank address, which 101 cannot store.
   geocode: outcome.geocode ?? null,

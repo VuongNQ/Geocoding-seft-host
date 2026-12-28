@@ -8,7 +8,9 @@ import { getAdministrativeMapping } from '../administrative/index.ts';
 import { enrichPlan, discoverVariants, MAX_QUERY_VARIANTS } from './query-planner.ts';
 import { candidateFrom, compareCandidates } from './candidate-validation.ts';
 import { variantsWithoutProvince, withProvince } from './missing-province.ts';
+import { goongCandidates } from './goong-candidates.ts';
 import { NominatimError } from './provider.ts';
+import { GoongError } from '../goong/index.ts';
 import { contradictsSuggestion } from '../geodata/index.ts';
 import { scoreCandidate, chooseCandidate, compareScores } from './confidence-scoring.ts';
 import type { AddressComponents, AddressParser, ParsedAddress } from '../address/index.ts';
@@ -21,6 +23,8 @@ import type {
 import type { Config } from '../shared/index.ts';
 import type {
   Candidate,
+  Fallback,
+  FallbackObservation,
   GeocodeAdminResolver,
   GeocodeOptions,
   GeocodeResult,
@@ -194,6 +198,34 @@ async function observeReverse(
   }
 }
 
+async function searchFallback(
+  fallback: Fallback,
+  plan: QueryPlan,
+  reviewOnly: boolean,
+  timeoutMs: number,
+  signal: AbortSignal | undefined,
+): Promise<{ found: Candidate[]; observation: FallbackObservation }> {
+  try {
+    const places = await fallback.search(plan.normalized, { timeoutMs, signal });
+    const found = await goongCandidates(places, plan, reviewOnly);
+    return {
+      found,
+      observation: {
+        provider: 'goong',
+        status: found.length ? 'found' : 'no_match',
+        resultCount: found.length,
+      },
+    };
+  } catch (error) {
+    if (!(error instanceof GoongError)) throw error;
+    // The OSM result still stands.
+    return {
+      found: [],
+      observation: { provider: 'goong', status: 'unavailable', error: error.details },
+    };
+  }
+}
+
 export async function geocode(
   address: string,
   provider: Provider,
@@ -351,20 +383,59 @@ export async function geocode(
   const scoring = options.confidenceScoring ?? 'apply';
   // Selection and reverse checks use the evidence ranking, so a broad area with a high
   // score cannot displace verified detail. The response lists candidates by score.
-  const ranked = [...candidates.values()]
-    .map((c) =>
-      scoring === 'apply'
-        ? scoreCandidate(c, plan, provider.mode === 'fixture' ? null : localAddressPoints)
-        : c,
-    )
-    .sort(compareCandidates);
-  const choice = chooseCandidate(ranked, {
-    searchStatus,
-    mode: scoring,
-    minScore: options.confidenceMinScore,
-    minMargin: options.confidenceMinMargin,
-  });
-  const results = scoring === 'apply' ? ranked.toSorted(compareScores) : ranked;
+  const assess = (found: Candidate[]) => {
+    const ranked = found
+      .map((c) =>
+        scoring === 'apply'
+          ? scoreCandidate(c, plan, provider.mode === 'fixture' ? null : localAddressPoints)
+          : c,
+      )
+      .sort(compareCandidates);
+    const choice = chooseCandidate(ranked, {
+      searchStatus,
+      mode: scoring,
+      minScore: options.confidenceMinScore,
+      minMargin: options.confidenceMinMargin,
+    });
+    const results = scoring === 'apply' ? ranked.toSorted(compareScores) : ranked;
+    const vnPolygon = options.vnPolygon?.observe(
+      results,
+      conversion,
+      choice.suggested,
+      provider.mode,
+    );
+    // GIS can only withdraw a suggestion for review. It never picks another candidate.
+    const polygonMismatch = contradictsSuggestion(vnPolygon, results, choice.suggested);
+    return { ranked, choice, results, vnPolygon, polygonMismatch };
+  };
+  let assessment = assess([...candidates.values()]);
+  let fallback: FallbackObservation | undefined;
+  if (options.fallback) {
+    const { choice, polygonMismatch } = assessment;
+    if (searchStatus !== 'complete') {
+      fallback = { provider: 'goong', status: 'skipped_incomplete' };
+    } else if (choice.suggested && !polygonMismatch) {
+      fallback = { provider: 'goong', status: 'not_needed' };
+    } else {
+      const { found, observation } = await searchFallback(
+        options.fallback,
+        plan,
+        reviewOnly,
+        remaining(),
+        options.signal,
+      );
+      fallback = observation;
+      if (found.length) {
+        // An OSM suggestion outside its ward must not compete with the new candidates.
+        const kept = assessment.ranked.filter((c) => !polygonMismatch || c !== choice.suggested);
+        const next = assess([...kept, ...found]);
+        if (next.polygonMismatch || (polygonMismatch && !next.choice.suggested))
+          fallback.status = 'rejected';
+        else assessment = next;
+      }
+    }
+  }
+  const { ranked, choice, results, vnPolygon, polygonMismatch } = assessment;
   // The WOF point-in-polygon and reverse evidence is observational. It cannot
   // upgrade a result or silently select a different candidate.
   if (
@@ -386,14 +457,6 @@ export async function geocode(
     remaining(),
     options.signal,
   );
-  const vnPolygon = options.vnPolygon?.observe(
-    results,
-    conversion,
-    choice.suggested,
-    provider.mode,
-  );
-  // GIS can only withdraw a suggestion for review. It never picks another candidate.
-  const polygonMismatch = contradictsSuggestion(vnPolygon, results, choice.suggested);
   const suggested = polygonMismatch ? null : choice.suggested;
   const selection: GeocodeResult['selection'] =
     polygonMismatch && choice.selection
@@ -412,6 +475,7 @@ export async function geocode(
     queryFeatures: { vnNormalization, contextSearch, ruralSearch },
     administrativeMapping: plan.areas,
     ...(conversion && { administrativeConversion: conversion }),
+    ...(fallback && { fallback }),
     searchStatus,
     searchStopReason,
     searchMetrics: {
@@ -436,7 +500,12 @@ export async function geocode(
                 ? selection.reason
                 : 'verify_candidate'
               : 'no_candidate',
-    coordinateKind: provider.mode === 'fixture' ? 'synthetic' : 'osm_representative',
+    coordinateKind:
+      provider.mode === 'fixture'
+        ? 'synthetic'
+        : suggested?.provider === 'goong'
+          ? 'goong_representative'
+          : 'osm_representative',
     routingEligible: false,
     suggested,
     attempts,

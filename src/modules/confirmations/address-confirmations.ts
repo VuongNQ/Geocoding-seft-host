@@ -8,7 +8,16 @@ import type { Config } from '../shared/index.ts';
 
 type ConfirmedCandidate = Pick<
   Candidate,
-  'label' | 'lat' | 'lon' | 'matchLevel' | 'precision' | 'osmType' | 'osmId' | 'administrativeMatch'
+  | 'label'
+  | 'lat'
+  | 'lon'
+  | 'matchLevel'
+  | 'precision'
+  | 'osmType'
+  | 'osmId'
+  | 'administrativeMatch'
+  | 'provider'
+  | 'placeId'
 > & { confidenceScore: number | null };
 
 interface ConfirmedAddress extends ConfirmedCandidate {
@@ -100,6 +109,7 @@ export function createAddressConfirmations({
       osmId: c.osmId ?? null,
       administrativeMatch: c.administrativeMatch ?? null,
       confidenceScore: c.confidenceScore ?? null,
+      ...(c.provider && { provider: c.provider, placeId: c.placeId }),
     };
     const payload = Buffer.from(
       JSON.stringify({ key: addressKey(address), expiresAt: now() + receiptLifetimeMs, candidate }),

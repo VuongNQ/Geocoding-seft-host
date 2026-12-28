@@ -18,6 +18,7 @@ import type {
   WofObservation,
   WofPointCheck,
 } from '../geodata/index.ts';
+import type { GoongPlace } from '../goong/index.ts';
 import type { Config } from '../shared/index.ts';
 
 export type ObjectLevel =
@@ -95,7 +96,10 @@ export interface Candidate {
   lon: number;
   osmType: string | null;
   osmId: number | string | null;
-  queryKind: QueryKind | 'reverse';
+  queryKind: QueryKind | 'reverse' | 'goong';
+  // Only on a Goong result; every other candidate comes from the main geocoder.
+  provider?: 'goong';
+  placeId?: string | null;
   // Only when confidence scoring is on.
   confidenceScore?: number;
   confidenceBreakdown?: ConfidenceBreakdown;
@@ -103,7 +107,7 @@ export interface Candidate {
 
 export interface CandidateRef extends Pick<
   Candidate,
-  'label' | 'osmType' | 'osmId' | 'lat' | 'lon' | 'matchLevel'
+  'label' | 'osmType' | 'osmId' | 'lat' | 'lon' | 'matchLevel' | 'provider' | 'placeId'
 > {
   score: number;
 }
@@ -274,6 +278,22 @@ export interface GeocodeAdminResolver {
   resolve?(parts: string[], options?: { includeContext?: boolean }): Resolution;
 }
 
+// Asked once, and only when the main geocoder has no suggestion.
+export interface Fallback {
+  search(
+    address: string,
+    options: { timeoutMs: number; signal?: AbortSignal },
+  ): Promise<GoongPlace[]>;
+}
+
+export interface FallbackObservation {
+  provider: 'goong';
+  // not_needed: OSM has a suggestion. rejected: its suggestion lies outside the ward.
+  status: 'not_needed' | 'skipped_incomplete' | 'found' | 'no_match' | 'rejected' | 'unavailable';
+  resultCount?: number;
+  error?: ErrorDetails;
+}
+
 export interface GeocodeOptions extends Partial<
   Pick<
     Config,
@@ -291,6 +311,7 @@ export interface GeocodeOptions extends Partial<
   adminResolver?: GeocodeAdminResolver;
   localPoints?: { lookup(address: string): LocalPointLookup };
   vnPolygon?: PolygonObserver;
+  fallback?: Fallback;
   signal?: AbortSignal;
 }
 
@@ -306,6 +327,8 @@ export interface GeocodeResult {
   geonames?: GeonamesObservation;
   whosonfirst?: WofObservation;
   vnPolygon?: PolygonObservation;
+  // Missing when no fallback is configured.
+  fallback?: FallbackObservation;
   searchStatus: 'complete' | 'partial';
   // Also holds the upstream error reason of a partial search.
   searchStopReason: string;
@@ -325,7 +348,7 @@ export interface GeocodeResult {
     | 'below_min_score'
     | 'verify_candidate'
     | 'no_candidate';
-  coordinateKind: 'synthetic' | 'osm_representative';
+  coordinateKind: 'synthetic' | 'osm_representative' | 'goong_representative';
   routingEligible: false;
   suggested: Candidate | null;
   attempts: SearchAttempt[];

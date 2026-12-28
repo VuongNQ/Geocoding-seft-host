@@ -118,6 +118,9 @@ services:
       VN_POLYGON_MODE: "${VN_POLYGON_MODE:-apply}"
       VN_POLYGON_DB: /app/data/vn-boundaries.sqlite
       GEOCODER_MODE: "${GEOCODER_MODE:-nominatim}"
+      GOONG_MODE: "${GOONG_MODE:-off}"
+      GOONG_API_KEY: "${GOONG_API_KEY:-}"
+      GOONG_DAILY_LIMIT: "${GOONG_DAILY_LIMIT:-1000}"
       WOF_POINT_CHECK_MODE: "${WOF_POINT_CHECK_MODE:-observe}"
       ADMIN_RESOLVER_MODE: "${ADMIN_RESOLVER_MODE:-legacy}"
       ADMIN_DB: /app/data/admin.sqlite

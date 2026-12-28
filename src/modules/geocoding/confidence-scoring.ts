@@ -160,6 +160,7 @@ export function chooseCandidate(
           lon: c.lon,
           matchLevel: c.matchLevel,
           score: c.confidenceScore!,
+          ...(c.provider && { provider: c.provider, placeId: c.placeId }),
         }
       : null;
   return {

@@ -44,12 +44,14 @@ function formatAdministrativeAddress(result: GeocodeResult, adminMode: AdminMode
   };
 }
 
-// Names where lat/lon came from. Only the geocoder supplies coordinates: GeoNames,
+// Names where lat/lon came from. Only OSM and Goong supply coordinates: GeoNames,
 // WOF and the GIS polygons are cross-checks and never replace them.
 function formatCoordinateSource(
   result: GeocodeResult,
-  candidate: Pick<Candidate, 'osmType' | 'osmId'>,
+  candidate: Pick<Candidate, 'osmType' | 'osmId' | 'provider' | 'placeId'>,
 ) {
+  if (candidate.provider === 'goong')
+    return { provider: 'goong', dataset: 'goong', placeId: candidate.placeId ?? null };
   if (result.mode === 'fixture') return { provider: 'fixture', dataset: 'synthetic' };
   if (result.mode !== 'nominatim') return null;
   return {
@@ -61,7 +63,10 @@ function formatCoordinateSource(
 }
 
 // A selection reference or a full candidate: each names the score differently.
-type ReviewSource = Pick<Candidate, 'label' | 'lat' | 'lon' | 'matchLevel' | 'osmType' | 'osmId'> &
+type ReviewSource = Pick<
+  Candidate,
+  'label' | 'lat' | 'lon' | 'matchLevel' | 'osmType' | 'osmId' | 'provider' | 'placeId'
+> &
   Partial<Pick<Candidate, 'confidenceScore'> & Pick<CandidateRef, 'score'>>;
 
 // Review is presentation only: prefer the scoring engine's top reference,
@@ -80,7 +85,8 @@ function formatReviewCandidate(result: GeocodeResult) {
     lon: candidate.lon,
     confidenceScore: Number.isFinite(score) ? score : null,
     matchLevel: candidate.matchLevel ?? null,
-    coordinateKind: result.coordinateKind ?? null,
+    coordinateKind:
+      candidate.provider === 'goong' ? 'goong_representative' : (result.coordinateKind ?? null),
     coordinateSource: formatCoordinateSource(result, candidate),
     routingEligible: false,
   };

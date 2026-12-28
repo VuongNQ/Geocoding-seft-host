@@ -7,13 +7,14 @@ import {
   createVnPolygon,
   createWofObserver,
 } from '../geodata/index.ts';
+import { createGoong, type GoongPlace } from '../goong/index.ts';
 import { digest } from '../shared/index.ts';
 import { geocode } from './geocode.ts';
 import { createProvider, NominatimError } from './provider.ts';
 import type { AddressParser } from '../address/index.ts';
 import type { BoundaryMode } from '../administrative/index.ts';
 import type { Config, Env } from '../shared/index.ts';
-import type { GeocodeResult, Provider } from './types.ts';
+import type { Fallback, GeocodeResult, Provider } from './types.ts';
 
 type CachedResult = GeocodeResult & { cache: { status: 'hit' | 'miss' | 'disabled' } };
 
@@ -44,6 +45,14 @@ export function createGeocodeService(config: Config, env: Env = process.env) {
     config.wof !== 'off',
   );
   const provider = createProvider({ mode: config.provider, baseUrl: env.NOMINATIM_URL });
+  const goong = createGoong({
+    mode: config.goong,
+    apiKey: env.GOONG_API_KEY?.trim(),
+    dailyLimit: config.goongDailyLimit,
+    baseUrl: env.GOONG_URL?.trim() || undefined,
+  });
+  // Real coordinates must not mix with synthetic ones.
+  const useGoong = config.goong === 'fallback' && config.provider === 'nominatim';
   // The boundary check never does more than the resolver it supports.
   function boundaryMode(): BoundaryMode {
     if (['off', 'legacy'].includes(config.admin)) return 'off';
@@ -87,6 +96,8 @@ export function createGeocodeService(config: Config, env: Env = process.env) {
           observer.status(),
           wofObserver.status(),
           adminResolver.status(),
+          // Absent when off, so that adding Goong did not empty existing caches.
+          ...(useGoong ? ['goong-v1'] : []),
         ])
       : null;
   const cache = createCache({
@@ -122,9 +133,22 @@ export function createGeocodeService(config: Config, env: Env = process.env) {
   };
   const cached = cachedProvider(measured, cache);
 
+  // Every call is billed, so an empty answer is kept as long as a found one.
+  const fallback: Fallback = {
+    async search(address, options) {
+      const key = ['goong', inputKey(address)];
+      const hit: GoongPlace[] | undefined = await cache.get('search', key);
+      if (hit !== undefined) return hit;
+      const places = await goong.search(address, options);
+      void cache.put('search', key, places);
+      return places;
+    },
+  };
+
   function cacheable(result: GeocodeResult): boolean {
     return (
       result.searchStatus === 'complete' &&
+      result.fallback?.status !== 'unavailable' &&
       !(result.vnPolygon?.status === 'unavailable' && vnPolygon.status().status === 'ready') &&
       result.geonames?.status !== 'unavailable' &&
       result.whosonfirst?.status !== 'unavailable' &&
@@ -152,6 +176,7 @@ export function createGeocodeService(config: Config, env: Env = process.env) {
       ruralSearch: config.ruralSearch,
       confidenceScoring: config.confidenceScoring,
       vnPolygon,
+      ...(useGoong && { fallback }),
       confidenceMinScore: config.confidenceMinScore,
       confidenceMinMargin: config.confidenceMinMargin,
       signal,
@@ -171,6 +196,7 @@ export function createGeocodeService(config: Config, env: Env = process.env) {
     adminResolver,
     cache,
     dedup,
+    goong,
     localPoints,
     lookUp,
     metrics,
