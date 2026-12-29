@@ -22,7 +22,7 @@ flowchart TD
 
 | Bước | Việc làm | Mã nguồn |
 |---|---|---|
-| Nhận request | Kiểm tra API key, JSON, độ dài địa chỉ | [api.ts](../src/api.ts) |
+| Nhận request | Kiểm tra API key, JSON, độ dài địa chỉ | [api.ts](../src/api.ts), [json-route.ts](../src/modules/http/json-route.ts), [handlers.ts](../src/handlers.ts) |
 | Hàng đợi | Gộp request cùng địa chỉ; mặc định 4 địa chỉ chạy cùng lúc, 16 chờ | [geocode-cache.ts](../src/modules/cache/geocode-cache.ts) |
 | Phân tích | Tách số nhà, hẻm, đường, thôn, xã, huyện, tỉnh | [address/](../src/modules/address/) |
 | Đổi địa giới | Tra catalog cũ–mới. Quan hệ chưa chắc chắn chỉ dùng để mở rộng truy vấn | [admin-resolver.ts](../src/modules/administrative/admin-resolver.ts) |
@@ -50,7 +50,8 @@ Quy tắc chi tiết của từng bước: [geocoding.md](geocoding.md). Bổ su
 
 | Đường dẫn | Nội dung |
 |---|---|
-| `src/api.ts` | File API duy nhất ở ngoài module: khai báo route, xác thực, khởi động HTTP server |
+| `src/api.ts` | Khai báo route, khởi động HTTP server |
+| `src/handlers.ts` | Việc của từng route: kiểm tra dữ liệu, gọi module, tạo response |
 | `src/modules/address/` | Phân tích và chuẩn hóa địa chỉ Việt Nam, khóa địa chỉ |
 | `src/modules/administrative/` | Chuyển đổi địa giới cũ và mới |
 | `src/modules/geodata/` | Đọc GeoNames, WOF, GIS Việt Nam, điểm địa chỉ cục bộ, hình học ranh giới |
@@ -58,10 +59,10 @@ Quy tắc chi tiết của từng bước: [geocoding.md](geocoding.md). Bổ su
 | `src/modules/cache/` | Cache Redis, gộp yêu cầu trùng và hàng đợi |
 | `src/modules/confirmations/` | Lưu lựa chọn của người vận hành |
 | `src/modules/auth/` | API key |
-| `src/modules/http/` | Đọc request, gửi response, header bảo mật |
+| `src/modules/http/` | Các bước chung của route JSON, gửi response và lỗi, header bảo mật, file của trang web |
 | `src/modules/shared/` | Cấu hình và hàm dùng chung |
 | `scripts/` | Lệnh import dữ liệu, batch, benchmark |
 | `docs/` | Tài liệu chi tiết |
 | `test/` | Toàn bộ test, chia thư mục theo module; `test/helpers/` chứa phần giả lập |
 
-Mỗi module chỉ công khai những gì có trong `index.ts` của nó. `src/api.ts`, các script và module khác import qua `index.ts`, không import file bên trong. Riêng test được import trực tiếp file cần kiểm thử.
+Mỗi module chỉ công khai những gì có trong `index.ts` của nó. `src/api.ts`, `src/handlers.ts`, các script và module khác import qua `index.ts`, không import file bên trong. Riêng test được import trực tiếp file cần kiểm thử.

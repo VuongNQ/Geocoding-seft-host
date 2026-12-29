@@ -42,8 +42,16 @@ export function sendIncomplete(response: ServerResponse, reason: string): void {
   send(response, 503, { error: 'search_incomplete', reason });
 }
 
+// Without the message, which may hold a customer address.
+export function logInternalError(error: unknown): void {
+  const { name, code, stack } = error instanceof Error ? (error as NodeJS.ErrnoException) : {};
+  const frames = stack?.split('\n').filter((line) => /^\s+at /.test(line)) ?? [];
+  console.error(['Internal error: ' + (code ?? name ?? typeof error), ...frames].join('\n'));
+}
+
 export function sendFailure(response: ServerResponse, error: unknown, extra: object = {}): void {
   if (!(error instanceof NominatimError)) {
+    logInternalError(error);
     return send(response, 500, { ...extra, error: 'internal_error' });
   }
   const disabled = error.details.reason === 'geocoder_disabled';
