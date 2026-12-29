@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
-import { shareFor } from '../../src/modules/http/http.ts';
+import { sendFailure, shareFor } from '../../src/modules/http/http.ts';
 
 async function startApi(t, nominatim) {
   const child = spawn(process.execPath, ['src/api.ts'], {
@@ -77,6 +77,17 @@ test('shareFor reuses a failure, then tries again', async () => {
   assert.equal(calls, 1);
   time = 1000;
   assert.equal(await load(), 'ready');
+});
+
+test('an internal error is logged without its message, which may hold an address', (t) => {
+  const log = t.mock.method(console, 'error', () => {});
+  const response = { writeHead: t.mock.fn(), end: t.mock.fn() };
+  sendFailure(response, new TypeError('1 đường Lê Lợi\nGia Lai'));
+  assert.equal(response.writeHead.mock.calls[0].arguments[0], 500);
+  assert.equal(response.end.mock.calls[0].arguments[0], '{"error":"internal_error"}');
+  const [line] = log.mock.calls[0].arguments;
+  assert.match(line, /^Internal error: TypeError\n\s+at .*http\.test\.mjs/);
+  assert.doesNotMatch(line, /Lê Lợi|Gia Lai/);
 });
 
 test('HTTP server: security headers, bad requests and shared health checks', async (t) => {
