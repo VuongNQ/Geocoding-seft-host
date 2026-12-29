@@ -35,8 +35,8 @@ Các biến dưới đây nằm trong `.env.example`. Tạo hoặc bổ sung và
 | `ADDRESS_CONFIRMATION_DB` | /app/cache/address-confirmations.sqlite (Docker) | SQLite dùng volume geocode-cache; host mặc định data/cache/address-confirmations.sqlite |
 | `GEOCODE_API_KEY` | trống | Khóa dùng chung, tối thiểu 24 ký tự. Khi đặt, `/api/geocode`, `/api/geocode/raw`, `/api/geocode/compact` và `/api/address/convert` yêu cầu header `X-API-Key`, sai hoặc thiếu trả 401. `npm run batch` và `benchmark:geocode` đọc cùng biến này từ shell. Bắt buộc đặt trước khi cho máy khác truy cập API |
 | `GEOCODE_MAX_CONCURRENT` | 4 | Số địa chỉ xử lý cùng lúc, 1–32. Tăng thì phải đo lại tải Nominatim |
-| `GEOCODE_MAX_QUEUE` | 16 | Số request được chờ khi đã đủ lượt xử lý, 0–256; 0 = trả 429 ngay |
-| `GEOCODE_QUEUE_TIMEOUT_MS` | 5000 | Thời gian chờ tối đa trong hàng đợi, 1–30000; quá hạn trả 429 kèm `Retry-After` |
+| `GEOCODE_MAX_QUEUE` | 16 | Số request được chờ khi đã đủ lượt xử lý, 0–256; 0 = không cho chờ. Khi vượt quá, `/api/geocode/raw` và `/api/geocode/compact` trả 429 kèm `Retry-After`, còn `/api/geocode` trả 200 với `GEOCODING_UNAVAILABLE` và `error_message` là `busy` |
+| `GEOCODE_QUEUE_TIMEOUT_MS` | 5000 | Thời gian chờ tối đa trong hàng đợi, 1–30000 ms; quá hạn thì trả lỗi như khi vượt `GEOCODE_MAX_QUEUE` |
 | `POSTGRES_SHARED_BUFFERS`, `POSTGRES_MAINTENANCE_WORK_MEM`, `POSTGRES_EFFECTIVE_CACHE_SIZE` | 2GB, 1GB, 8GB | Bộ nhớ Postgres của Nominatim, xem [phần chuẩn bị](installation.md#chuẩn-bị-môi-trường) |
 | `ADDRESS_DEDUP_MODE` | exact (Docker), off (host) | off / exact, gộp request đồng thời trùng chính xác và hỗ trợ batch |
 | `GEOCODE_CACHE_MODE` | off (`.env.example`: read_write) | off / read_only / read_write; chưa hoạt động khi thiếu `GEOCODE_SOURCE_VERSION` |

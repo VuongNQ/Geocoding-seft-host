@@ -35,6 +35,73 @@ flowchart TD
 
 Quy tắc chi tiết của từng bước: [geocoding.md](geocoding.md). Bổ sung tỉnh và loại đề xuất lệch xã cần `ADMIN_RESOLVER_MODE=apply` và `VN_POLYGON_MODE=apply`.
 
+## Các nhánh kết quả của POST /api/geocode
+
+Sơ đồ trên áp dụng chung cho ba endpoint. Sơ đồ dưới đây chỉ nói về `POST /api/geocode`: mỗi bước có thể dừng ở đâu và trả về gì.
+
+```mermaid
+flowchart TD
+  subgraph http["1. Kiểm tra HTTP"]
+    start["POST /api/geocode"] --> key{"API key đúng?"}
+    key -->|có| json{"Content-Type là JSON?"}
+    json -->|có| slot{"Đang xử lý dưới 36 request JSON?"}
+    slot -->|có| body{"Body tối đa 8 KB, đúng JSON?"}
+    body -->|có| fields{"Các trường hợp lệ?"}
+  end
+  key -->|sai| e401["HTTP 401"]
+  json -->|không| e415["HTTP 415"]
+  slot -->|không| e429["HTTP 429, Retry-After: 2"]
+  body -->|không| e413["HTTP 413 hoặc 422"]
+  fields -->|không| e422["HTTP 422 kèm errors"]
+
+  subgraph flow["2. Điều phối"]
+    text{"address có chữ hoặc số?"} -->|có| queue["Gộp địa chỉ trùng, chờ tới lượt"]
+    queue --> hit{"Có trong cache?"}
+  end
+  fields -->|có| text
+  text -->|không| blank["NO_GEOCODE<br/>geocode = null"]
+  queue -->|"hàng đợi đầy hoặc chờ quá 5 giây"| busy["GEOCODING_UNAVAILABLE<br/>error_message = busy"]
+
+  subgraph find["3. Tìm tọa độ"]
+    parse["Chuẩn hóa, tách địa chỉ"] --> plan["Đổi địa danh cũ sang mới, lập truy vấn"]
+    plan --> search["Gọi Nominatim /search"]
+    search --> match["Đối chiếu kết quả, thêm truy vấn vừa phát hiện"]
+    match --> more{"Còn truy vấn cần chạy?"}
+    more -->|còn| search
+    more -->|không| score["Chấm điểm, chọn đề xuất"]
+    score --> gis["Đối chiếu ranh giới xã, lệch thì rút đề xuất"]
+    gis --> save["Ghi cache nếu tra cứu hoàn tất"]
+  end
+  hit -->|không| parse
+  search -->|"lỗi ngay lần gọi đầu"| down["GEOCODING_UNAVAILABLE<br/>error_message = mã lỗi Nominatim"]
+
+  subgraph decide["4. Quyết định kết quả"]
+    complete{"Tra cứu hoàn tất?"} -->|có| verified{"Có đề xuất đã xác minh?"}
+    verified -->|không| usable{"Có ứng viên tham khảo dùng được?"}
+  end
+  hit -->|có| complete
+  save --> complete
+  complete -->|không| partial["GEOCODING_UNAVAILABLE<br/>error_message = lý do dừng"]
+  verified -->|có| exact["LOCATED<br/>gần đúng = false nếu khớp số nhà, true nếu thôn"]
+  usable -->|có| approx["LOCATED<br/>gần đúng = true, có review_reason"]
+  usable -->|không| none["NO_GEOCODE<br/>geocode.status = not_found"]
+
+  classDef error stroke-dasharray: 5 4
+  classDef located fill:#ffe600,stroke:#111,color:#111
+  class e401,e415,e429,e413,e422 error
+  class exact,approx located
+```
+
+Khung viền đứt là lỗi HTTP. `LOCATED`, `NO_GEOCODE` và `GEOCODING_UNAVAILABLE` đều trả HTTP 200, nên bên gọi phải đọc `data.status`. "Gần đúng" là trường `is_approximate_location`.
+
+Các nhánh có thể xảy ra ở nhiều bước:
+
+- **Quá 30 giây** kể từ khi bắt đầu điều phối: `GEOCODING_UNAVAILABLE`, `error_message` là `timeout`.
+- **Client ngắt kết nối:** không trả response. Việc tra cứu chỉ bị hủy khi không còn request nào khác chờ cùng địa chỉ.
+- **Lỗi ngoài dự kiến:** HTTP 500.
+
+Các con số là mặc định. Giới hạn 36 gồm `GEOCODE_MAX_CONCURRENT` (4), `GEOCODE_MAX_QUEUE` (16) và 16 request dự phòng. Bước kiểm tra API key bị bỏ qua khi chưa đặt `GEOCODE_API_KEY`. Cache và gộp địa chỉ trùng tùy cấu hình, xem [configuration.md](configuration.md).
+
 ## Nguyên tắc
 
 - **Tọa độ chỉ lấy từ Nominatim/OSM.** Các nguồn khác chỉ giúp lập truy vấn, bổ sung tên tỉnh hoặc đối chiếu.
