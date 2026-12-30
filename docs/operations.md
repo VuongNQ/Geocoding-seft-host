@@ -103,7 +103,7 @@ API nhận nhãn mới trong khoảng 60 giây, không cần khởi động lạ
 
 Mặc định một server PostgreSQL có hai database: `nominatim` do Nominatim quản lý, và `geodata` (đổi tên bằng `GEODATA_DB_NAME`) chứa GeoNames, WOF, GIS, catalog hành chính (mỗi nguồn một schema) lựa chọn xác nhận của người vận hành (schema `confirmations`) và nhãn dữ liệu OSM (schema `settings`). Tách riêng để import lại OSM không ảnh hưởng `geodata`; job init và `demo` tự tạo `geodata` nếu chưa có.
 
-Nominatim không còn chạy PostgreSQL bên trong container của nó. Mặc định nó kết nối tới service `nominatim-db` (PostgreSQL 16 + PostGIS, volume `nominatim-db`), không publish port ra host. `scripts/nominatim-start.sh` thay entrypoint của image: chờ database, import nếu chưa có database `nominatim`, rồi chạy API.
+Nominatim không còn chạy PostgreSQL bên trong container của nó. Mặc định nó kết nối tới service `nominatim-db` (PostgreSQL 19 + PostGIS, volume `nominatim-db-19`), không publish port ra host. `scripts/nominatim-start.sh` thay entrypoint của image: chờ database, import nếu chưa có database `nominatim`, rồi chạy API.
 
 ### Chuyển dữ liệu từ bản cũ
 
@@ -115,6 +115,21 @@ bash scripts/start-stack.sh
 ```
 
 Script dừng Nominatim, sao chép sang database mới (gồm cả đường đã nạp bằng `sync:roads`) và giữ nguyên volume cũ. Chạy lại được nếu bị ngắt giữa chừng. Bỏ qua bước này thì Nominatim import OSM lại từ đầu, và phải nạp lại CSV đường. Nếu lỡ `up` trước, script sẽ báo server mới đã có database và không sao chép gì. Chỉ xóa volume `nominatim-data` khi đã kiểm tra xong bản mới.
+
+### Nâng cấp PostgreSQL
+
+PostgreSQL 19 không đọc được file dữ liệu của bản 16, nên dữ liệu nằm ở volume mới `nominatim-db-19` và `geodata-db-19`. Nếu máy đang có volume `nominatim-db` hoặc `geodata-db` của bản 16, chạy một lần trên macOS/Linux/WSL, trước lần `up` đầu tiên của bản mới:
+
+```sh
+bash scripts/upgrade-postgres.sh
+bash scripts/start-stack.sh
+```
+
+- Script dừng `demo`, `nominatim` và hai database, rồi sao chép từng database sang bản mới, gồm cả schema `confirmations`. API ngừng phục vụ trong lúc này.
+- Cần dung lượng trống khoảng hai lần kích thước database. Chạy lại được nếu bị ngắt giữa chừng.
+- `start-stack.sh` từ chối khởi động khi còn volume cũ mà chưa có volume mới. `docker compose up` trực tiếp thì không kiểm tra: server mới sẽ trống và import lại từ đầu, không có các lựa chọn xác nhận.
+- Volume cũ được giữ nguyên. Để quay lại, dùng revision Git trước đó rồi `up`; dữ liệu ghi sau khi nâng cấp không có trong volume cũ. Chỉ xóa volume cũ khi đã kiểm tra xong bản mới.
+- Server riêng (`NOMINATIM_DB_HOST`, `GEODATA_DB_HOST` trỏ ra ngoài) không bị ảnh hưởng.
 
 ### Dùng server PostgreSQL khác
 
@@ -154,7 +169,7 @@ GEODATA_DB_NAME=geodata
 
 #### Container riêng cho geodata
 
-Compose có sẵn service `geodata-db` (PostgreSQL 16, volume `geodata-db`). Trên máy host, kết nối bằng DBeaver/pgAdmin qua `127.0.0.1:5433`, đổi cổng bằng `GEODATA_DB_PUBLISHED_PORT`. Đặt trong `.env`:
+Compose có sẵn service `geodata-db` (PostgreSQL 19, volume `geodata-db-19`). Trên máy host, kết nối bằng DBeaver/pgAdmin qua `127.0.0.1:5433`, đổi cổng bằng `GEODATA_DB_PUBLISHED_PORT`. Đặt trong `.env`:
 
 ```dotenv
 GEODATA_DB_HOST=geodata-db
@@ -181,8 +196,8 @@ docker compose up -d demo nominatim
 
 | Dữ liệu | Nơi lưu | Cách giữ lại |
 |---|---|---|
-| OSM/PostgreSQL | named volume `nominatim-db` của Compose project, hoặc server ở `NOMINATIM_DB_HOST` | Backup DB/volume nhất quán khi `nominatim-db` đã dừng, hoặc dùng quy trình backup PostgreSQL phù hợp; không copy file DB đang ghi |
-| GeoNames / WOF / catalog / GIS | Database `geodata`, trên server ở `GEODATA_DB_HOST` (mặc định cùng server OSM; volume `geodata-db` nếu dùng container riêng) | Backup server đó; mất riêng các schema này thì chạy lại job init |
+| OSM/PostgreSQL | named volume `nominatim-db-19` của Compose project, hoặc server ở `NOMINATIM_DB_HOST` | Backup DB/volume nhất quán khi `nominatim-db` đã dừng, hoặc dùng quy trình backup PostgreSQL phù hợp; không copy file DB đang ghi |
+| GeoNames / WOF / catalog / GIS | Database `geodata`, trên server ở `GEODATA_DB_HOST` (mặc định cùng server OSM; volume `geodata-db-19` nếu dùng container riêng) | Backup server đó; mất riêng các schema này thì chạy lại job init |
 | Điểm nội bộ, ranh giới tự cung cấp, nguồn tải sẵn | `./data` trên host | Sao chép thư mục |
 | Lựa chọn xác nhận đã lưu | Database `geodata`, schema `confirmations` | Bắt buộc backup server đó: không tạo lại được. Không `DROP DATABASE geodata` để import lại nguồn |
 | Cache geocode | named volume `redis-cache` | Không cần backup, tự tạo lại khi có request |

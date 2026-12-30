@@ -37,6 +37,7 @@ const publish = () => assert.fail('nothing was downloaded');
 for (const [name, path, load, expected] of [
   ['GEONAMES_URL', '/mirror/VN.zip', () => loadGeonames({}, publish), ['/mirror/VN.zip']],
   ['VN_POLYGON_URL', '/mirror/gis.zip', () => importVnPolygon({ db }), ['/mirror/gis.zip']],
+  ['WOF_REPO_URL', '/mirror/wof.zip', () => loadWof({}, publish), ['/mirror/wof.zip']],
   [
     'WOF_REPO_URL',
     '/wof.git',

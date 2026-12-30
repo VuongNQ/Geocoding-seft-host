@@ -1,9 +1,11 @@
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
+import AdmZip from 'adm-zip';
+import { createServer } from 'node:http';
 import { mkdtemp, mkdir, writeFile, rm, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { buildWof, readPlace } from '../../scripts/import-whosonfirst.mjs';
+import { buildWof, loadWof, readPlace } from '../../scripts/import-whosonfirst.mjs';
 import { publish } from '../../scripts/geodata-db.mjs';
 import { createWofObserver } from '../../src/modules/geodata/whosonfirst.ts';
 import { geocode, queryPlan } from '../../src/modules/geocoding/geocode.ts';
@@ -107,6 +109,36 @@ test('does not combine distinct alternative hierarchies; handles no match and mi
   assert.equal(await status(createWofObserver(null)), 'unavailable');
   assert.equal(await status(createWofObserver(unreachable(t))), 'unavailable');
   assert.equal(await status(createWofObserver(db, false)), 'disabled');
+});
+
+test('WOF_REPO_URL ending in .zip imports the same data as a checkout', async (t) => {
+  const { dir, data, snapshot } = await fixture(t);
+  // A directory and a file with the same prefix: both sources must read them in the same order.
+  await mkdir(join(data, '10'));
+  await writeFile(join(data, '10', '11.geojson'), JSON.stringify(feature(11, 'A', 'locality')));
+  await writeFile(join(data, '10.geojson'), JSON.stringify(feature(10, 'B', 'locality')));
+  const checkout = await publishWof(dir);
+  assert.equal(checkout.records, snapshot.records + 2);
+
+  const zip = new AdmZip();
+  zip.addLocalFolder(dir, 'whosonfirst-data-admin-vn-master');
+  zip.addFile('whosonfirst-data-admin-vn-master/README.md', Buffer.from('not data'));
+  const commit = 'c'.repeat(40);
+  zip.addZipComment(commit);
+  const archive = zip.toBuffer();
+  const server = createServer((_, response) => response.end(archive));
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const previous = process.env.WOF_REPO_URL;
+  t.after(() => {
+    server.close();
+    if (previous === undefined) delete process.env.WOF_REPO_URL;
+    else process.env.WOF_REPO_URL = previous;
+  });
+  process.env.WOF_REPO_URL = `http://127.0.0.1:${server.address().port}/master.zip`;
+  const result = await loadWof({}, (build) => publish(db, 'wof', build));
+  assert.equal(result.records, checkout.records);
+  assert.equal(result.sha256, checkout.sha256);
+  assert.equal(result.revision, commit);
 });
 
 test('failed import does not replace previously published index', async (t) => {

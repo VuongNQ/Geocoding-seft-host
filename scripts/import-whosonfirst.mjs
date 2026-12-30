@@ -1,3 +1,4 @@
+import AdmZip from 'adm-zip';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createHash } from 'node:crypto';
@@ -101,6 +102,37 @@ async function* primaryFiles(dir) {
   }
 }
 
+async function* directoryFiles(source) {
+  const root = join(source, 'data');
+  for await (const path of primaryFiles(root))
+    yield { path: relative(root, path).split('\\').join('/'), bytes: await readFile(path) };
+}
+
+// ZIP of the repository, as GitHub serves it: everything is under one top directory. Same files
+// in the same order as directoryFiles, so the same data has the same SHA-256.
+export function readWofArchive(archive) {
+  const zip = new AdmZip(archive);
+  const order = (path) => path.replaceAll('/', '\0');
+  const files = zip
+    .getEntries()
+    .map((entry) => ({
+      entry,
+      path: /^[^/]+\/data\/((?:[^/]+\/)*\d+\.geojson)$/.exec(entry.entryName)?.[1],
+    }))
+    .filter(({ path }) => path)
+    .sort((a, b) => (order(a.path) < order(b.path) ? -1 : 1));
+  // GitHub writes the commit in the comment, the last bytes of the ZIP. adm-zip does not read it
+  // from an archive of more than 65535 entries (ZIP64), like this one.
+  const comment = archive.subarray(-40).toString('latin1');
+  return {
+    revision: /^[a-f0-9]{40}$/.test(comment) ? comment : null,
+    // Inflate a single GeoJSON at a time. Never extract ZIP paths to disk.
+    *files() {
+      for (const { entry, path } of files) yield { path, bytes: entry.getData() };
+    },
+  };
+}
+
 const ADMIN_PLACETYPES = new Set([
   'country',
   'dependency',
@@ -118,7 +150,8 @@ const ADMIN_PLACETYPES = new Set([
   'district',
 ]);
 
-// source: a checkout or export of whosonfirst-data-admin-vn, with its data/ directory.
+// source: a checkout or export of whosonfirst-data-admin-vn, with its data/ directory, or the
+// files of readWofArchive.
 export async function buildWof(
   sql,
   schema,
@@ -126,7 +159,7 @@ export async function buildWof(
   revision = null,
   { includeBoundaries = false } = {},
 ) {
-  const root = join(source, 'data');
+  const files = typeof source === 'string' ? directoryFiles(source) : source;
   const places = new Map(),
     digest = createHash('sha256');
   const date = new Date().toISOString().slice(0, 10);
@@ -145,9 +178,8 @@ export async function buildWof(
     max_lon double precision NOT NULL, max_lat double precision NOT NULL,
     geometry text NOT NULL)`);
   // Process one source geometry at a time. Keep only name/hierarchy data in memory.
-  for await (const path of primaryFiles(root)) {
-    const bytes = await readFile(path);
-    digest.update(relative(root, path).split('\\').join('/') + '\0');
+  for await (const { path, bytes } of files) {
+    digest.update(path + '\0');
     digest.update(bytes);
     digest.update('\0');
     const feature = JSON.parse(bytes.toString('utf8'));
@@ -257,14 +289,29 @@ async function sourceRevision(source) {
   }
 }
 
+async function download(url) {
+  const response = await fetch(url, { signal: AbortSignal.timeout(600_000) });
+  if (!response.ok) throw new Error('WOF download failed: HTTP ' + response.status);
+  return Buffer.from(await response.arrayBuffer());
+}
+
+// WOF_REPO_URL is the ZIP of the repository, or a Git repository to clone.
 export async function loadWof({ localSource, includeBoundaries }, publishIndex) {
+  const url = localSource ? null : downloadUrl('WOF_REPO_URL');
+  if (url) console.log('Downloading Who’s On First Vietnam administrative records...');
+  if (url && /\.zip$/i.test(url.split(/[?#]/)[0])) {
+    const { files, revision } = readWofArchive(await download(url));
+    const result = await publishIndex((sql, schema) =>
+      buildWof(sql, schema, files(), revision, { includeBoundaries }),
+    );
+    console.log(JSON.stringify(result, null, 2));
+    return result;
+  }
   const temp = localSource ? null : await mkdtemp(join(tmpdir(), 'drs-wof-'));
   const source = localSource ? resolve(localSource) : join(temp, 'repo');
   try {
     if (temp) {
-      console.log('Downloading Who’s On First Vietnam administrative records...');
-      const repo = downloadUrl('WOF_REPO_URL');
-      await exec('git', ['clone', '--depth', '1', '--no-tags', '--', repo, source], {
+      await exec('git', ['clone', '--depth', '1', '--no-tags', '--', url, source], {
         timeout: 600_000,
         maxBuffer: 1024 * 1024,
       });

@@ -50,14 +50,14 @@ Các biến dưới đây nằm trong `.env.example`. Tạo hoặc bổ sung và
 | `GEODATA_DB_HOST`, `GEODATA_DB_PORT` | theo `NOMINATIM_DB_HOST`, `NOMINATIM_DB_PORT` | PostgreSQL chứa database của Geocoding API; đổi khi dùng [server riêng cho geodata](operations.md#dùng-server-riêng-cho-geodata) |
 | `GEODATA_DB_USER`, `GEODATA_DB_PASSWORD` | theo `NOMINATIM_DB_USER`, `NOMINATIM_DB_PASSWORD` | Chỉ cần quyền trên database `geodata`, không cần extension |
 | `GEODATA_DB_PUBLISHED_PORT` | 5433 | Cổng loopback trên host của container `geodata-db`; các container vẫn dùng `GEODATA_DB_PORT` |
-| `GEODATA_DB_IMAGE` | postgres:16-bookworm | Image của container `geodata-db`, chỉ dùng khi [`GEODATA_DB_HOST=geodata-db`](operations.md#container-riêng-cho-geodata) |
+| `GEODATA_DB_IMAGE` | postgres:19-bookworm | Image của container `geodata-db`, phải là PostgreSQL 19 (volume gắn theo major version); chỉ dùng khi [`GEODATA_DB_HOST=geodata-db`](operations.md#container-riêng-cho-geodata) |
 | `GEODATA_DB_SSLMODE` | theo `NOMINATIM_DB_SSLMODE` | Với `prefer`, `demo` và job init kết nối **không** TLS; server ngoài nên dùng `require` trở lên |
 | `GEODATA_DB_NAME` | geodata | Database của GeoNames, WOF, GIS, catalog hành chính và lựa chọn xác nhận; tự tạo khi chưa có |
 | `NOMINATIM_IMAGE` | mediagis/nominatim:5.3 | image provider |
 | `PBF_URL` | Vietnam latest Geofabrik | URL tải OSM cho lần import đầu |
 | `REPLICATION_URL` | Vietnam updates Geofabrik | URL cập nhật OSM, phải cùng vùng với `PBF_URL` |
 | `GEONAMES_URL` | `VN.zip` của GeoNames | URL tải ZIP của `geonames-init` |
-| `WOF_REPO_URL` | whosonfirst-data-admin-vn trên GitHub | Git repo mà `wof-init` clone |
+| `WOF_REPO_URL` | ZIP nhánh `master` của whosonfirst-data-admin-vn trên GitHub | URL tải ZIP của `wof-init` (đường dẫn kết thúc bằng `.zip`). URL khác được xem là Git repo và clone bằng Git |
 | `VN_POLYGON_URL` | ZIP GIS v5.2.0 trên GitHub | URL tải ZIP của `vn-polygon-init`; bị bỏ qua khi có `VN_POLYGON_ZIP`. File phải đúng SHA-256 đã pin |
 | `UPDATE_MODE` | none | chế độ replication Nominatim |
 | `DEMO_PORT` | 3000 | cổng loopback host |
