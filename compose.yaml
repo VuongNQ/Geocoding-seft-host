@@ -1,18 +1,28 @@
-# Shared image for independent, one-shot SQLite initialization jobs.
+# Imported sources and operator confirmations: their own database, on the PostgreSQL server of Nominatim.
+x-geodata-db: &geodata-db
+  PGHOST: "${NOMINATIM_DB_HOST:-nominatim-db}"
+  PGPORT: "${NOMINATIM_DB_PORT:-5432}"
+  PGUSER: "${NOMINATIM_DB_USER:-nominatim}"
+  PGPASSWORD: "${NOMINATIM_PASSWORD:-}"
+  PGSSLMODE: "${NOMINATIM_DB_SSLMODE:-prefer}"
+  PGDATABASE: "${GEODATA_DB_NAME:-geodata}"
+
+# Shared image for independent, one-shot import jobs. They wait for the database themselves:
+# depends_on would also start nominatim-db when NOMINATIM_DB_HOST names another server.
 x-data-init: &data-init
   build:
     context: .
     dockerfile: Dockerfile.data
-  user: "${DATA_INIT_USER:-0:0}"
   init: true
   restart: "no"
   security_opt:
     - no-new-privileges:true
+  # Only for sources downloaded beforehand.
   volumes:
-    - ./data:/app/data
+    - ./data:/app/data:ro
 
 services:
-  # Database of nominatim, separate from it. Not started by scripts/start-stack.sh when
+  # Databases nominatim and geodata. Not started by scripts/start-stack.sh when
   # NOMINATIM_DB_HOST names another server.
   nominatim-db:
     build:
@@ -97,6 +107,7 @@ services:
     entrypoint: ["node", "scripts/init-data.mjs", "geonames"]
     command: []
     environment:
+      <<: *geodata-db
       GEONAMES_MODE: "${GEONAMES_MODE:-observe}"
 
   wof-init:
@@ -104,6 +115,7 @@ services:
     entrypoint: ["node", "scripts/init-data.mjs", "wof"]
     command: []
     environment:
+      <<: *geodata-db
       WOF_MODE: "${WOF_MODE:-observe}"
       WOF_INCLUDE_BOUNDARIES: "${WOF_INCLUDE_BOUNDARIES:-true}"
 
@@ -112,6 +124,7 @@ services:
     entrypoint: ["node", "scripts/import-vn-polygon.mjs"]
     command: ["--init"]
     environment:
+      <<: *geodata-db
       VN_POLYGON_MODE: "${VN_POLYGON_MODE:-apply}"
       VN_POLYGON_ZIP: "${VN_POLYGON_ZIP:-}"
 
@@ -120,6 +133,7 @@ services:
     entrypoint: ["node", "scripts/import-admin.mjs"]
     command: []
     environment:
+      <<: *geodata-db
       ADMIN_RESOLVER_MODE: "${ADMIN_RESOLVER_MODE:-legacy}"
       ADMIN_SOURCE_DIR: "${ADMIN_SOURCE_DIR:-}"
 
@@ -146,24 +160,20 @@ services:
 
   demo:
     build: .
-    # Only the cache volume is writable.
     read_only: true
     cap_drop:
       - ALL
     security_opt:
       - no-new-privileges:true
     environment:
+      <<: *geodata-db
       GEONAMES_MODE: "${GEONAMES_MODE:-observe}"
-      GEONAMES_DB: /app/data/geonames.sqlite
       REVERSE_VALIDATION_MODE: "${REVERSE_VALIDATION_MODE:-off}"
       WOF_MODE: "${WOF_MODE:-observe}"
-      WOF_DB: /app/data/whosonfirst.sqlite
       VN_POLYGON_MODE: "${VN_POLYGON_MODE:-apply}"
-      VN_POLYGON_DB: /app/data/vn-boundaries.sqlite
       GEOCODER_MODE: "${GEOCODER_MODE:-nominatim}"
       WOF_POINT_CHECK_MODE: "${WOF_POINT_CHECK_MODE:-observe}"
       ADMIN_RESOLVER_MODE: "${ADMIN_RESOLVER_MODE:-legacy}"
-      ADMIN_DB: /app/data/admin.sqlite
       ADMIN_BOUNDARY_MODE: "${ADMIN_BOUNDARY_MODE:-off}"
       ADMIN_BOUNDARY_FILE: "${ADMIN_BOUNDARY_FILE:-/app/data/admin-boundaries.geojson}"
       LOCAL_ADDRESS_POINTS_MODE: "${LOCAL_ADDRESS_POINTS_MODE:-off}"
@@ -177,7 +187,6 @@ services:
       CONFIDENCE_MIN_MARGIN: "${CONFIDENCE_MIN_MARGIN:-10}"
       ADDRESS_CONFIRMATION_MODE: "${ADDRESS_CONFIRMATION_MODE:-off}"
       ADDRESS_CONFIRMATION_TOKEN: "${ADDRESS_CONFIRMATION_TOKEN:-}"
-      ADDRESS_CONFIRMATION_DB: "${ADDRESS_CONFIRMATION_DB:-/app/cache/address-confirmations.sqlite}"
       ADDRESS_DEDUP_MODE: "${ADDRESS_DEDUP_MODE:-exact}"
       GEOCODE_API_KEY: "${GEOCODE_API_KEY:-}"
       GEOCODE_MAX_CONCURRENT: "${GEOCODE_MAX_CONCURRENT:-4}"
@@ -191,7 +200,6 @@ services:
       NOMINATIM_URL: http://nominatim:8080
     volumes:
       - ./data:/app/data:ro
-      - geocode-cache:/app/cache
     ports:
       - "127.0.0.1:${DEMO_PORT:-3000}:3000"
     depends_on:
@@ -207,7 +215,6 @@ services:
         condition: service_completed_successfully
 
 volumes:
+  # Holds the confirmations of the operators: not disposable.
   nominatim-db:
-  # Operator confirmations (address-confirmations.sqlite): not disposable.
-  geocode-cache:
   redis-cache:

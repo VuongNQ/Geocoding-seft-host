@@ -1,6 +1,6 @@
-import { DatabaseSync, type StatementSync } from 'node:sqlite';
 import { contextKey, key } from './geonames.ts';
 import { pointRelation, validPoint } from './wof-boundary.ts';
+import type { Database } from '../database/index.ts';
 import type {
   ObservedPlan,
   PointRelation,
@@ -21,7 +21,7 @@ interface PlaceRow {
   lon: number | null;
   coordinate_kind: string | null;
   geometry_source: string | null;
-  exactMatch: number;
+  exactMatch: boolean;
 }
 interface HierarchyPlace {
   id: number;
@@ -30,68 +30,70 @@ interface HierarchyPlace {
   placetype: string;
 }
 interface BoundaryRow {
+  id: number;
   name: string;
   placetype: string;
   lifecycle: string;
   geometry_source: string | null;
-  boundary_id: number | null;
+  has_boundary: boolean;
   geometry: string | null;
 }
 
 export const WOF_SOURCE = 'https://github.com/whosonfirst-data/whosonfirst-data-admin-vn';
 export const WOF_LICENSE = WOF_SOURCE + '/blob/master/LICENSE.md';
 
-export function createWofObserver(path: string, enabled = true) {
-  let db: DatabaseSync | null | undefined,
-    snapshot: WofStatus['snapshot'] | undefined,
-    lookup: StatementSync | undefined,
-    boundaryLookup: StatementSync | null | undefined;
+export async function createWofObserver(db: Database | null, enabled = true) {
+  let snapshot: WofStatus['snapshot'] | undefined;
   let boundaryRecords = 0;
-  if (enabled) {
+  if (enabled && db) {
     try {
-      db = new DatabaseSync(path, { readOnly: true });
-      snapshot = db.prepare('SELECT date, sha256, revision, records FROM snapshot').get() as
-        WofStatus['snapshot'] | undefined;
-      if (!snapshot || !snapshot.records) throw new Error('Empty snapshot');
-      lookup = db.prepare(`SELECT p.*, max(a.exact = ?) AS exactMatch
-        FROM alias a JOIN place p ON p.id = a.place_id WHERE a.folded = ? GROUP BY p.id`);
-    } catch {
-      db?.close();
-      db = null;
-      snapshot = null;
-    }
-    // Older indexes remain usable; boundaries are opt-in and separate from
-    // the name/hierarchy observer. Avoid loading geometry for bbox misses.
-    if (db) {
-      try {
-        boundaryRecords = db.prepare('SELECT count(*) AS n FROM boundary').get()!.n as number;
-        if (boundaryRecords > 0)
-          boundaryLookup = db.prepare(`SELECT p.name, p.placetype, p.lifecycle, p.geometry_source,
-          b.place_id AS boundary_id, CASE WHEN
-            ? BETWEEN b.min_lon - 0.0000000001 AND b.max_lon + 0.0000000001 AND
-            ? BETWEEN b.min_lat - 0.0000000001 AND b.max_lat + 0.0000000001
-            THEN b.geometry ELSE NULL END AS geometry
-          FROM place p LEFT JOIN boundary b ON b.place_id = p.id WHERE p.id = ?`);
-      } catch {
-        boundaryRecords = 0;
-        boundaryLookup = null;
+      const [found] = await db.query<NonNullable<WofStatus['snapshot']>>(
+        'SELECT date, sha256, revision, records FROM wof.snapshot',
+      );
+      // Boundaries are opt-in: without them the table is empty.
+      const [{ n }] = await db.query<{ n: number }>('SELECT count(*)::int AS n FROM wof.boundary');
+      if (found?.records) {
+        snapshot = found;
+        boundaryRecords = n;
       }
+    } catch {
+      /* reported as unavailable */
     }
   }
+  const lookup = (exact: string, folded: string) =>
+    db!.query<PlaceRow>(
+      `SELECT p.id::float8 AS id, p.name, p.placetype, p.lifecycle, p.hierarchies, p.lat, p.lon,
+        p.coordinate_kind, p.geometry_source, bool_or(a.exact = $1) AS "exactMatch"
+      FROM wof.alias a JOIN wof.place p ON p.id = a.place_id
+      WHERE a.folded = $2 GROUP BY p.id`,
+      [exact, folded],
+    );
+  // Leaves out the geometry when the point is outside its box.
+  const boundaryLookup = (lon: number, lat: number, ids: number[]) =>
+    db!.query<BoundaryRow>(
+      `SELECT p.id::float8 AS id, p.name, p.placetype, p.lifecycle, p.geometry_source,
+        b.place_id IS NOT NULL AS has_boundary,
+        CASE WHEN $1::float8 BETWEEN b.min_lon - 1e-10 AND b.max_lon + 1e-10
+          AND $2::float8 BETWEEN b.min_lat - 1e-10 AND b.max_lat + 1e-10
+          THEN b.geometry END AS geometry
+      FROM wof.place p LEFT JOIN wof.boundary b ON b.place_id = p.id
+      WHERE p.id = ANY($3::bigint[])`,
+      [lon, lat, ids],
+    );
   function status(): WofStatus {
     return {
       mode: enabled ? 'observe' : 'off',
-      status: !enabled ? 'disabled' : db ? 'ready' : 'unavailable',
+      status: !enabled ? 'disabled' : snapshot ? 'ready' : 'unavailable',
       snapshot: snapshot ?? null,
       source: WOF_SOURCE,
       license: WOF_LICENSE,
       boundaries: {
-        status: !enabled ? 'disabled' : boundaryLookup ? 'ready' : 'unavailable',
+        status: !enabled ? 'disabled' : boundaryRecords ? 'ready' : 'unavailable',
         records: boundaryRecords,
       },
     };
   }
-  function observe(plan: ObservedPlan): WofObservation {
+  async function observe(plan: ObservedPlan): Promise<WofObservation> {
     const base = { ...status(), candidates: [], total: 0 };
     if (base.status !== 'ready') return base;
     const empty: WofObservation = { ...base, status: 'no_match' };
@@ -105,7 +107,7 @@ export function createWofObserver(path: string, enabled = true) {
         )
           continue;
         const search = key(term);
-        const rows = lookup!.all(search.exact, search.folded) as unknown as PlaceRow[];
+        const rows = await lookup(search.exact, search.folded);
         if (!rows.length) continue;
         // Do not combine parents from incompatible WOF alternative hierarchies.
         // Compare original and mapped administrative chains separately.
@@ -174,11 +176,11 @@ export function createWofObserver(path: string, enabled = true) {
    * evidence, not proof of Vietnam's current official administrative area;
    * never promote a WOF centroid or containment result to a routing point.
    */
-  function checkPoint(
+  async function checkPoint(
     observation: WofObservation | null | undefined,
     lat: number,
     lon: number,
-  ): WofPointCheck {
+  ): Promise<WofPointCheck> {
     const observed = Array.isArray(observation?.candidates) ? observation.candidates : [];
     const base: Omit<WofPointCheck, 'status'> = {
       scope: 'contextual_wof_candidates',
@@ -187,7 +189,7 @@ export function createWofObserver(path: string, enabled = true) {
       routingEligible: false,
     };
     if (!enabled) return { ...base, status: 'disabled' };
-    if (!boundaryLookup)
+    if (!boundaryRecords)
       return { ...base, status: 'unavailable', reason: 'boundary_index_unavailable' };
     if (!validPoint(lat, lon))
       return { ...base, status: 'unavailable', reason: 'invalid_coordinate' };
@@ -211,17 +213,26 @@ export function createWofObserver(path: string, enabled = true) {
       return true;
     });
     if (!contextual.length) return { ...base, status: 'no_context' };
+    let rows: BoundaryRow[] = [];
+    try {
+      rows = await boundaryLookup(
+        lon,
+        lat,
+        contextual.map((c) => c.id),
+      );
+    } catch {
+      /* every relation stays unavailable */
+    }
     for (const candidate of contextual) {
       const { id } = candidate;
-      let row: BoundaryRow | undefined,
-        relation: PointRelation = 'unavailable';
+      const row = rows.find((r) => r.id === id);
+      let relation: PointRelation = 'unavailable';
       try {
-        row = boundaryLookup.get(lon, lat, id) as BoundaryRow | undefined;
-        if (row?.boundary_id != null)
+        if (row?.has_boundary)
           relation =
             row.geometry == null ? 'outside' : pointRelation(JSON.parse(row.geometry), lat, lon);
       } catch {
-        /* corrupt or unavailable geometry is not a negative match */
+        /* corrupt geometry is not a negative match */
       }
       base.candidates.push({
         id,
@@ -245,5 +256,5 @@ export function createWofObserver(path: string, enabled = true) {
             : 'outside';
     return { ...base, status };
   }
-  return { status, observe, checkPoint, close: () => db?.close() };
+  return { status, observe, checkPoint };
 }

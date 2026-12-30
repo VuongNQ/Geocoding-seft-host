@@ -7,11 +7,11 @@ RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
 # Only the modules that the scripts below import.
 COPY src/modules/address/ ./src/modules/address/
 COPY src/modules/auth/ ./src/modules/auth/
+COPY src/modules/database/ ./src/modules/database/
 COPY src/modules/geodata/ ./src/modules/geodata/
 COPY src/modules/shared/ ./src/modules/shared/
 COPY scripts/import-vn-polygon.mjs ./scripts/
-COPY scripts/init-data.mjs scripts/import-geonames.mjs scripts/import-whosonfirst.mjs scripts/import-admin.mjs scripts/batch.mjs ./scripts/
-# One-shot jobs must write the host bind mount. Set DATA_INIT_USER in Compose
-# when the host data directory has been pre-created for a non-root UID/GID.
+COPY scripts/geodata-db.mjs scripts/init-data.mjs scripts/import-geonames.mjs scripts/import-whosonfirst.mjs scripts/import-admin.mjs scripts/batch.mjs ./scripts/
+USER node
 ENV HOME=/tmp
 CMD ["node", "scripts/init-data.mjs", "--help"]

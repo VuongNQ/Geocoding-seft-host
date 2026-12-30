@@ -7,11 +7,11 @@ Bắt đầu bằng `docker compose ps -a` và `GET /api/health`.
 | Hiện tượng | Kiểm tra |
 |---|---|
 | HTTP 503 / ready false | `docker compose ps -a`, `docker compose logs --tail=100 nominatim nominatim-db`, API /status trong container |
-| GeoNames unavailable | Kiểm tra log geonames-init, `data/geonames.sqlite`, quyền đọc/mount; chạy job init/refresh rồi restart demo |
-| WOF unavailable | Kiểm tra log wof-init, `data/whosonfirst.sqlite`, quyền đọc/mount; chạy job init/refresh rồi restart demo |
+| GeoNames unavailable | Kiểm tra log geonames-init và demo, `nominatim-db` có healthy không; chạy job init/refresh rồi restart demo |
+| WOF unavailable | Kiểm tra log wof-init và demo, `nominatim-db` có healthy không; chạy job init/refresh rồi restart demo |
 | WOF boundary unavailable | Đặt `WOF_INCLUDE_BOUNDARIES=true`, chạy wof-init với `--force` và restart demo |
 | GIS Việt Nam unavailable | Xem `docker compose logs vn-polygon-init` và [hướng dẫn đồng bộ](data-sources.md#đối-chiếu-polygon-việt-nam) |
-| Init Exited (1) | Xem `docker compose logs geonames-init wof-init`; kiểm tra network, dung lượng, quyền bind mount. Sau khi sửa, chạy lại job rồi up demo. |
+| Init Exited (1) | Xem `docker compose logs geonames-init wof-init`; kiểm tra network, dung lượng, mật khẩu và quyền tạo database trên PostgreSQL. Sau khi sửa, chạy lại job rồi up demo. |
 | Search partial | Kiểm tra `searchStopReason`, `attempts[].error`, tải Nominatim và log; không sử dụng suggested khi tra chưa hoàn tất |
 | Port 3000 đã dùng | Đổi `DEMO_PORT` rồi chạy `docker compose up -d --no-deps demo` và cập nhật URL truy cập |
 | Thiếu RAM / ổ đĩa | Kiểm tra `docker stats --no-stream`, `docker system df`, disk host và tài nguyên Docker Desktop; không xóa volume Nominatim |
@@ -27,7 +27,7 @@ Bắt đầu bằng `docker compose ps -a` và `GET /api/health`.
 | `bash` không được nhận diện trong PowerShell | Dùng lệnh Compose theo [bảng chọn lệnh theo mode](operations.md#chọn-lệnh-khởi-động-theo-mode); hoặc mở Ubuntu WSL và chạy script trong checkout WSL |
 | `bad interpreter`, `$'\r'`, lỗi shell trên WSL | Lưu `scripts/start-stack.sh` với line ending LF, gọi `bash scripts/start-stack.sh`; không dùng CRLF cho script Linux |
 | Windows chặn `npm.ps1` | Dùng `npm.cmd ci`, `npm.cmd start`, `npm.cmd test`, `npm.cmd run ...` |
-| Bind mount bị từ chối / SQLite không ghi được | Kiểm tra Docker Desktop file sharing và quyền thư mục; Linux đặt `DATA_INIT_USER` theo UID:GID có quyền ghi; không chmod 777 |
+| Bind mount bị từ chối | Kiểm tra Docker Desktop file sharing và quyền đọc thư mục `data`; không chmod 777 |
 | `Exited (0)` ở các job init | Bình thường. Với GIS, kiểm tra thêm `vnPolygon.status` trong health |
 | API chưa ready, import lâu hoặc OOM | Theo dõi log Nominatim, dung lượng SSD và RAM VM Docker/WSL; giảm bộ nhớ Postgres theo [phần chuẩn bị](installation.md#chuẩn-bị-môi-trường) |
 | Cổng 3000 đã dùng | Đổi `DEMO_PORT` trong `.env`, chạy lại Compose up và đổi URL API/batch; Node host dùng `PORT` |

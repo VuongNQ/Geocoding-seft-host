@@ -12,13 +12,18 @@ import { geocode } from './geocode.ts';
 import { createProvider, NominatimError } from './provider.ts';
 import type { AddressParser } from '../address/index.ts';
 import type { BoundaryMode } from '../administrative/index.ts';
+import type { Database } from '../database/index.ts';
 import type { Config, Env } from '../shared/index.ts';
 import type { GeocodeResult, Provider } from './types.ts';
 
 type CachedResult = GeocodeResult & { cache: { status: 'hit' | 'miss' | 'disabled' } };
 
 // Connects the data sources, the cache and the queue to the geocoder. HTTP stays in src/api.ts.
-export function createGeocodeService(config: Config, env: Env = process.env) {
+export async function createGeocodeService(
+  config: Config,
+  db: Database | null,
+  env: Env = process.env,
+) {
   const localPoints = createLocalAddressPoints({
     mode: config.localPoints,
     path: env.LOCAL_ADDRESS_POINTS_FILE ?? 'data/address-points.jsonl',
@@ -35,14 +40,8 @@ export function createGeocodeService(config: Config, env: Env = process.env) {
     enhanced: config.vnNormalization === 'apply',
     rural: config.ruralSearch === 'apply',
   });
-  const observer = createObserver(
-    env.GEONAMES_DB ?? 'data/geonames.sqlite',
-    config.geonames !== 'off',
-  );
-  const wofObserver = createWofObserver(
-    env.WOF_DB ?? 'data/whosonfirst.sqlite',
-    config.wof !== 'off',
-  );
+  const observer = await createObserver(db, config.geonames !== 'off');
+  const wofObserver = await createWofObserver(db, config.wof !== 'off');
   const provider = createProvider({ mode: config.provider, baseUrl: env.NOMINATIM_URL });
   // The boundary check never does more than the resolver it supports.
   function boundaryMode(): BoundaryMode {
@@ -54,16 +53,16 @@ export function createGeocodeService(config: Config, env: Env = process.env) {
     mode: boundaryMode(),
     path: env.ADMIN_BOUNDARY_FILE,
   });
-  const adminResolver = createAdminResolver({
+  const adminResolver = await createAdminResolver({
     mode: config.admin,
-    path: env.ADMIN_DB,
+    db,
     boundary,
     enhanced: config.vnNormalization === 'apply',
   });
   // The expected ward comes from the resolver, so an observed one cannot change a result.
-  const vnPolygon = createVnPolygon({
+  const vnPolygon = await createVnPolygon({
     mode: config.vnPolygon === 'apply' && config.admin !== 'apply' ? 'observe' : config.vnPolygon,
-    path: env.VN_POLYGON_DB,
+    db,
   });
   const sourceName = config.provider === 'fixture' ? 'fixture' : 'nominatim';
   const namespace =
@@ -141,6 +140,7 @@ export function createGeocodeService(config: Config, env: Env = process.env) {
     }
     if (provider.mode === 'off') throw new NominatimError('geocoder_disabled');
     metrics.executions++;
+    const failures = db?.failures();
     const result = await geocode(address, cached, observer, measuredParser, wofObserver, {
       reverseMode: config.reverse,
       wofPointMode: config.wofPoint,
@@ -156,7 +156,9 @@ export function createGeocodeService(config: Config, env: Env = process.env) {
       confidenceMinMargin: config.confidenceMinMargin,
       signal,
     });
-    if (cacheable(result)) void cache.put('response', key, result, result.status !== 'candidate');
+    // A failed lookup can also have changed the search itself.
+    if (cacheable(result) && db?.failures() === failures)
+      void cache.put('response', key, result, result.status !== 'candidate');
     return { ...result, cache: { status: config.cache === 'off' ? 'disabled' : 'miss' } };
   }
 

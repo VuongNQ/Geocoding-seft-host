@@ -51,15 +51,15 @@ export function readConfig(env: Env = process.env) {
     //   nominatim  tìm trên dữ liệu OSM thật, cần NOMINATIM_URL
     //   off        không gọi Nominatim: chỉ trả các response đã có trong cache, còn lại báo lỗi
     provider: mode(env, 'GEOCODER_MODE', ['fixture', 'nominatim', 'off'], 'fixture'),
-    // Đối chiếu địa danh với GeoNames (GEONAMES_DB).
+    // Đối chiếu địa danh với GeoNames (schema geonames).
     //   off      không đối chiếu
     //   observe  thêm kết quả đối chiếu vào response, không làm đổi gợi ý
     geonames: mode(env, 'GEONAMES_MODE', ['off', 'observe'], 'observe'),
-    // Đối chiếu địa danh với Who's On First (WOF_DB).
+    // Đối chiếu địa danh với Who's On First (schema wof).
     //   off      không đối chiếu, WOF_POINT_CHECK_MODE cũng mất tác dụng
     //   observe  thêm kết quả đối chiếu vào response, không làm đổi gợi ý
     wof: mode(env, 'WOF_MODE', ['off', 'observe'], 'observe'),
-    // Đối chiếu tọa độ ứng viên với ranh giới phường/xã Việt Nam (VN_POLYGON_DB).
+    // Đối chiếu tọa độ ứng viên với ranh giới phường/xã Việt Nam (schema vn_polygon).
     //   off      không đối chiếu
     //   observe  thêm kết quả đối chiếu vào response, không làm đổi gợi ý
     //   apply    như observe, thêm: gợi ý nằm ngoài phường/xã dự kiến bị chuyển sang diện cần duyệt,
@@ -86,12 +86,12 @@ export function readConfig(env: Env = process.env) {
     // --- Đơn vị hành chính ---
     // Chuyển phường/xã, quận/huyện, tỉnh cũ sang đơn vị hiện hành.
     //   off      không chuyển đổi, tìm bằng địa danh gốc
-    //   legacy   tạo câu truy vấn bằng bảng ghi sẵn trong admin-mapping.ts, không cần ADMIN_DB. Bảng
+    //   legacy   tạo câu truy vấn bằng bảng ghi sẵn trong admin-mapping.ts, không cần database. Bảng
     //            chỉ có một số địa danh, và không hỗ trợ chuyển mới sang cũ hay chuyển theo ngày.
     //            "legacy" là cách chuyển đổi đời đầu, không phải địa chỉ cũ
-    //   observe  câu truy vấn giống legacy, response có thêm kết quả tra danh mục (ADMIN_DB)
-    //   apply    tạo câu truy vấn bằng danh mục (ADMIN_DB), không dùng bảng ghi sẵn. Nếu không đọc
-    //            được ADMIN_DB thì không chuyển đổi, cũng không quay về legacy
+    //   observe  câu truy vấn giống legacy, response có thêm kết quả tra danh mục (schema admin)
+    //   apply    tạo câu truy vấn bằng danh mục (schema admin), không dùng bảng ghi sẵn. Nếu không đọc
+    //            được danh mục thì không chuyển đổi, cũng không quay về legacy
     admin: mode(env, 'ADMIN_RESOLVER_MODE', ['off', 'legacy', 'observe', 'apply'], 'legacy'),
     // Khi /api/address/convert ra nhiều phường/xã khả dĩ, so điểm tọa độ đã xác minh do bên gọi gửi
     // lên với ranh giới trong ADMIN_BOUNDARY_FILE. Không vượt quá ADMIN_RESOLVER_MODE: resolver là

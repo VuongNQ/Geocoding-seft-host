@@ -25,7 +25,10 @@ function withProvinceLabel(label: string | undefined, province: string): string 
 }
 
 // Returns the row itself when it names its province, or when the province is not certain.
-export function withProvince(row: NominatimRow, polygon?: PolygonObserver): NominatimRow {
+export async function withProvince(
+  row: NominatimRow,
+  polygon?: PolygonObserver,
+): Promise<NominatimRow> {
   const address = row?.address;
   if (address?.country_code !== 'vn' || address.state || address.province) return row;
   // The code is on the province, so the row is linked to it: only the field can be wrong.
@@ -33,7 +36,7 @@ export function withProvince(row: NominatimRow, polygon?: PolygonObserver): Nomi
     const state = misplacedProvince(address);
     return state ? { ...row, address: { ...address, state } } : row;
   }
-  const state = polygon?.provinceAt?.(Number(row.lat), Number(row.lon));
+  const state = await polygon?.provinceAt?.(Number(row.lat), Number(row.lon));
   if (!state) return row;
   return {
     ...row,

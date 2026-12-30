@@ -3,6 +3,7 @@ import type { AddressInfo } from 'node:net';
 import { createHandlers } from './handlers.ts';
 import { createApiKey } from './modules/auth/index.ts';
 import { createAddressConfirmations } from './modules/confirmations/index.ts';
+import { openDatabase } from './modules/database/index.ts';
 import { createGeocodeService } from './modules/geocoding/index.ts';
 import {
   createJsonRoute,
@@ -16,13 +17,26 @@ import { readConfig } from './modules/shared/index.ts';
 
 const config = readConfig();
 const apiKey = createApiKey(process.env.GEOCODE_API_KEY);
-const confirmations = createAddressConfirmations({
+const needsDatabase =
+  config.geonames !== 'off' ||
+  config.wof !== 'off' ||
+  config.vnPolygon !== 'off' ||
+  config.addressConfirmation !== 'off' ||
+  ['observe', 'apply'].includes(config.admin);
+// The sources are only opened here, so a database that is still starting is worth a wait.
+const db = needsDatabase
+  ? await openDatabase(process.env, { waitMs: 30_000, queryTimeoutMs: 3000 }).catch((error) => {
+      console.error('Database unavailable, restart once it is ready:', error.message);
+      return null;
+    })
+  : null;
+const confirmations = await createAddressConfirmations({
   mode: config.addressConfirmation,
   providerMode: config.provider,
   token: process.env.ADDRESS_CONFIRMATION_TOKEN,
-  path: process.env.ADDRESS_CONFIRMATION_DB ?? 'data/cache/address-confirmations.sqlite',
+  db,
 });
-const service = createGeocodeService(config);
+const service = await createGeocodeService(config, db);
 const handlers = createHandlers({ config, service, apiKey, confirmations });
 
 // API key, JSON content type, free slot, body, then the handler.

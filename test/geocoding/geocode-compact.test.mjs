@@ -2,12 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { DatabaseSync } from 'node:sqlite';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { compactGeocodeResponse } from '../../src/modules/geocoding/geocode-compact.ts';
 import { fakeRedis } from '../helpers/fake-redis.mjs';
+import { publishCatalog, startGeodata } from '../helpers/geodata.mjs';
 
 const raw = '  12/3 Đường Mẫu, Tổ 2, P.1, Q. Mẫu, HCM  ';
 const normalizedAddress = '12/3 Đường Mẫu, Tổ 2, phường 1, quận Mẫu, HCM';
@@ -204,34 +201,20 @@ test(
   'HTTP compact endpoint shares the full endpoint cache and returns the original request string',
   { timeout: 10000 },
   async (t) => {
-    const dir = await mkdtemp(join(tmpdir(), 'drs-compact-'));
-    // Populate a synthetic complete catalog (same shape/count checks as UAT).
-    const adminPath = join(dir, 'admin.sqlite');
-    const db = new DatabaseSync(adminPath);
-    db.exec(
-      "CREATE TABLE snapshot(date,sha256); INSERT INTO snapshot VALUES ('2026-09-20','fixture'); CREATE TABLE ward(code,name,province_code,province,resolution); CREATE TABLE mapping(old_code,old_ward,old_district,old_province,new_code,scope,old_alias); BEGIN",
+    // A synthetic catalog with the size that the resolver requires.
+    const { db, env } = await startGeodata(t);
+    await publishCatalog(
+      db,
+      [
+        ['00001', 'Xã Hoài Ân', '52', 'Gia Lai'],
+        ['00002', 'Xã Mẫu B', '52', 'Gia Lai'],
+      ],
+      [
+        ['10001', 'Xã Ân Tường Đông', 'Huyện Hoài Ân', 'Bình Định', '00001', 'toàn bộ'],
+        ['10002', 'Xã Mẫu', 'Huyện Mẫu', 'Bình Định', '00001', 'một phần'],
+        ['10002', 'Xã Mẫu', 'Huyện Mẫu', 'Bình Định', '00002', 'một phần'],
+      ],
     );
-    const ward = db.prepare('INSERT INTO ward VALUES (?,?,?,?,?)');
-    const relation = db.prepare('INSERT INTO mapping VALUES (?,?,?,?,?,?,?)');
-    ward.run('00001', 'Xã Hoài Ân', '52', 'Gia Lai', 'fixture');
-    ward.run('00002', 'Xã Mẫu B', '52', 'Gia Lai', 'fixture');
-    for (let i = 3; i <= 3321; i++)
-      ward.run(String(i).padStart(5, '0'), 'Xã giả ' + i, '01', 'Tỉnh giả', 'fixture');
-    relation.run(
-      '10001',
-      'Xã Ân Tường Đông',
-      'Huyện Hoài Ân',
-      'Bình Định',
-      '00001',
-      'toàn bộ',
-      null,
-    );
-    relation.run('10002', 'Xã Mẫu', 'Huyện Mẫu', 'Bình Định', '00001', 'một phần', null);
-    relation.run('10002', 'Xã Mẫu', 'Huyện Mẫu', 'Bình Định', '00002', 'một phần', null);
-    for (let i = 3; i < 10618; i++)
-      relation.run('19999', 'Xã giả', 'Huyện giả', 'Tỉnh giả', '00003', 'toàn bộ', null);
-    db.exec('COMMIT');
-    db.close();
     const redis = await fakeRedis(t);
     const child = spawn(process.execPath, ['src/api.ts'], {
       cwd: new URL('../../', import.meta.url),
@@ -244,7 +227,7 @@ test(
         WOF_MODE: 'off',
         REVERSE_VALIDATION_MODE: 'off',
         ADMIN_RESOLVER_MODE: 'apply',
-        ADMIN_DB: adminPath,
+        ...env,
         CONFIDENCE_SCORING_MODE: 'apply',
         CONFIDENCE_MIN_SCORE: '80',
         CONFIDENCE_MIN_MARGIN: '10',
@@ -266,7 +249,6 @@ test(
         child.kill();
         await exited;
       }
-      await rm(dir, { recursive: true, force: true });
     });
     let stderr = '';
     child.stderr.setEncoding('utf8').on('data', (chunk) => {

@@ -1,12 +1,14 @@
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, rm, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildWof, readPlace } from '../../scripts/import-whosonfirst.mjs';
+import { publish } from '../../scripts/geodata-db.mjs';
 import { createWofObserver } from '../../src/modules/geodata/whosonfirst.ts';
 import { geocode, queryPlan } from '../../src/modules/geocoding/geocode.ts';
 import { createProvider } from '../../src/modules/geocoding/provider.ts';
+import { startGeodata, unreachable } from '../helpers/geodata.mjs';
 
 const feature = (id, name, placetype, extra = {}) => ({
   type: 'Feature',
@@ -20,6 +22,10 @@ const feature = (id, name, placetype, extra = {}) => ({
     ...extra,
   },
 });
+
+const { db } = await startGeodata({ after });
+const publishWof = (dir, revision) =>
+  publish(db, 'wof', (sql, schema) => buildWof(sql, schema, dir, revision));
 
 async function fixture(t) {
   const dir = await mkdtemp(join(tmpdir(), 'drs-wof-'));
@@ -52,11 +58,8 @@ async function fixture(t) {
   for (const f of records)
     await writeFile(join(data, f.properties['wof:id'] + '.geojson'), JSON.stringify(f));
   await writeFile(join(data, '4-alt-foo.geojson'), 'not primary');
-  const path = join(dir, 'index.sqlite');
-  const snapshot = await buildWof(dir, path, 'test-commit');
-  const observer = createWofObserver(path);
-  t.after(() => observer.close());
-  return { dir, data, path, observer, snapshot };
+  const snapshot = await publishWof(dir, 'test-commit');
+  return { dir, data, observer: await createWofObserver(db), snapshot };
 }
 
 test('reads Vietnamese aliases, historical labels, geometry and validates coordinate pairs', () => {
@@ -82,7 +85,7 @@ test('imports local WOF, prioritizes matching parent, marks historical, ignores 
   const { observer, snapshot } = await fixture(t);
   assert.equal(snapshot.records, 7);
   assert.equal(observer.status().status, 'ready');
-  const r = observer.observe(queryPlan('53/5A Đường Nhiêu Tứ, Phú Nhuận, Hồ Chí Minh'));
+  const r = await observer.observe(queryPlan('53/5A Đường Nhiêu Tứ, Phú Nhuận, Hồ Chí Minh'));
   assert.equal(r.status, 'ambiguous');
   assert.equal(r.term, 'Phú Nhuận');
   assert.equal(r.parentFallback, true);
@@ -96,23 +99,28 @@ test('imports local WOF, prioritizes matching parent, marks historical, ignores 
 
 test('does not combine distinct alternative hierarchies; handles no match and missing db', async (t) => {
   const { observer } = await fixture(t);
-  const r = observer.observe(queryPlan('Địa danh, Hồ Chí Minh, Tỉnh khác'));
+  const r = await observer.observe(queryPlan('Địa danh, Hồ Chí Minh, Tỉnh khác'));
   assert.equal(r.candidates[0].matchedParents.length, 1);
   assert.equal(r.candidates[0].hierarchies.length, 2);
-  assert.equal(observer.observe(queryPlan('Không tồn tại')).status, 'no_match');
-  assert.equal(
-    createWofObserver('/missing/wof.sqlite').observe(queryPlan('A')).status,
-    'unavailable',
-  );
-  assert.equal(createWofObserver('', false).observe(queryPlan('A')).status, 'disabled');
+  assert.equal((await observer.observe(queryPlan('Không tồn tại'))).status, 'no_match');
+  const status = async (observer) => (await (await observer).observe(queryPlan('A'))).status;
+  assert.equal(await status(createWofObserver(null)), 'unavailable');
+  assert.equal(await status(createWofObserver(unreachable(t))), 'unavailable');
+  assert.equal(await status(createWofObserver(db, false)), 'disabled');
 });
 
 test('failed import does not replace previously published index', async (t) => {
-  const { dir, data, path } = await fixture(t);
-  const before = await readFile(path);
+  const { dir, data } = await fixture(t);
+  const contents = () =>
+    Promise.all(
+      ['snapshot', 'place', 'alias'].map((table) =>
+        db.query(`SELECT * FROM wof.${table} ORDER BY 1, 2`),
+      ),
+    );
+  const before = await contents();
   await writeFile(join(data, '10.geojson'), 'invalid JSON');
-  await assert.rejects(buildWof(dir, path));
-  assert.deepEqual(await readFile(path), before);
+  await assert.rejects(publishWof(dir), SyntaxError);
+  assert.deepEqual(await contents(), before);
 });
 
 test('WOF observation is independent of Nominatim candidates, including unavailable and off', async (t) => {
@@ -122,8 +130,8 @@ test('WOF observation is independent of Nominatim candidates, including unavaila
   const baseline = await geocode(address, provider);
   for (const [obs, expectedStatus] of [
     [observer, 'no_match'],
-    [createWofObserver('/missing'), 'unavailable'],
-    [createWofObserver('', false), 'disabled'],
+    [await createWofObserver(null), 'unavailable'],
+    [await createWofObserver(db, false), 'disabled'],
   ]) {
     const { whosonfirst, ...result } = await geocode(address, provider, undefined, undefined, obs);
     assert.equal(whosonfirst.status, expectedStatus);
@@ -138,9 +146,9 @@ test('WOF ignores street details with place-like names but keeps locality eviden
   const { observer } = await fixture(t);
   const plan = queryPlan('Tân Phú, Hồ Chí Minh');
   const parsed = { detailIndexes: [0] };
-  assert.equal(observer.observe({ ...plan, parsed }).term, 'Hồ Chí Minh');
+  assert.equal((await observer.observe({ ...plan, parsed })).term, 'Hồ Chí Minh');
   assert.equal(
-    observer.observe({ ...plan, parsed: { ...parsed, localities: [{ index: 0 }] } }).term,
+    (await observer.observe({ ...plan, parsed: { ...parsed, localities: [{ index: 0 }] } })).term,
     'Tân Phú',
   );
 });

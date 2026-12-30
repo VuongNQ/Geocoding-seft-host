@@ -1,8 +1,6 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
-import { DatabaseSync, type StatementSync } from 'node:sqlite';
-import { mkdirSync, chmodSync } from 'node:fs';
-import { dirname } from 'node:path';
 import { inputKey } from '../address/index.ts';
+import type { Database } from '../database/index.ts';
 import type { Candidate } from '../geocoding/index.ts';
 import type { Config } from '../shared/index.ts';
 
@@ -40,48 +38,44 @@ const validCandidate = (c: Partial<Candidate> | null | undefined): boolean =>
     typeof c.matchLevel === 'string' &&
     typeof c.precision === 'string',
   );
+
+// Unlike the schemas of the imported sources, this one cannot be rebuilt: never drop it.
+function createTable(db: Database): Promise<unknown> {
+  return db.transaction(async (sql) => {
+    // Two servers that start together would both try to create it.
+    await sql.query("SELECT pg_advisory_xact_lock(hashtext('geodata.confirmations'))");
+    await sql.query('CREATE SCHEMA IF NOT EXISTS confirmations');
+    await sql.query(`CREATE TABLE IF NOT EXISTS confirmations.address(
+      address_key text PRIMARY KEY, record jsonb NOT NULL)`);
+  });
+}
+
 const receiptLifetimeMs = 20 * 60 * 1000;
 
 // Selection is operator feedback, not proof of rooftop accuracy. Persist the
 // full input-address digest, never propagate a choice to a similar address.
-export function createAddressConfirmations({
+export async function createAddressConfirmations({
   mode = 'off',
   providerMode = 'fixture',
   token = '',
-  path,
+  db = null,
   now = Date.now,
 }: {
   mode?: Config['addressConfirmation'];
   providerMode?: Config['provider'];
   token?: string;
-  path?: string;
+  db?: Database | null;
   now?: () => number;
 } = {}) {
-  let db: DatabaseSync | null | undefined,
-    select: StatementSync | undefined,
-    upsert: StatementSync | undefined;
   let state: State = 'disabled';
   if (mode === 'apply' && ['nominatim', 'off'].includes(providerMode)) {
     if (typeof token !== 'string' || token.length < 24) state = 'missing_token';
-    else {
-      try {
-        mkdirSync(dirname(path!), { recursive: true, mode: 0o700 });
-        db = new DatabaseSync(path!);
-        if (path !== ':memory:') chmodSync(path!, 0o600);
-        db.exec(
-          'PRAGMA busy_timeout=2500; CREATE TABLE IF NOT EXISTS confirmation (address_key TEXT PRIMARY KEY, record TEXT NOT NULL)',
-        );
-        select = db.prepare('SELECT record FROM confirmation WHERE address_key=?');
-        upsert = db.prepare(
-          'INSERT INTO confirmation(address_key,record) VALUES (?,?) ON CONFLICT(address_key) DO UPDATE SET record=excluded.record',
-        );
-        state = 'ready';
-      } catch {
-        db?.close();
-        db = null;
-        state = 'unavailable';
-      }
-    }
+    else if (!db) state = 'unavailable';
+    else
+      state = await createTable(db).then(
+        () => 'ready' as const,
+        () => 'unavailable' as const,
+      );
   } else if (mode === 'apply' && providerMode === 'fixture') state = 'synthetic_disabled';
 
   const mac = (payload: string): string =>
@@ -124,12 +118,17 @@ export function createAddressConfirmations({
       return null;
     }
   }
-  function lookup(address: string): Lookup {
+  async function lookup(address: string): Promise<Lookup> {
     if (state !== 'ready') return { status: state };
-    const row = select!.get(addressKey(address));
-    return row
-      ? { status: 'found', confirmedAddress: JSON.parse(row.record as string) }
-      : { status: 'no_match' };
+    try {
+      const [row] = await db!.query<{ record: ConfirmedAddress }>(
+        'SELECT record FROM confirmations.address WHERE address_key = $1',
+        [addressKey(address)],
+      );
+      return row ? { status: 'found', confirmedAddress: row.record } : { status: 'no_match' };
+    } catch {
+      return { status: 'unavailable' };
+    }
   }
   return {
     status: () => ({ mode, status: state, receiptLifetimeSeconds: receiptLifetimeMs / 1000 }),
@@ -142,10 +141,13 @@ export function createAddressConfirmations({
       return receipt(address, candidate);
     },
     lookup,
-    confirm(
+    async confirm(
       address: string,
       value: unknown,
-    ): { status: 'invalid_receipt' } | { status: 'saved'; confirmedAddress: ConfirmedAddress } {
+    ): Promise<
+      | { status: 'invalid_receipt' | 'unavailable' }
+      | { status: 'saved'; confirmedAddress: ConfirmedAddress }
+    > {
       const candidate = verify(address, value);
       if (!candidate) return { status: 'invalid_receipt' };
       const record: ConfirmedAddress = {
@@ -155,11 +157,16 @@ export function createAddressConfirmations({
         reviewOnly: true,
         routingEligible: false,
       };
-      upsert!.run(addressKey(address), JSON.stringify(record));
+      try {
+        await db!.query(
+          `INSERT INTO confirmations.address(address_key, record) VALUES ($1, $2)
+          ON CONFLICT (address_key) DO UPDATE SET record = excluded.record`,
+          [addressKey(address), JSON.stringify(record)],
+        );
+      } catch {
+        return { status: 'unavailable' };
+      }
       return { status: 'saved', confirmedAddress: record };
-    },
-    close() {
-      db?.close();
     },
   };
 }

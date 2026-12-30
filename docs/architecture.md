@@ -121,10 +121,11 @@ Các con số là mặc định. Giới hạn 36 gồm `GEOCODE_MAX_CONCURRENT` 
 | `src/handlers.ts` | Việc của từng route: kiểm tra dữ liệu, gọi module, tạo response |
 | `src/modules/address/` | Phân tích và chuẩn hóa địa chỉ Việt Nam, khóa địa chỉ |
 | `src/modules/administrative/` | Chuyển đổi địa giới cũ và mới |
+| `src/modules/database/` | Kết nối PostgreSQL tới database `geodata` |
 | `src/modules/geodata/` | Đọc GeoNames, WOF, GIS Việt Nam, điểm địa chỉ cục bộ, hình học ranh giới |
 | `src/modules/geocoding/` | Lập truy vấn, gọi Nominatim, kiểm tra và chấm điểm ứng viên, dạng kết quả rút gọn |
 | `src/modules/cache/` | Cache Redis, gộp yêu cầu trùng và hàng đợi |
-| `src/modules/confirmations/` | Lưu lựa chọn của người vận hành |
+| `src/modules/confirmations/` | Lưu lựa chọn của người vận hành vào database `geodata` |
 | `src/modules/auth/` | API key |
 | `src/modules/http/` | Các bước chung của route JSON, gửi response và lỗi, header bảo mật, file của trang web |
 | `src/modules/shared/` | Cấu hình và hàm dùng chung |

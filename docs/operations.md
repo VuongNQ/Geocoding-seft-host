@@ -9,7 +9,9 @@ Sửa `.env` bằng editor trước, sau đó chọn đúng dòng. Các lệnh C
 | `GEOCODER_MODE` | Khởi động / cập nhật | Dừng Nominatim khi không dùng |
 |---|---|---|
 | `nominatim` | `docker compose up -d --build --remove-orphans demo nominatim` | |
-| `off` hoặc `fixture` | `docker compose up -d --build demo` | `docker compose stop nominatim nominatim-db` |
+| `off` hoặc `fixture` | `docker compose up -d --build demo nominatim-db` | `docker compose stop nominatim` |
+
+`nominatim-db` vẫn chạy ở mọi mode vì chứa database `geodata`. Khi dùng [server riêng](#dùng-server-postgresql-khác), bỏ `nominatim-db` khỏi lệnh.
 
 `off` chỉ tắt geocoder. Có thể đặt các mode nguồn dữ liệu thành off độc lập khi chỉ cần chuyển đổi hành chính.
 
@@ -24,7 +26,7 @@ Biến đã export trong shell có thể ghi đè `.env` của Compose. Nếu s�
 | WOF (chỉ tên) | `docker compose run --rm --no-deps -e WOF_INCLUDE_BOUNDARIES=false wof-init --force` |
 | GIS Việt Nam | `docker compose run --rm --build --no-deps vn-polygon-init --force` rồi `docker compose restart demo` |
 | Liên kết địa giới | `docker compose run --rm --build --no-deps admin-init --force`; restart demo. Snapshot được cố định theo revision, nâng revision bằng PR. |
-| OSM/Nominatim | Snapshot hoặc replication; không thay SQLite để cập nhật OSM |
+| OSM/Nominatim | Snapshot hoặc replication; không liên quan database `geodata` |
 | Tên đường, hẻm tự bổ sung | `npm run sync:roads -- <file.csv> --apply`, xem [hướng dẫn](#bổ-sung-tên-đường-hẻm-vào-nominatim) |
 
 Refresh thủ công bằng `--force` yêu cầu tải/import lại ngay cả khi đã có index hợp lệ hoặc mode off. Nếu cần build image init mới trước refresh, thêm `--build` vào `docker compose run`. Chỉ bật WOF name-only khi thực sự muốn bỏ boundary; giữ .env nhất quán với cấu hình đó, nếu không lần up tiếp theo sẽ lại tự nâng cấp boundary.
@@ -37,7 +39,7 @@ docker compose run --rm --no-deps wof-init --force
 docker compose restart demo
 ```
 
-Một job thất bại không ghi đè DB cũ. Không thực hiện cùng lúc nhiều job/script ghi cùng một DB. Init chỉ kiểm tra reuse, không tự lên lịch làm mới snapshot; cập nhật là thao tác vận hành riêng. Không cần build lại demo nếu chỉ đổi dữ liệu SQLite. Giữ snapshot/checksum nếu cần tái hiện benchmark.
+Một job thất bại không làm đổi dữ liệu cũ. Init chỉ kiểm tra reuse, không tự lên lịch làm mới snapshot; cập nhật là thao tác vận hành riêng. Không cần build lại demo nếu chỉ đổi dữ liệu. Giữ snapshot/checksum nếu cần tái hiện benchmark.
 
 Dùng dữ liệu đã tải sẵn (file/checkout phải nằm trong ./data để container truy cập được):
 
@@ -47,7 +49,7 @@ docker compose run --rm --no-deps wof-init --force --source /app/data/wof-vn
 docker compose restart demo
 ```
 
-Thư mục `./data/wof-vn` phải chứa thư mục con `data/` của bộ export WOF. Các lệnh `npm run sync:geonames` và `npm run sync:wof` vẫn được hỗ trợ cho dev/benchmark chạy trên host, không bắt buộc khi triển khai Docker. Không chạy host import đồng thời với job Docker cho cùng nguồn.
+Thư mục `./data/wof-vn` phải chứa thư mục con `data/` của bộ export WOF. Các lệnh `npm run sync:geonames` và `npm run sync:wof` vẫn được hỗ trợ cho dev/benchmark chạy trên host, không bắt buộc khi triển khai Docker.
 
 Với OSM, `UPDATE_MODE=none` giữ snapshot PoC; đổi `PBF_URL` không đồng nghĩa tự import lại DB đã tồn tại. Để thử một PBF mới độc lập, dùng Compose project/port khác và volume mới, không xóa DB đang chạy. Sau khi nghiệm thu, có thể đánh giá replication bằng `UPDATE_MODE=continuous` và áp dụng có kiểm soát với backup, kiểm tra `dataUpdated` qua API health. Để benchmark có thể lặp lại, lưu snapshot PBF, checksum, image digest đã kiểm chứng và giữ `UPDATE_MODE=none`.
 
@@ -89,6 +91,8 @@ ma,ten,ten_khac,osm_way_id,toa_do,nguon,xoa,ghi_chu
 
 ## Database của Nominatim
 
+Server PostgreSQL có hai database: `nominatim` do Nominatim quản lý, và `geodata` (đổi tên bằng `GEODATA_DB_NAME`) chứa GeoNames, WOF, GIS, catalog hành chính (mỗi nguồn một schema) và lựa chọn xác nhận của người vận hành (schema `confirmations`). Tách riêng để import lại OSM không ảnh hưởng `geodata`; job init và `demo` tự tạo `geodata` nếu chưa có.
+
 Nominatim không còn chạy PostgreSQL bên trong container của nó. Mặc định nó kết nối tới service `nominatim-db` (PostgreSQL 16 + PostGIS, volume `nominatim-db`), không publish port ra host. `scripts/nominatim-start.sh` thay entrypoint của image: chờ database, import nếu chưa có database `nominatim`, rồi chạy API.
 
 ### Chuyển dữ liệu từ bản cũ
@@ -113,6 +117,8 @@ NOMINATIM_PASSWORD=
 ```
 
 - Server cần PostGIS (gồm `postgis_raster`) và `hstore`. User cần quyền tạo database, role và các extension này: import tự tạo database `nominatim` và role chỉ đọc `www-data`. Tên database cố định là `nominatim`; không tạo sẵn database rỗng cùng tên.
+- `geodata` dùng cùng server và user, không cần extension. User không có quyền tạo database thì tạo sẵn: `CREATE DATABASE geodata OWNER <user>`.
+- `demo` và job init không thử TLS khi `NOMINATIM_DB_SSLMODE=prefer`, khác với libpq. Server ngoài nên đặt `require` trở lên.
 - Chạy bằng `bash scripts/start-stack.sh`: script không khởi động `nominatim-db`. Trên PowerShell chạy `docker compose up -d --no-deps nominatim` rồi `docker compose up -d --build demo`; `up nominatim` không có `--no-deps` sẽ khởi động thêm `nominatim-db` không dùng đến.
 - Đặt server gần container Nominatim: mỗi lượt tìm chạy nhiều truy vấn, nên độ trễ mạng cộng dồn.
 - `POSTGRES_*` chỉ áp dụng cho `nominatim-db`; server riêng tự cấu hình bộ nhớ.
@@ -133,8 +139,9 @@ docker compose up -d demo nominatim
 | Dữ liệu | Nơi lưu | Cách giữ lại |
 |---|---|---|
 | OSM/PostgreSQL | named volume `nominatim-db` của Compose project, hoặc server ở `NOMINATIM_DB_HOST` | Backup DB/volume nhất quán khi `nominatim-db` đã dừng, hoặc dùng quy trình backup PostgreSQL phù hợp; không copy file DB đang ghi |
-| GeoNames / WOF / catalog / GIS / điểm nội bộ | `./data` trên host | Dừng các job import và demo trước khi sao chép cả thư mục; giữ metadata nguồn/snapshot |
-| Lựa chọn xác nhận đã lưu | named volume `geocode-cache` | Dừng demo trước khi backup volume; đây là dữ liệu cần giữ, không phải cache dù tên volume là vậy |
+| GeoNames / WOF / catalog / GIS | Database `geodata` trên cùng server | Backup cùng server PostgreSQL; mất riêng các schema này thì chạy lại job init |
+| Điểm nội bộ, ranh giới tự cung cấp, nguồn tải sẵn | `./data` trên host | Sao chép thư mục |
+| Lựa chọn xác nhận đã lưu | Database `geodata`, schema `confirmations` | Bắt buộc backup cùng server PostgreSQL: không tạo lại được. Không `DROP DATABASE geodata` để import lại nguồn |
 | Cache geocode | named volume `redis-cache` | Không cần backup, tự tạo lại khi có request |
 | Cấu hình | `.env`, revision Git, image/version nguồn | Lưu ở nơi riêng có kiểm soát truy cập; không commit secret |
 

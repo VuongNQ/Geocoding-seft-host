@@ -236,8 +236,10 @@ export async function geocode(
   const reviewOnly =
     Boolean(parsed.reviewReason) ||
     (adminMode === 'apply' && conversion?.reason === 'historical_ward_type_mismatch');
-  const geonames = observer?.observe(plan);
-  const whosonfirst = wofObserver?.observe(plan);
+  const [geonames, whosonfirst] = await Promise.all([
+    observer?.observe(plan),
+    wofObserver?.observe(plan),
+  ]);
   const candidates = new Map<string, Candidate>();
   const attempts: SearchAttempt[] = [];
   const skipped: GeocodeResult['searchMetrics']['skippedVariants'] = [];
@@ -309,7 +311,7 @@ export async function geocode(
     attempts.push({ ...variant, resultCount: rows.length, results: rows });
     const validRows: NominatimRow[] = [];
     for (const rawRow of rows) {
-      const row = withProvince(rawRow, options.vnPolygon);
+      const row = await withProvince(rawRow, options.vnPolygon);
       const candidate = candidateFrom(
         row,
         variant.kind,
@@ -373,10 +375,12 @@ export async function geocode(
     typeof wofObserver!.checkPoint === 'function' &&
     provider.mode !== 'fixture'
   ) {
-    whosonfirst.pointChecks = ranked.slice(0, 3).map((c) => ({
-      candidateRef: { osmType: c.osmType, osmId: c.osmId, lat: c.lat, lon: c.lon },
-      ...wofObserver!.checkPoint!(whosonfirst, c.lat, c.lon),
-    }));
+    whosonfirst.pointChecks = await Promise.all(
+      ranked.slice(0, 3).map(async (c) => ({
+        candidateRef: { osmType: c.osmType, osmId: c.osmId, lat: c.lat, lon: c.lon },
+        ...(await wofObserver!.checkPoint!(whosonfirst, c.lat, c.lon)),
+      })),
+    );
   }
   const reverseValidation = await observeReverse(
     provider,
@@ -386,7 +390,7 @@ export async function geocode(
     remaining(),
     options.signal,
   );
-  const vnPolygon = options.vnPolygon?.observe(
+  const vnPolygon = await options.vnPolygon?.observe(
     results,
     conversion,
     choice.suggested,

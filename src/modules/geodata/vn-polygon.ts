@@ -1,6 +1,6 @@
-import { DatabaseSync } from 'node:sqlite';
 import { prepareBoundary, preparedPointRelation, validPoint } from './wof-boundary.ts';
 import type { Conversion } from '../administrative/index.ts';
+import type { Database, Sql } from '../database/index.ts';
 import type { Config } from '../shared/index.ts';
 import type {
   CandidatePoint,
@@ -18,10 +18,13 @@ import type {
 } from './types.ts';
 
 interface AreaRow {
-  id: number;
   code: string;
   name: string;
   province_code: string;
+  min_lon: number;
+  min_lat: number;
+  max_lon: number;
+  max_lat: number;
 }
 
 // A fixed release of current administrative boundaries. Never use these shapes
@@ -35,49 +38,57 @@ export const GIS = Object.freeze({
   wards: 3321,
 });
 export const GIS_SOURCE = 'https://github.com/thanglequoc/vietnamese-provinces-database';
-export const GIS_DB = 'data/vn-boundaries.sqlite';
+// Margin of the box filter. The exact test on the shape decides.
+const BOX_MARGIN = 1e-6;
 
-export function readSnapshot(db: DatabaseSync): GisSnapshot | null {
-  const meta = db
-    .prepare('SELECT version,revision,date,sha256,provinces,wards FROM snapshot')
-    .get();
+export async function readSnapshot(sql: Sql, schema = 'vn_polygon'): Promise<GisSnapshot | null> {
+  const [meta] = await sql.query<GisSnapshot & Record<string, unknown>>(
+    `SELECT version, revision, date, sha256, provinces, wards FROM ${schema}.snapshot`,
+  );
   if (!meta || !Object.entries(GIS).every(([key, value]) => meta[key] === value)) return null;
-  const counts = db
-    .prepare(
-      `SELECT sum(length(code)=2) provinces, sum(length(code)=5) wards,
-    count(*) records FROM area JOIN bbox ON area.id=bbox.id`,
-    )
-    .get()!;
+  const [counts] = await sql.query<Record<'provinces' | 'wards' | 'records', number>>(
+    `SELECT (count(*) FILTER (WHERE length(code) = 2))::int AS provinces,
+      (count(*) FILTER (WHERE length(code) = 5))::int AS wards, count(*)::int AS records
+    FROM ${schema}.area`,
+  );
   if (
     counts.provinces !== GIS.provinces ||
     counts.wards !== GIS.wards ||
     counts.records !== GIS.provinces + GIS.wards
   )
     return null;
-  return meta as unknown as GisSnapshot;
+  return meta;
 }
 
-// R-tree only narrows the search. Query every candidate box nationwide, even
-// outside the expected province, so overlapping or inconsistent shapes surface.
-export function createPointLookup(db: DatabaseSync): PointLookup {
-  const query = db.prepare(`SELECT a.id, a.code, a.name, a.province_code
-    FROM bbox b CROSS JOIN area a ON a.id=b.id
-    WHERE b.min_lon<=? AND b.max_lon>=? AND b.min_lat<=? AND b.max_lat>=?
-    ORDER BY a.code`);
-  const fetchShape = db.prepare('SELECT geometry FROM area WHERE id=?');
+// Everything but the shapes, which are read when needed.
+export function loadAreas(sql: Sql): Promise<AreaRow[]> {
+  return sql.query<AreaRow>(
+    `SELECT code, name, province_code, min_lon, min_lat, max_lon, max_lat
+    FROM vn_polygon.area ORDER BY code COLLATE "C"`,
+  );
+}
+
+// The boxes only narrow the search. Check every box nationwide, even outside the expected
+// province, so overlapping or inconsistent shapes surface.
+export function createPointLookup(sql: Sql, areas: AreaRow[]): PointLookup {
   // Bound memory by vertex count, not by the number of administrative units.
-  const shapes = new Map<number, PreparedBoundary>();
+  const shapes = new Map<string, PreparedBoundary>();
   let positions = 0;
-  function getShape(id: number): PreparedBoundary | null {
-    if (shapes.has(id)) {
-      const hit = shapes.get(id)!;
-      shapes.delete(id);
-      shapes.set(id, hit);
+  async function getShape(code: string): Promise<PreparedBoundary | null> {
+    const hit = shapes.get(code);
+    if (hit) {
+      shapes.delete(code);
+      shapes.set(code, hit);
       return hit;
     }
-    const shape = prepareBoundary(JSON.parse(fetchShape.get(id)!.geometry as string));
-    if (!shape) return null;
-    shapes.set(id, shape);
+    const [row] = await sql.query<{ geometry: string }>(
+      'SELECT geometry FROM vn_polygon.area WHERE code = $1',
+      [code],
+    );
+    const shape = prepareBoundary(JSON.parse(row.geometry));
+    // Another request can have stored it in the meantime.
+    if (!shape || shapes.has(code)) return shape;
+    shapes.set(code, shape);
     positions += shape.positions;
     while (positions > 150_000) {
       const oldest = shapes.keys().next().value!;
@@ -86,13 +97,20 @@ export function createPointLookup(db: DatabaseSync): PointLookup {
     }
     return shape;
   }
-  return (lat, lon) => {
+  return async (lat, lon) => {
     const wards: PointArea['wards'] = [],
       provinces: GisArea[] = [];
     if (!validPoint(lat, lon)) return { status: 'invalid_coordinate', wards, provinces };
     try {
-      for (const row of query.iterate(lon, lon, lat, lat) as unknown as Iterable<AreaRow>) {
-        const relation = preparedPointRelation(getShape(row.id), lat, lon);
+      for (const row of areas) {
+        if (
+          lon < row.min_lon - BOX_MARGIN ||
+          lon > row.max_lon + BOX_MARGIN ||
+          lat < row.min_lat - BOX_MARGIN ||
+          lat > row.max_lat + BOX_MARGIN
+        )
+          continue;
+        const relation = preparedPointRelation(await getShape(row.code), lat, lon);
         if (relation === 'unavailable') return { status: 'unavailable', wards: [], provinces: [] };
         if (relation === 'outside') continue;
         const item = { code: row.code, name: row.name, relation };
@@ -141,20 +159,21 @@ function expectedArea(conversion: Conversion | null | undefined): ExpectedArea {
   return { status: 'no_context' };
 }
 
-export function observeCandidates(
+export async function observeCandidates(
   lookup: PointLookup,
   candidates: CandidatePoint[],
   conversion: Conversion | null | undefined,
   preferred: CandidatePoint | null,
-): PolygonEvidence {
+): Promise<PolygonEvidence> {
   const expected = expectedArea(conversion);
   const indexes = candidates.slice(0, 3).map((_, i) => i);
   // The scoring engine can select a more precise result outside the first three.
   const selected = candidates.indexOf(preferred!);
   if (selected >= 3) indexes[2] = selected;
-  const pointChecks = indexes.map((index) => {
+  const pointChecks: PolygonPointCheck[] = [];
+  for (const index of indexes) {
     const { lat, lon, osmType, osmId } = candidates[index];
-    const area = lookup(lat, lon);
+    const area = await lookup(lat, lon);
     let status: PolygonPointCheck['status'] = area.status;
     if (status === 'unique') {
       if (expected.status !== 'resolved') status = expected.status;
@@ -165,15 +184,15 @@ export function observeCandidates(
             ? 'match'
             : 'mismatch';
     }
-    return {
+    pointChecks.push({
       candidateIndex: index,
       candidateRef: { lat, lon, osmType, osmId },
       status,
       spatialStatus: area.status,
       wards: area.wards,
       provinces: area.provinces,
-    };
-  });
+    });
+  }
   return { expected, pointChecks, truncated: candidates.length > indexes.length };
 }
 
@@ -191,23 +210,22 @@ export function contradictsSuggestion(
   );
 }
 
-export function createVnPolygon({
+export async function createVnPolygon({
   mode = 'off',
-  path = GIS_DB,
-}: { mode?: Config['vnPolygon']; path?: string } = {}) {
-  let db: DatabaseSync | null | undefined,
+  db = null,
+}: { mode?: Config['vnPolygon']; db?: Database | null } = {}) {
+  let areas: AreaRow[] = [],
     lookup: PointLookup | undefined,
     snapshot: GisSnapshot | null = null;
-  if (mode !== 'off') {
+  if (mode !== 'off' && db) {
     try {
-      db = new DatabaseSync(path, { readOnly: true });
-      snapshot = readSnapshot(db);
-      if (!snapshot) throw new Error('Incompatible GIS index');
-      lookup = createPointLookup(db);
+      const found = await readSnapshot(db);
+      if (!found) throw new Error('Incompatible GIS data');
+      areas = await loadAreas(db);
+      lookup = createPointLookup(db, areas);
+      snapshot = found;
     } catch {
-      db?.close();
-      db = null;
-      snapshot = null;
+      /* reported as unavailable */
     }
   }
   const status = (): PolygonStatus => ({
@@ -217,18 +235,18 @@ export function createVnPolygon({
     source: GIS_SOURCE,
     snapshot,
   });
-  function observe(
+  async function observe(
     candidates: CandidatePoint[],
     conversion: Conversion | null | undefined,
     preferred: CandidatePoint | null,
     providerMode: Config['provider'],
-  ): PolygonObservation {
+  ): Promise<PolygonObservation> {
     const base: PolygonObservation = { ...status(), routingEligible: false, pointChecks: [] };
     if (mode === 'off') return base;
     if (providerMode === 'fixture') return { ...base, status: 'synthetic' };
     if (!lookup) return base;
     if (!candidates.length) return { ...base, status: 'no_candidate' };
-    const evidence = observeCandidates(lookup, candidates, conversion, preferred);
+    const evidence = await observeCandidates(lookup, candidates, conversion, preferred);
     return {
       ...base,
       ...evidence,
@@ -237,20 +255,15 @@ export function createVnPolygon({
         : 'observed',
     };
   }
-  function provinceAt(lat: number, lon: number): string | null {
+  async function provinceAt(lat: number, lon: number): Promise<string | null> {
     if (mode !== 'apply' || !lookup) return null;
-    const { provinces } = lookup(lat, lon);
+    const { provinces } = await lookup(lat, lon);
     return provinces.length === 1 && provinces[0].relation === 'inside' ? provinces[0].name : null;
   }
   function wardBox(code: string): number[] | null {
-    if (mode !== 'apply' || !db || !lookup) return null;
-    const box = db
-      .prepare(
-        `SELECT min_lon, min_lat, max_lon, max_lat
-        FROM area JOIN bbox ON area.id=bbox.id WHERE code=?`,
-      )
-      .get(code);
-    return box ? (Object.values(box) as number[]) : null;
+    if (mode !== 'apply' || !lookup) return null;
+    const area = areas.find((row) => row.code === code);
+    return area ? [area.min_lon, area.min_lat, area.max_lon, area.max_lat] : null;
   }
-  return { status, observe, provinceAt, wardBox, close: () => db?.close() };
+  return { status, observe, provinceAt, wardBox };
 }

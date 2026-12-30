@@ -12,20 +12,20 @@ config_value() {
 }
 provider=$(config_value GEOCODER_MODE nominatim)
 case "$provider" in nominatim|off|fixture) ;; *) echo 'Invalid GEOCODER_MODE' >&2; exit 1;; esac
-if [[ "$provider" == nominatim && -z "$(config_value NOMINATIM_PASSWORD '')" ]]; then
+if [[ -z "$(config_value NOMINATIM_PASSWORD '')" ]]; then
   echo 'Set NOMINATIM_PASSWORD in .env' >&2; exit 1
 fi
 services=(demo)
-if [[ "$provider" == nominatim ]]; then
-  database=$(config_value NOMINATIM_DB_HOST nominatim-db)
-  if [[ "${database:-nominatim-db}" == nominatim-db ]]; then
-    services+=(nominatim)
-  else
-    # Another database server: do not start the bundled nominatim-db.
-    docker compose up -d --no-deps nominatim
-  fi
+database=$(config_value NOMINATIM_DB_HOST nominatim-db)
+# The geodata sources need the database in every mode.
+if [[ "${database:-nominatim-db}" == nominatim-db ]]; then services+=(nominatim-db); fi
+if [[ "$provider" != nominatim ]]; then
+  docker compose stop nominatim
+elif [[ "${database:-nominatim-db}" == nominatim-db ]]; then
+  services+=(nominatim)
 else
-  docker compose stop nominatim nominatim-db
+  # Another database server: do not start the bundled nominatim-db.
+  docker compose up -d --no-deps nominatim
 fi
 if [[ "$provider" == nominatim && "$(config_value GEOCODE_CACHE_MODE off)" != off && -z "$(config_value GEOCODE_SOURCE_VERSION '')" ]]; then
   echo 'Cache inactive: set GEOCODE_SOURCE_VERSION in .env' >&2

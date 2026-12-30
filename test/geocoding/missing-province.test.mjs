@@ -48,27 +48,27 @@ async function run(answers, options = {}) {
   return { result, calls };
 }
 
-test('a province in the wrong field is moved, one that is absent comes from the polygon', () => {
+test('a province in the wrong field is moved, one that is absent comes from the polygon', async () => {
   const misplaced = ward('Xã Mới', { yes: 'Tỉnh Mẫu', 'ISO3166-2-lvl4': 'VN-00' });
-  assert.equal(withProvince(misplaced).address.state, 'Tỉnh Mẫu');
+  assert.equal((await withProvince(misplaced)).address.state, 'Tỉnh Mẫu');
   const absent = ward('Xã Mới', { postcode: '57100' });
   absent.display_name = 'Xã Mới, 57100, Việt Nam';
-  const repaired = withProvince(absent, polygon);
+  const repaired = await withProvince(absent, polygon);
   assert.equal(repaired.address.state, 'Tỉnh Mẫu');
   assert.equal(repaired.display_name, 'Xã Mới, Tỉnh Mẫu, 57100, Việt Nam');
   assert.equal(absent.address.state, undefined);
 });
 
-test('a row that names its province, or whose province is unsure, is left alone', () => {
+test('a row that names its province, or whose province is unsure, is left alone', async () => {
   const rows = [
     ward('Xã Mới', { state: 'Tỉnh Khác' }),
     ward('Phường Mới', { city: 'Thành phố Mẫu', 'ISO3166-2-lvl4': 'VN-00' }),
     ward('Xã Mới', { country_code: 'la' }),
   ];
-  for (const row of rows) assert.equal(withProvince(row, polygon), row);
+  for (const row of rows) assert.equal(await withProvince(row, polygon), row);
   const absent = ward('Xã Mới');
-  assert.equal(withProvince(absent), absent);
-  assert.equal(withProvince(absent, { ...polygon, provinceAt: () => null }), absent);
+  assert.equal(await withProvince(absent), absent);
+  assert.equal(await withProvince(absent, { ...polygon, provinceAt: () => null }), absent);
 });
 
 test('a ward without a province is found by name, only in the right province', async () => {

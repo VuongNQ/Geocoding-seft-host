@@ -30,7 +30,7 @@ Trước khi commit: `npm run format` định dạng code bằng Prettier, `npm 
 
 `src/` là TypeScript; `public/`, `scripts/` và `test/` là JavaScript. Node 24 chạy thẳng file `.ts`, không có bước build. Node chỉ bỏ type chứ không kiểm tra, nên phải chạy `npm run typecheck` trước khi commit. Import ghi rõ đuôi `.ts`; không dùng `enum`, `namespace` hay parameter properties.
 
-`npm test` kiểm tra parser, alias địa giới, query planner, xếp hạng, Nominatim Search/Reverse qua HTTP mô phỏng, GeoNames/WOF, boundary và benchmark. Không thay thế kiểm thử import/độ chính xác trên dữ liệu thực tế.
+`npm test` kiểm tra parser, alias địa giới, query planner, xếp hạng, Nominatim Search/Reverse qua HTTP mô phỏng, GeoNames/WOF, boundary và benchmark. Test dùng PostgreSQL chạy trong tiến trình (PGlite), không cần server. Không thay thế kiểm thử import/độ chính xác trên dữ liệu thực tế.
 
 - [Geofabrik Việt Nam](https://download.geofabrik.de/asia/vietnam/)
 - [Cấu hình image Nominatim](https://github.com/mediagis/nominatim-docker/blob/master/howto.md)
@@ -82,20 +82,20 @@ try {
 }
 ```
 
-Import thủ công bằng Node trên host dùng được trên ba OS, thay đường dẫn bằng vị trí thật và bọc đường dẫn có khoảng trắng trong dấu nháy:
+Import thủ công bằng Node trên host cần PostgreSQL truy cập được từ host và các biến `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`; dùng được trên ba OS, thay đường dẫn bằng vị trí thật và bọc đường dẫn có khoảng trắng trong dấu nháy:
 
 ```sh
-npm run sync:geonames -- --zip "data/VN.zip" --output "data/geonames.sqlite"
-npm run sync:wof -- --source "data/wof-vn" --include-boundaries
+npm run sync:geonames -- --zip "data/VN.zip"
+npm run sync:wof -- --source "data/wof-vn"
 npm run sync:admin -- --source "data/admin-source"
 npm run sync:vn-polygon -- --zip "data/vn_provinces_wards_geojson.zip"
 ```
 
-ZIP của GeoNames và GIS cần chuẩn bị trước nếu dùng `--zip`; WOF source có thư mục con `data/`; admin source chứa `xa.csv` và `xa-cu-moi.csv` đúng revision. Bỏ `--zip` hoặc `--source` để dùng cơ chế tải của script tương ứng. WOF cần Git trên PATH khi clone; Với Docker, dùng [các job refresh](operations.md#cập-nhật-dữ-liệu) để có runtime thống nhất; sau import thành công restart demo để mở SQLite mới. Không import cùng nguồn từ host và Docker đồng thời.
+ZIP của GeoNames và GIS cần chuẩn bị trước nếu dùng `--zip`; WOF source có thư mục con `data/`; admin source chứa `xa.csv` và `xa-cu-moi.csv` đúng revision. Bỏ `--zip` hoặc `--source` để dùng cơ chế tải của script tương ứng. WOF cần Git trên PATH khi clone; Với Docker, dùng [các job refresh](operations.md#cập-nhật-dữ-liệu) để có runtime thống nhất; sau import thành công restart demo để dùng dữ liệu mới.
 
 Benchmark Rules Parser có thể chạy trên host bằng `npm run benchmark:parser` hoặc trong demo bằng `docker compose exec demo node scripts/benchmark-parser.mjs`.
 
-Các ví dụ Bash trong tài liệu dùng `curl`, `jq`, `read`, `time`, gán biến `VAR=value command` hoặc dấu `\` nối dòng; chúng không dùng trực tiếp trong PowerShell. Windows có thể dùng WSL hoặc các ví dụ PowerShell tương ứng. Đo thời gian import trên PowerShell bằng `Measure-Command { npm run sync:geonames -- --zip "data/VN.zip" --output "data/geonames-measure.sqlite" }`.
+Các ví dụ Bash trong tài liệu dùng `curl`, `jq`, `read`, `time`, gán biến `VAR=value command` hoặc dấu `\` nối dòng; chúng không dùng trực tiếp trong PowerShell. Windows có thể dùng WSL hoặc các ví dụ PowerShell tương ứng. Đo thời gian import trên PowerShell bằng `Measure-Command { npm run sync:geonames -- --zip "data/VN.zip" }`.
 
 ## Benchmark geocoding end-to-end
 
@@ -144,7 +144,7 @@ Health có administrative.snapshot/status, cache.mode/status/hits/misses/writes/
 
 ## Benchmark GeoNames trên Node.js
 
-Đo ngày 18/12/2026 trên VN.zip (SHA-256 `ccad4bc98a67a11b4644139c22b6b4d883485663cdabd8332a0385ec8353d4e8`), Node.js 24.24.0 với SQLite 3.54.1, môi trường Linux thực thi thử nghiệm.
+Số liệu dưới đây là của bản cũ dùng SQLite, chưa đo lại với PostgreSQL. Đo ngày 18/12/2026 trên VN.zip (SHA-256 `ccad4bc98a67a11b4644139c22b6b4d883485663cdabd8332a0385ec8353d4e8`), Node.js 24.24.0 với SQLite 3.54.1, môi trường Linux thực thi thử nghiệm.
 
 | Import GeoNames (trung vị 7 lượt, đọc ZIP cục bộ) | Node.js |
 |---|---:|
@@ -167,7 +167,7 @@ Health có administrative.snapshot/status, cache.mode/status/hits/misses/writes/
 Để đo lại thời gian import trên máy triển khai, dùng cùng bản ZIP cục bộ đã lưu:
 
 ```sh
-time node scripts/import-geonames.mjs --zip /path/to/VN.zip --output data/geonames-node.sqlite
+time node scripts/init-data.mjs geonames --force --zip /path/to/VN.zip
 ```
 
 Chạy nhiều lượt và lấy trung vị. Windows PowerShell dùng `Measure-Command`.

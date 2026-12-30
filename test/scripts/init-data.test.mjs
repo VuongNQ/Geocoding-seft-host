@@ -1,199 +1,169 @@
-import test from 'node:test';
+import test, { after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { DatabaseSync } from 'node:sqlite';
-import { mkdtemp, readdir, readFile, rm, writeFile, mkdir } from 'node:fs/promises';
+import AdmZip from 'adm-zip';
+import { mkdtemp, rm, writeFile, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { publish } from '../../scripts/geodata-db.mjs';
 import { initializeData, inspectIndex } from '../../scripts/init-data.mjs';
+import { startGeodata } from '../helpers/geodata.mjs';
 
 const exec = promisify(execFile);
 const hash = 'a'.repeat(64);
 const log = () => {};
+const { db, env } = await startGeodata({ after });
+const schemas = async () =>
+  (
+    await db.query(
+      "SELECT nspname FROM pg_namespace WHERE nspname ~ '^(geonames|wof)' ORDER BY nspname",
+    )
+  ).map((row) => row.nspname);
+beforeEach(() => db.query('DROP SCHEMA IF EXISTS geonames, wof CASCADE'));
+
 async function temporary(t) {
   const dir = await mkdtemp(join(tmpdir(), 'drs-init-test-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   return dir;
 }
 
-function fixture(path, source, { boundaries = true, digest = hash, empty = false } = {}) {
-  const db = new DatabaseSync(path);
-  try {
+const fixture =
+  (source, { boundaries = true, digest = hash, empty = false } = {}) =>
+  async (sql, schema) => {
+    const run = (text) => sql.query(text.replaceAll('$s', schema));
     if (source === 'geonames') {
-      db.exec(
-        'CREATE TABLE snapshot(date TEXT, sha256 TEXT); CREATE TABLE place(id INTEGER PRIMARY KEY,name TEXT,code TEXT,parents TEXT);',
-      );
-      db.prepare('INSERT INTO snapshot VALUES (?,?)').run('2026-01-01', digest);
-      if (!empty) db.exec("INSERT INTO place VALUES (1,'Mẫu','PPL','[]');");
+      await run('CREATE TABLE $s.snapshot(date text, sha256 text)');
+      await run('CREATE TABLE $s.place(id bigint, name text, code text, parents text)');
+      await run(`INSERT INTO $s.snapshot VALUES ('2026-01-01', '${digest}')`);
+      if (!empty) await run("INSERT INTO $s.place VALUES (1, 'Mẫu', 'PPL', '[]')");
     } else {
-      db.exec(
-        'CREATE TABLE snapshot(date TEXT,sha256 TEXT,revision TEXT,records INTEGER); CREATE TABLE place(id INTEGER PRIMARY KEY,name TEXT,placetype TEXT,lifecycle TEXT,hierarchies TEXT,lat REAL,lon REAL,coordinate_kind TEXT,geometry_source TEXT);',
+      await run('CREATE TABLE $s.snapshot(date text, sha256 text, revision text, records int)');
+      await run(`CREATE TABLE $s.place(id bigint, name text, placetype text, lifecycle text,
+        hierarchies text, lat float8, lon float8, coordinate_kind text, geometry_source text)`);
+      await run(
+        'CREATE TABLE $s.boundary(place_id bigint, min_lon float8, min_lat float8, max_lon float8, max_lat float8, geometry text)',
       );
-      db.prepare('INSERT INTO snapshot VALUES (?,?,?,?)').run(
-        '2026-01-01',
-        digest,
-        null,
-        empty ? 0 : 1,
+      await run(
+        `INSERT INTO $s.snapshot VALUES ('2026-01-01', '${digest}', null, ${empty ? 0 : 1})`,
       );
       if (!empty)
-        db.exec(
-          "INSERT INTO place VALUES (1,'Mẫu','locality','current','[]',10,106,'wof_label','test');",
-        );
-      if (boundaries)
-        db.exec(
-          "CREATE TABLE boundary(place_id INTEGER,min_lon REAL,min_lat REAL,max_lon REAL,max_lat REAL,geometry TEXT); INSERT INTO boundary VALUES (1,105,9,107,11,'{}');",
-        );
+        await run(`INSERT INTO $s.place
+          VALUES (1, 'Mẫu', 'locality', 'current', '[]', 10, 106, 'wof_label', 'test')`);
+      if (boundaries) await run("INSERT INTO $s.boundary VALUES (1, 105, 9, 107, 11, '{}')");
     }
-    db.exec('CREATE TABLE alias(folded TEXT,exact TEXT,place_id INTEGER);');
-    if (!empty) db.exec("INSERT INTO alias VALUES ('mau','mẫu',1);");
-  } finally {
-    db.close();
-  }
-}
+    await run('CREATE TABLE $s.alias(folded text, exact text, place_id bigint)');
+    if (!empty) await run("INSERT INTO $s.alias VALUES ('mau', 'mẫu', 1)");
+  };
 
-test('missing, malformed, empty and name-only DBs are distinguished', async (t) => {
-  const dir = await temporary(t);
-  const path = join(dir, 'db.sqlite');
-  assert.equal(inspectIndex('geonames', path).ready, false);
-  await writeFile(path, 'not SQLite');
-  assert.equal(inspectIndex('geonames', path).ready, false);
-  await rm(path);
-  fixture(path, 'geonames', { empty: true });
-  assert.equal(inspectIndex('geonames', path).reason, 'empty_index');
-  await rm(path);
-  fixture(path, 'wof', { boundaries: false });
-  assert.equal(inspectIndex('wof', path, true).reason, 'boundary_index_unavailable');
-  assert.equal(inspectIndex('wof', path, false).ready, true);
+test('empty and name-only indexes are distinguished', async () => {
+  await publish(db, 'geonames', fixture('geonames', { empty: true }));
+  assert.equal((await inspectIndex(db, 'geonames')).reason, 'empty_index');
+  await publish(db, 'wof', fixture('wof', { boundaries: false }));
+  assert.equal((await inspectIndex(db, 'wof', true)).reason, 'boundary_index_unavailable');
+  assert.equal((await inspectIndex(db, 'wof', false)).ready, true);
 });
 
-test('first boot publishes an index; repeated initialization reuses it without download', async (t) => {
-  const dir = await temporary(t);
-  const path = join(dir, 'data', 'geonames.sqlite');
+test('first boot publishes an index; repeated initialization reuses it without download', async () => {
   let calls = 0;
   const options = {
+    db,
     source: 'geonames',
-    output: path,
     log,
-    importData: async (source, staged) => {
+    load: (_, publishIndex) => {
       calls++;
-      fixture(staged, source);
+      return publishIndex(fixture('geonames'));
     },
   };
   assert.equal((await initializeData(options)).status, 'imported');
   assert.equal((await initializeData(options)).status, 'reused');
   assert.equal(calls, 1);
-  assert.deepEqual(await readdir(join(dir, 'data')), ['geonames.sqlite']);
+  assert.deepEqual(await schemas(), ['geonames']);
 });
 
-test('WOF name-only DB is upgraded when boundaries requested, and never downgraded implicitly', async (t) => {
-  const dir = await temporary(t),
-    path = join(dir, 'whosonfirst.sqlite');
-  fixture(path, 'wof', { boundaries: false });
+test('an index with another table layout is rebuilt', async () => {
+  await db.query('CREATE SCHEMA geonames');
+  await db.query('CREATE TABLE geonames.snapshot(other text)');
+  const load = (_, publishIndex) => publishIndex(fixture('geonames'));
+  const result = await initializeData({ db, source: 'geonames', log, load });
+  assert.equal(result.status, 'imported');
+  assert.equal((await inspectIndex(db, 'geonames')).ready, true);
+});
+
+test('WOF name-only index is upgraded when boundaries requested, and never downgraded implicitly', async () => {
+  await publish(db, 'wof', fixture('wof', { boundaries: false }));
   let calls = 0;
   const options = {
+    db,
     source: 'wof',
-    output: path,
     log,
-    importData: async (source, staged, opts) => {
+    load: ({ includeBoundaries }, publishIndex) => {
       calls++;
-      fixture(staged, source, { boundaries: opts.includeBoundaries });
+      return publishIndex(fixture('wof', { boundaries: includeBoundaries }));
     },
   };
   assert.equal((await initializeData({ ...options, includeBoundaries: true })).status, 'imported');
-  assert.equal(inspectIndex('wof', path, true).ready, true);
+  assert.equal((await inspectIndex(db, 'wof', true)).ready, true);
   assert.equal((await initializeData({ ...options, includeBoundaries: false })).status, 'reused');
-  assert.equal(inspectIndex('wof', path, true).ready, true);
+  assert.equal((await inspectIndex(db, 'wof', true)).ready, true);
   assert.equal(calls, 1);
 });
 
-test('force refresh replaces the DB only after staged validation', async (t) => {
-  const dir = await temporary(t),
-    path = join(dir, 'geonames.sqlite');
-  fixture(path, 'geonames');
+test('force refresh replaces the index only after staged validation', async () => {
+  await publish(db, 'geonames', fixture('geonames'));
   const digest = 'b'.repeat(64);
   const result = await initializeData({
+    db,
     source: 'geonames',
-    output: path,
     force: true,
     log,
-    importData: async (source, staged) => {
-      assert.equal(inspectIndex(source, path).snapshot.sha256, hash);
-      fixture(staged, source, { digest });
+    load: async (_, publishIndex) => {
+      assert.equal((await inspectIndex(db, 'geonames')).snapshot.sha256, hash);
+      return publishIndex(fixture('geonames', { digest }));
     },
   });
   assert.equal(result.status, 'imported');
-  assert.equal(inspectIndex('geonames', path).snapshot.sha256, digest);
+  assert.equal(result.snapshot.sha256, digest);
+  assert.equal((await inspectIndex(db, 'geonames')).snapshot.sha256, digest);
 });
 
-test('failed download or missing requested boundary preserves existing DB and cleans staging', async (t) => {
-  const dir = await temporary(t),
-    path = join(dir, 'wof.sqlite');
-  fixture(path, 'wof');
-  const before = await readFile(path);
-  const options = { source: 'wof', output: path, force: true, log };
-  await assert.rejects(
-    initializeData({
-      ...options,
-      importData: async (_, staged) => {
-        await writeFile(staged, 'partial download');
-        throw new Error('offline');
-      },
-    }),
-    /offline/,
-  );
-  await assert.rejects(
-    initializeData({
-      ...options,
-      importData: async (source, staged) => fixture(staged, source, { boundaries: false }),
-    }),
-    /boundary_index_unavailable/,
-  );
-  assert.deepEqual(await readFile(path), before);
-  assert.deepEqual(await readdir(dir), ['wof.sqlite']);
+test('failed download or missing requested boundary preserves the existing index and cleans staging', async () => {
+  await publish(db, 'wof', fixture('wof'));
+  const options = { db, source: 'wof', force: true, log };
+  const digest = 'b'.repeat(64);
+  const failures = [
+    [() => Promise.reject(new Error('offline')), /offline/],
+    [
+      (_, publishIndex) =>
+        publishIndex(async (sql, schema) => {
+          await fixture('wof', { digest })(sql, schema);
+          throw new Error('interrupted');
+        }),
+      /interrupted/,
+    ],
+    [
+      (_, publishIndex) => publishIndex(fixture('wof', { digest, boundaries: false })),
+      /boundary_index_unavailable/,
+    ],
+  ];
+  for (const [load, message] of failures) {
+    await assert.rejects(initializeData({ ...options, load }), message);
+    assert.equal((await inspectIndex(db, 'wof', true)).snapshot.sha256, hash);
+    assert.deepEqual(await schemas(), ['wof']);
+  }
 });
 
-test('off skips download; force is an explicit refresh even when observer disabled', async (t) => {
-  const dir = await temporary(t),
-    path = join(dir, 'data', 'geonames.sqlite');
-  let calls = 0;
-  const options = {
-    source: 'geonames',
-    output: path,
-    mode: 'off',
-    log,
-    importData: async (source, staged) => {
-      calls++;
-      fixture(staged, source);
-    },
-  };
-  assert.equal((await initializeData(options)).status, 'disabled');
-  assert.equal(calls, 0);
-  assert.deepEqual(await readdir(dir), []);
-  assert.equal((await initializeData({ ...options, force: true })).status, 'imported');
-  assert.equal(calls, 1);
-});
-
-test('two independent resources can initialize concurrently without losing files', async (t) => {
-  const dir = await temporary(t);
-  await Promise.all(
-    ['geonames', 'wof'].map((source) =>
-      initializeData({
-        source,
-        output: join(dir, source + '.sqlite'),
-        log,
-        importData: async (s, staged) => fixture(staged, s),
-      }),
-    ),
-  );
-  assert.equal(inspectIndex('geonames', join(dir, 'geonames.sqlite')).ready, true);
-  assert.equal(inspectIndex('wof', join(dir, 'wof.sqlite')).ready, true);
+test('off skips initialization without a database; force needs one', async () => {
+  const run = (...args) =>
+    exec(process.execPath, ['scripts/init-data.mjs', 'geonames', ...args], {
+      env: { PATH: process.env.PATH, GEONAMES_MODE: 'off' },
+    });
+  assert.match((await run()).stdout, /disabled/);
+  await assert.rejects(run('--force'), /Set PGHOST/);
 });
 
 test('CLI invokes actual WOF importer using local GeoJSON, then skips subsequent download', async (t) => {
-  const dir = await temporary(t),
-    source = join(dir, 'source'),
-    output = join(dir, 'out.sqlite');
+  const source = await temporary(t);
   await mkdir(join(source, 'data'), { recursive: true });
   await writeFile(
     join(source, 'data', '1.geojson'),
@@ -219,62 +189,34 @@ test('CLI invokes actual WOF importer using local GeoJSON, then skips subsequent
       },
     }),
   );
-  const env = { ...process.env, WOF_MODE: 'observe', WOF_INCLUDE_BOUNDARIES: 'true' };
-  const args = ['scripts/init-data.mjs', 'wof', '--output', output];
-  const first = await exec(process.execPath, [...args, '--source', source], { env });
+  const options = {
+    env: { ...process.env, ...env, WOF_MODE: 'observe', WOF_INCLUDE_BOUNDARIES: 'true' },
+  };
+  const args = ['scripts/init-data.mjs', 'wof'];
+  const first = await exec(process.execPath, [...args, '--source', source], options);
   assert.match(first.stdout, /published/);
-  assert.equal(inspectIndex('wof', output, true).ready, true);
+  assert.equal((await inspectIndex(db, 'wof', true)).ready, true);
   await rm(source, { recursive: true });
-  const second = await exec(process.execPath, args, { env });
+  const second = await exec(process.execPath, args, options);
   assert.match(second.stdout, /reusing/);
-  await assert.rejects(exec(process.execPath, [...args, '--force', '--source', source], { env }), {
+  await assert.rejects(exec(process.execPath, [...args, '--force', '--source', source], options), {
     code: 1,
   });
-  assert.equal(inspectIndex('wof', output, true).ready, true);
+  assert.equal((await inspectIndex(db, 'wof', true)).ready, true);
 });
 
-test('CLI imports a local GeoNames ZIP and reuses the resulting SQLite', async (t) => {
-  let AdmZip;
-  try {
-    ({ default: AdmZip } = await import('adm-zip'));
-  } catch (error) {
-    if (error.code !== 'ERR_MODULE_NOT_FOUND') throw error;
-    t.skip('npm ci is required for the actual GeoNames ZIP importer');
-    return;
-  }
-  const dir = await temporary(t),
-    archive = join(dir, 'VN.zip'),
-    output = join(dir, 'geonames.sqlite');
+test('CLI imports a local GeoNames ZIP and reuses the resulting index', async (t) => {
+  const archive = join(await temporary(t), 'VN.zip');
   const zip = new AdmZip();
-  const row = [
-    '1',
-    'Mẫu',
-    'Mau',
-    '',
-    '10',
-    '106',
-    'P',
-    'PPL',
-    'VN',
-    '',
-    '01',
-    '',
-    '',
-    '',
-    '0',
-    '',
-    '',
-    'Asia/Ho_Chi_Minh',
-    '2026-01-01',
-  ];
+  const row = '1|Mẫu|Mau||10|106|P|PPL|VN||01||||0|||Asia/Ho_Chi_Minh|2026-01-01'.split('|');
   zip.addFile('VN.txt', Buffer.from(row.join('\t') + '\n'));
   zip.writeZip(archive);
-  const env = { ...process.env, GEONAMES_MODE: 'observe' };
-  const args = ['scripts/init-data.mjs', 'geonames', '--output', output];
-  const first = await exec(process.execPath, [...args, '--zip', archive], { env });
+  const options = { env: { ...process.env, ...env, GEONAMES_MODE: 'observe' } };
+  const args = ['scripts/init-data.mjs', 'geonames'];
+  const first = await exec(process.execPath, [...args, '--zip', archive], options);
   assert.match(first.stdout, /published/);
-  assert.equal(inspectIndex('geonames', output).ready, true);
+  assert.equal((await inspectIndex(db, 'geonames')).ready, true);
   await rm(archive);
-  const second = await exec(process.execPath, args, { env });
+  const second = await exec(process.execPath, args, options);
   assert.match(second.stdout, /reusing/);
 });

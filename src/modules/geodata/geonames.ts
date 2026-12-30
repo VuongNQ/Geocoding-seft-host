@@ -1,4 +1,4 @@
-import { DatabaseSync, type StatementSync } from 'node:sqlite';
+import type { Database } from '../database/index.ts';
 import type { GeonamesObservation, ObservedPlan, SourceStatus } from './types.ts';
 
 interface PlaceRow {
@@ -7,7 +7,7 @@ interface PlaceRow {
   code: string;
   // JSON array of names.
   parents: string;
-  exactMatch: number;
+  exactMatch: boolean;
 }
 
 export function key(value: string): { exact: string; folded: string } {
@@ -39,27 +39,27 @@ export function contextKey(name: string): string {
     : folded;
 }
 
-// The database is immutable for the lifetime of the server; restart after an import.
-export function createObserver(path: string, enabled = true) {
-  let db: DatabaseSync | null | undefined;
+// The data must not change for the lifetime of the server; restart after an import.
+export async function createObserver(db: Database | null, enabled = true) {
   let snapshot: GeonamesObservation['snapshot'] | undefined;
-  let lookup: StatementSync | undefined;
-  if (enabled) {
+  if (enabled && db) {
     try {
-      db = new DatabaseSync(path, { readOnly: true });
-      snapshot = db.prepare('SELECT date, sha256 FROM snapshot').get() as
-        GeonamesObservation['snapshot'] | undefined;
-      if (!snapshot) throw new Error('Empty snapshot');
-      lookup = db.prepare(`SELECT p.id, p.name, p.code, p.parents, max(a.exact = ?) AS exactMatch
-        FROM alias a JOIN place p ON p.id = a.place_id
-        WHERE a.folded = ? GROUP BY p.id`);
+      [snapshot] = await db.query<NonNullable<GeonamesObservation['snapshot']>>(
+        'SELECT date, sha256 FROM geonames.snapshot',
+      );
     } catch {
-      db?.close();
-      db = null;
+      /* reported as unavailable */
     }
   }
+  const lookup = (exact: string, folded: string) =>
+    db!.query<PlaceRow>(
+      `SELECT p.id::float8 AS id, p.name, p.code, p.parents, bool_or(a.exact = $1) AS "exactMatch"
+      FROM geonames.alias a JOIN geonames.place p ON p.id = a.place_id
+      WHERE a.folded = $2 GROUP BY p.id`,
+      [exact, folded],
+    );
 
-  function observe(plan: ObservedPlan): GeonamesObservation {
+  async function observe(plan: ObservedPlan): Promise<GeonamesObservation> {
     const empty: GeonamesObservation = {
       mode: 'observe',
       status: 'no_match',
@@ -68,13 +68,13 @@ export function createObserver(path: string, enabled = true) {
       total: 0,
     };
     if (!enabled) return { ...empty, mode: 'off', status: 'disabled' };
-    if (!db) return { ...empty, status: 'unavailable' };
+    if (!snapshot) return { ...empty, status: 'unavailable' };
     try {
       const parts = plan.parts ?? plan.normalized.split(', ').filter(Boolean);
       for (const [index, term] of parts.entries()) {
         if (plan.parsed?.detailIndexes.includes(index)) continue;
         const search = key(term);
-        const rows = lookup!.all(search.exact, search.folded) as unknown as PlaceRow[];
+        const rows = await lookup(search.exact, search.folded);
         if (!rows.length) continue;
         const contexts = parts.slice(index + 1);
         if (plan.areas) contexts.push(...plan.areas.current);
@@ -116,9 +116,8 @@ export function createObserver(path: string, enabled = true) {
     observe,
     status: (): Pick<GeonamesObservation, 'mode' | 'snapshot'> & { status: SourceStatus } => ({
       mode: enabled ? 'observe' : 'off',
-      status: !enabled ? 'disabled' : db ? 'ready' : 'unavailable',
+      status: !enabled ? 'disabled' : snapshot ? 'ready' : 'unavailable',
       snapshot: snapshot ?? null,
     }),
-    close: () => db?.close(),
   };
 }

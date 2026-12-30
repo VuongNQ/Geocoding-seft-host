@@ -1,3 +1,4 @@
+import type { ServerResponse } from 'node:http';
 import type { createApiKey } from './modules/auth/index.ts';
 import type { createAddressConfirmations } from './modules/confirmations/index.ts';
 import {
@@ -22,9 +23,9 @@ import type { Config } from './modules/shared/index.ts';
 
 interface Dependencies {
   config: Config;
-  service: ReturnType<typeof createGeocodeService>;
+  service: Awaited<ReturnType<typeof createGeocodeService>>;
   apiKey: ReturnType<typeof createApiKey>;
-  confirmations: ReturnType<typeof createAddressConfirmations>;
+  confirmations: Awaited<ReturnType<typeof createAddressConfirmations>>;
 }
 interface AddressContext extends JsonContext {
   address: string;
@@ -38,6 +39,9 @@ const isAddress = (value: unknown): value is string =>
   typeof value === 'string' && /[\p{L}\p{N}]/u.test(value) && value.length <= 500;
 const isOptionalDate = (value: unknown): boolean =>
   value === undefined || (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value));
+
+const sendUnconfirmed = (response: ServerResponse) =>
+  send(response, 409, { error: 'confirmation_unavailable' });
 
 function withAddress(handle: Handler<AddressContext>): Handler<JsonContext> {
   return (context) => {
@@ -71,7 +75,7 @@ export function createHandlers({ config, service, apiKey, confirmations }: Depen
     return (context) => {
       const { request, response } = context;
       if (confirmations.status().status !== 'ready') {
-        return send(response, 409, { error: 'confirmation_unavailable' });
+        return sendUnconfirmed(response);
       }
       if (!confirmations.authorized(request.headers.authorization)) {
         return send(response, 401, { error: 'unauthorized' });
@@ -152,7 +156,7 @@ export function createHandlers({ config, service, apiKey, confirmations }: Depen
       return receipt ? { ...shown, confirmationReceipt: receipt } : shown;
     });
     const saved = confirmations.authorized(request.headers.authorization)
-      ? confirmations.lookup(address)
+      ? await confirmations.lookup(address)
       : null;
     return send(response, 200, {
       ...result,
@@ -184,13 +188,16 @@ export function createHandlers({ config, service, apiKey, confirmations }: Depen
     return send(response, 200, { address, ...result, convertedAddress });
   }
 
-  function confirm({ response, address, data }: AddressContext) {
-    const saved = confirmations.confirm(address, data.receipt);
+  async function confirm({ response, address, data }: AddressContext) {
+    const saved = await confirmations.confirm(address, data.receipt);
+    if (saved.status === 'unavailable') return sendUnconfirmed(response);
     return send(response, saved.status === 'saved' ? 200 : 400, saved);
   }
 
-  function confirmed({ response, address }: AddressContext) {
-    return send(response, 200, confirmations.lookup(address));
+  async function confirmed({ response, address }: AddressContext) {
+    const saved = await confirmations.lookup(address);
+    if (saved.status === 'unavailable') return sendUnconfirmed(response);
+    return send(response, 200, saved);
   }
 
   return {
