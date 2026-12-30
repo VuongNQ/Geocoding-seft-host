@@ -6,7 +6,7 @@ Bắt đầu bằng `docker compose ps -a` và `GET /api/health`.
 
 | Hiện tượng | Kiểm tra |
 |---|---|
-| HTTP 503 / ready false | `docker compose ps -a`, `docker compose logs --tail=100 nominatim`, API /status trong container |
+| HTTP 503 / ready false | `docker compose ps -a`, `docker compose logs --tail=100 nominatim nominatim-db`, API /status trong container |
 | GeoNames unavailable | Kiểm tra log geonames-init, `data/geonames.sqlite`, quyền đọc/mount; chạy job init/refresh rồi restart demo |
 | WOF unavailable | Kiểm tra log wof-init, `data/whosonfirst.sqlite`, quyền đọc/mount; chạy job init/refresh rồi restart demo |
 | WOF boundary unavailable | Đặt `WOF_INCLUDE_BOUNDARIES=true`, chạy wof-init với `--force` và restart demo |

@@ -23,7 +23,8 @@
   },
   "dependencies": {
     "@redis/client": "6.4.0",
-    "adm-zip": "0.6.1"
+    "adm-zip": "0.6.1",
+    "pg": "8.23.1"
   },
   "devDependencies": {
     "@types/node": "24.19.5",

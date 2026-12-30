@@ -12,11 +12,13 @@ flowchart LR
 
   subgraph compose["Docker Compose"]
     demo["demo<br/>API + UI, Node.js 24"]
-    nominatim["nominatim<br/>OSM + PostgreSQL/PostGIS"]
+    nominatim["nominatim<br/>Geocoder OSM"]
+    db[("nominatim-db<br/>PostgreSQL/PostGIS")]
     redis[("redis<br/>cache")]
     sqlite[("./data/*.sqlite<br/>chỉ đọc")]
     init["4 job init<br/>chạy một lần"]
     demo -->|tìm tọa độ| nominatim
+    nominatim --> db
     demo <-->|kết quả đã tra| redis
     demo -->|đổi địa giới, đối chiếu| sqlite
     init -->|tải và tạo| sqlite
@@ -27,6 +29,7 @@ flowchart LR
 |---|---|
 | `demo` | API và UI. Phân tích địa chỉ, lập truy vấn, chấm điểm, đối chiếu |
 | `nominatim` | Tìm trên dữ liệu OSM Việt Nam; nguồn duy nhất của tọa độ |
+| `nominatim-db` | PostgreSQL/PostGIS chứa dữ liệu OSM; có thể thay bằng [server riêng](docs/operations.md#database-của-nominatim) |
 | `redis` | Cache kết quả; Redis lỗi thì API vẫn chạy |
 | `admin-init` | Tạo `admin.sqlite`: danh mục và quan hệ địa giới cũ–mới |
 | `vn-polygon-init` | Tạo `vn-boundaries.sqlite`: ranh giới 34 tỉnh/thành, 3.321 xã/phường/đặc khu |

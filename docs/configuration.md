@@ -37,7 +37,7 @@ Các biến dưới đây nằm trong `.env.example`. Tạo hoặc bổ sung và
 | `GEOCODE_MAX_CONCURRENT` | 4 | Số địa chỉ xử lý cùng lúc, 1–32. Tăng thì phải đo lại tải Nominatim |
 | `GEOCODE_MAX_QUEUE` | 16 | Số request được chờ khi đã đủ lượt xử lý, 0–256; 0 = không cho chờ. Khi vượt quá, `/api/geocode/raw` và `/api/geocode/compact` trả 429 kèm `Retry-After`, còn `/api/geocode` trả 200 với `GEOCODING_UNAVAILABLE` và `error_message` là `busy` |
 | `GEOCODE_QUEUE_TIMEOUT_MS` | 5000 | Thời gian chờ tối đa trong hàng đợi, 1–30000 ms; quá hạn thì trả lỗi như khi vượt `GEOCODE_MAX_QUEUE` |
-| `POSTGRES_SHARED_BUFFERS`, `POSTGRES_MAINTENANCE_WORK_MEM`, `POSTGRES_EFFECTIVE_CACHE_SIZE` | 2GB, 1GB, 8GB | Bộ nhớ Postgres của Nominatim, xem [phần chuẩn bị](installation.md#chuẩn-bị-môi-trường) |
+| `POSTGRES_SHARED_BUFFERS`, `POSTGRES_MAINTENANCE_WORK_MEM`, `POSTGRES_EFFECTIVE_CACHE_SIZE` | 2GB, 1GB, 8GB | Bộ nhớ của `nominatim-db`, xem [phần chuẩn bị](installation.md#chuẩn-bị-môi-trường) |
 | `ADDRESS_DEDUP_MODE` | exact (Docker), off (host) | off / exact, gộp request đồng thời trùng chính xác và hỗ trợ batch |
 | `GEOCODE_CACHE_MODE` | off (`.env.example`: read_write) | off / read_only / read_write; chưa hoạt động khi thiếu `GEOCODE_SOURCE_VERSION` |
 | `GEOCODE_CACHE_TTL_SECONDS` | 86400 | TTL kết quả dương, 1–31536000 giây |
@@ -46,7 +46,10 @@ Các biến dưới đây nằm trong `.env.example`. Tạo hoặc bổ sung và
 | `REDIS_URL` | redis://redis:6379 (Docker), redis://127.0.0.1:6379 (host) | `redis://` hoặc `rediss://`; chỉ đổi khi dùng Redis khác. Khi đó `GEOCODE_CACHE_MAX_MEMORY` không có tác dụng, tự cấu hình `maxmemory` và policy bên Redis đó |
 | `REDIS_IMAGE` | redis:7-alpine | image Redis |
 | `GEOCODE_SOURCE_VERSION` | trống | bắt buộc cho cache OSM thật; mã nhận diện snapshot PBF/database đang dùng, gợi ý `vietnam-<dataUpdated trong /api/health>`; đổi khi dữ liệu OSM đổi |
-| `NOMINATIM_PASSWORD` | trống | bắt buộc nếu Nominatim bật; giữ mật khẩu DB đã import |
+| `NOMINATIM_PASSWORD` | trống | bắt buộc nếu Nominatim bật; mật khẩu của `NOMINATIM_DB_USER`. `nominatim-db` chỉ đọc biến này lúc tạo volume, đổi sau đó phải `ALTER ROLE` trong database |
+| `NOMINATIM_DB_HOST`, `NOMINATIM_DB_PORT` | nominatim-db, 5432 | PostgreSQL của Nominatim; đổi khi dùng [server riêng](operations.md#dùng-server-postgresql-khác) |
+| `NOMINATIM_DB_USER` | nominatim | User của database; cần quyền tạo database, role và extension |
+| `NOMINATIM_DB_SSLMODE` | prefer | `sslmode` của libpq; server ngoài nên dùng `require` trở lên |
 | `NOMINATIM_IMAGE` | mediagis/nominatim:5.3 | image provider |
 | `PBF_URL` | Vietnam latest Geofabrik | nguồn import lần đầu |
 | `UPDATE_MODE` | none | chế độ replication Nominatim |

@@ -9,7 +9,7 @@ Sửa `.env` bằng editor trước, sau đó chọn đúng dòng. Các lệnh C
 | `GEOCODER_MODE` | Khởi động / cập nhật | Dừng Nominatim khi không dùng |
 |---|---|---|
 | `nominatim` | `docker compose up -d --build --remove-orphans demo nominatim` | |
-| `off` hoặc `fixture` | `docker compose up -d --build demo` | `docker compose stop nominatim` |
+| `off` hoặc `fixture` | `docker compose up -d --build demo` | `docker compose stop nominatim nominatim-db` |
 
 `off` chỉ tắt geocoder. Có thể đặt các mode nguồn dữ liệu thành off độc lập khi chỉ cần chuyển đổi hành chính.
 
@@ -87,6 +87,37 @@ ma,ten,ten_khac,osm_way_id,toa_do,nguon,xoa,ghi_chu
 - File `output/duong-hem.osc` là đúng nội dung được nạp bằng `nominatim add-data --file`. File này sinh theo trạng thái database lúc chạy, nên lưu CSV chứ không lưu file `.osc`.
 - Đường tự vẽ không nối vào mạng đường OSM, chỉ dùng để tìm địa chỉ, không dùng để định tuyến. Không hỗ trợ Nominatim dùng flatnode file.
 
+## Database của Nominatim
+
+Nominatim không còn chạy PostgreSQL bên trong container của nó. Mặc định nó kết nối tới service `nominatim-db` (PostgreSQL 16 + PostGIS, volume `nominatim-db`), không publish port ra host. `scripts/nominatim-start.sh` thay entrypoint của image: chờ database, import nếu chưa có database `nominatim`, rồi chạy API.
+
+### Chuyển dữ liệu từ bản cũ
+
+Bản cũ lưu database trong volume `nominatim-data`. Trước lần `up` đầu tiên của bản mới, chạy trên macOS/Linux/WSL:
+
+```sh
+bash scripts/migrate-nominatim-db.sh
+bash scripts/start-stack.sh
+```
+
+Script dừng Nominatim, sao chép sang database mới (gồm cả đường đã nạp bằng `sync:roads`) và giữ nguyên volume cũ. Chạy lại được nếu bị ngắt giữa chừng. Bỏ qua bước này thì Nominatim import OSM lại từ đầu, và phải nạp lại CSV đường. Nếu lỡ `up` trước, script sẽ báo server mới đã có database và không sao chép gì. Chỉ xóa volume `nominatim-data` khi đã kiểm tra xong bản mới.
+
+### Dùng server PostgreSQL khác
+
+```dotenv
+NOMINATIM_DB_HOST=db.example.internal
+NOMINATIM_DB_PORT=5432
+NOMINATIM_DB_USER=nominatim
+NOMINATIM_DB_SSLMODE=require
+NOMINATIM_PASSWORD=
+```
+
+- Server cần PostGIS (gồm `postgis_raster`) và `hstore`. User cần quyền tạo database, role và các extension này: import tự tạo database `nominatim` và role chỉ đọc `www-data`. Tên database cố định là `nominatim`; không tạo sẵn database rỗng cùng tên.
+- Chạy bằng `bash scripts/start-stack.sh`: script không khởi động `nominatim-db`. Trên PowerShell chạy `docker compose up -d --no-deps nominatim` rồi `docker compose up -d --build demo`; `up nominatim` không có `--no-deps` sẽ khởi động thêm `nominatim-db` không dùng đến.
+- Đặt server gần container Nominatim: mỗi lượt tìm chạy nhiều truy vấn, nên độ trễ mạng cộng dồn.
+- `POSTGRES_*` chỉ áp dụng cho `nominatim-db`; server riêng tự cấu hình bộ nhớ.
+- Khi import bị ngắt, Nominatim dừng với thông báo thay vì tự xóa database. Kiểm tra rồi tự `DROP DATABASE nominatim` trước khi chạy lại.
+
 ## Dừng, sao lưu và nâng cấp
 
 Các lệnh dùng được trên cả ba OS:
@@ -101,7 +132,7 @@ docker compose up -d demo nominatim
 
 | Dữ liệu | Nơi lưu | Cách giữ lại |
 |---|---|---|
-| OSM/PostgreSQL | named volume `nominatim-data` của Compose project | Backup DB/volume nhất quán khi Nominatim đã dừng, hoặc dùng quy trình backup PostgreSQL phù hợp; không copy file DB đang ghi |
+| OSM/PostgreSQL | named volume `nominatim-db` của Compose project, hoặc server ở `NOMINATIM_DB_HOST` | Backup DB/volume nhất quán khi `nominatim-db` đã dừng, hoặc dùng quy trình backup PostgreSQL phù hợp; không copy file DB đang ghi |
 | GeoNames / WOF / catalog / GIS / điểm nội bộ | `./data` trên host | Dừng các job import và demo trước khi sao chép cả thư mục; giữ metadata nguồn/snapshot |
 | Lựa chọn xác nhận đã lưu | named volume `geocode-cache` | Dừng demo trước khi backup volume; đây là dữ liệu cần giữ, không phải cache dù tên volume là vậy |
 | Cache geocode | named volume `redis-cache` | Không cần backup, tự tạo lại khi có request |

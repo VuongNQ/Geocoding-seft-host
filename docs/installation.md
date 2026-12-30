@@ -13,7 +13,7 @@ Các khối `sh`/`bash` dùng Terminal macOS, Linux hoặc WSL; các khối `pow
 | Phần cứng PoC | 4 vCPU, 16 GB RAM, SSD 100 GB là cấu hình khởi điểm của Nominatim; bốn file SQLite trong `./data` cần thêm khoảng 400 MB, và gấp đôi trong lúc đồng bộ lại |
 | Công cụ host | Git, Docker/Compose; curl hoặc trình duyệt để kiểm thử. Node.js/npm chỉ tùy chọn khi phát triển trên host |
 | Demo | Node.js 24 trong container; HTTP cổng 3000 |
-| Nominatim | `mediagis/nominatim:5.3`, PostgreSQL 16/PostGIS nội bộ |
+| Nominatim | `mediagis/nominatim:5.3`; PostgreSQL 16/PostGIS ở container riêng `nominatim-db` |
 | GeoNames / WOF / catalog / GIS | Các job init Docker dùng Node.js 24, npm dependency `adm-zip`, Git và SQLite; không cần database server riêng |
 
 Máy host **không cần cài Node.js, npm, PostgreSQL hoặc PostGIS để triển khai Docker**. Các runtime/dependency nằm trong image tương ứng. Node.js >=24 và npm trên host chỉ cần cho fixture, chạy test, batch/benchmark hoặc sync thủ công ngoài Docker.
@@ -31,7 +31,7 @@ df -h .
 
 Trên Docker Desktop, kiểm tra giới hạn RAM/CPU/disk của VM Docker, không chỉ thông số MacBook. Với host giới hạn RAM (ví dụ 16 GB), nên theo dõi tài nguyên khi import Nominatim. Đồng bộ SQLite là tác vụ độc lập, có thể chuẩn bị song song nếu đủ tài nguyên.
 
-Nếu Docker chỉ có khoảng 8 GB RAM, đặt trong `.env`: `POSTGRES_SHARED_BUFFERS=1GB`, `POSTGRES_MAINTENANCE_WORK_MEM=512MB`, `POSTGRES_EFFECTIVE_CACHE_SIZE=4GB`. Đổi các biến này sẽ tạo lại container Nominatim ở lần `up` tiếp theo nhưng giữ volume. Import lần đầu vẫn nên có 16 GB: tăng ở Docker Desktop → Settings → Resources → Memory.
+Nếu Docker chỉ có khoảng 8 GB RAM, đặt trong `.env`: `POSTGRES_SHARED_BUFFERS=1GB`, `POSTGRES_MAINTENANCE_WORK_MEM=512MB`, `POSTGRES_EFFECTIVE_CACHE_SIZE=4GB`. Đổi các biến này sẽ tạo lại container `nominatim-db` ở lần `up` tiếp theo nhưng giữ volume. Import lần đầu vẫn nên có 16 GB: tăng ở Docker Desktop → Settings → Resources → Memory.
 
 `--remove-orphans` (có sẵn trong `start-stack.sh`) xóa container của service không còn trong `compose.yaml`, ví dụ `address-parser` của bản dùng Libpostal; không xóa volume.
 
@@ -141,7 +141,8 @@ Không cần `npm ci`, `npm run sync:geonames`, `npm run sync:wof` hoặc `npm r
 
 | Service | Resource | Nơi lưu |
 |---|---|---|
-| `nominatim` | Image PostgreSQL/PostGIS/Nominatim, Vietnam PBF và chỉ mục OSM | Volume `nominatim-data` (DB) |
+| `nominatim` | Image Nominatim, Vietnam PBF | Không lưu gì, dữ liệu nằm ở `nominatim-db` |
+| `nominatim-db` | PostgreSQL/PostGIS, dữ liệu và chỉ mục OSM | Volume `nominatim-db` |
 | `geonames-init` | VN.zip và chỉ mục GeoNames | `./data/geonames.sqlite` |
 | `wof-init` | WOF Việt Nam (kèm boundary mặc định) | `./data/whosonfirst.sqlite` |
 | `vn-polygon-init` | Vietnamese Provinces Database GIS v5.2.0 | `./data/vn-boundaries.sqlite` |
@@ -202,7 +203,7 @@ Checklist nghiệm thu cài đặt:
 
 | Kiểm tra | Kết quả mong đợi |
 |---|---|
-| `docker compose ps -a` | nominatim chạy/healthy, demo chạy, 4 job init Exited (0) |
+| `docker compose ps -a` | nominatim và nominatim-db chạy/healthy, demo chạy, 4 job init Exited (0) |
 | `GET /api/health` | HTTP 200, `ready: true`, `mode: nominatim`, `addressParserMode: rules` |
 | GeoNames | `geonames.status: ready` trong health, có `snapshot` |
 | WOF | `whosonfirst.status: ready` trong health; `boundaries.status: ready` nếu đã import boundary |
@@ -215,7 +216,7 @@ Checklist nghiệm thu cài đặt:
 
 ## Nâng cấp từ bản đang chạy
 
-Dùng đúng thư mục/Compose project hiện tại để tái sử dụng volume `nominatim-data`. Kiểm tra `git status` và lưu thay đổi local trước khi chuyển nhánh; không vượt qua các cảnh báo ghi đè.
+Dùng đúng thư mục/Compose project hiện tại để tái sử dụng volume `nominatim-db`. Nếu đang nâng cấp từ bản dùng volume `nominatim-data`, [chuyển dữ liệu](operations.md#chuyển-dữ-liệu-từ-bản-cũ) trước khi `up`. Kiểm tra `git status` và lưu thay đổi local trước khi chuyển nhánh; không vượt qua các cảnh báo ghi đè.
 
 ```sh
 git status --short

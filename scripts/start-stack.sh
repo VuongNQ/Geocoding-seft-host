@@ -17,9 +17,15 @@ if [[ "$provider" == nominatim && -z "$(config_value NOMINATIM_PASSWORD '')" ]];
 fi
 services=(demo)
 if [[ "$provider" == nominatim ]]; then
-  services+=(nominatim)
+  database=$(config_value NOMINATIM_DB_HOST nominatim-db)
+  if [[ "${database:-nominatim-db}" == nominatim-db ]]; then
+    services+=(nominatim)
+  else
+    # Another database server: do not start the bundled nominatim-db.
+    docker compose up -d --no-deps nominatim
+  fi
 else
-  docker compose stop nominatim
+  docker compose stop nominatim nominatim-db
 fi
 if [[ "$provider" == nominatim && "$(config_value GEOCODE_CACHE_MODE off)" != off && -z "$(config_value GEOCODE_SOURCE_VERSION '')" ]]; then
   echo 'Cache inactive: set GEOCODE_SOURCE_VERSION in .env' >&2
