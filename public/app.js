@@ -182,7 +182,7 @@ function renderWof(observation) {
   const messages = {
     no_match: 'Chưa tìm thấy địa danh.',
     disabled: 'Đã tắt đối chiếu.',
-    unavailable: 'Chưa đọc được chỉ mục. Chạy npm run sync:wof rồi restart demo.',
+    unavailable: 'Chưa đọc được chỉ mục. Chạy wof-init rồi restart demo.',
   };
   if (!observation || messages[observation.status]) {
     $('wof-status').textContent = messages[observation?.status] ?? 'Chưa có dữ liệu.';

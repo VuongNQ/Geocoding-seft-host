@@ -1,3 +1,4 @@
+import type { ServerResponse } from 'node:http';
 import type { createApiKey } from './modules/auth/index.ts';
 import type { createAddressConfirmations } from './modules/confirmations/index.ts';
 import {
@@ -22,10 +23,12 @@ import type { Config } from './modules/shared/index.ts';
 
 interface Dependencies {
   config: Config;
-  service: ReturnType<typeof createGeocodeService>;
+  service: Awaited<ReturnType<typeof createGeocodeService>>;
   apiKey: ReturnType<typeof createApiKey>;
-  confirmations: ReturnType<typeof createAddressConfirmations>;
+  confirmations: Awaited<ReturnType<typeof createAddressConfirmations>>;
+  databaseStatus: () => Promise<DatabaseStatus>;
 }
+export type DatabaseStatus = 'ready' | 'unavailable' | 'disabled';
 interface AddressContext extends JsonContext {
   address: string;
 }
@@ -38,6 +41,9 @@ const isAddress = (value: unknown): value is string =>
   typeof value === 'string' && /[\p{L}\p{N}]/u.test(value) && value.length <= 500;
 const isOptionalDate = (value: unknown): boolean =>
   value === undefined || (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value));
+
+const sendUnconfirmed = (response: ServerResponse) =>
+  send(response, 409, { error: 'confirmation_unavailable' });
 
 function withAddress(handle: Handler<AddressContext>): Handler<JsonContext> {
   return (context) => {
@@ -59,10 +65,17 @@ function withMapOption(handle: Handler<MapContext>): Handler<AddressContext> {
 }
 
 // What each route of src/api.ts does once its request has been accepted.
-export function createHandlers({ config, service, apiKey, confirmations }: Dependencies) {
+export function createHandlers({
+  config,
+  service,
+  apiKey,
+  confirmations,
+  databaseStatus,
+}: Dependencies) {
   const { adminResolver, lookUp, provider } = service;
   // /api/health needs no key, so repeated calls must not add load on Nominatim.
   const providerStatus = shareFor(1000, () => provider.status());
+  const sharedDatabaseStatus = shareFor(1000, databaseStatus);
   // Synthetic coordinates must not pass for real ones where they are stored.
   const providerName = provider.mode === 'fixture' ? 'fixture' : 'nominatim';
 
@@ -71,7 +84,7 @@ export function createHandlers({ config, service, apiKey, confirmations }: Depen
     return (context) => {
       const { request, response } = context;
       if (confirmations.status().status !== 'ready') {
-        return send(response, 409, { error: 'confirmation_unavailable' });
+        return sendUnconfirmed(response);
       }
       if (!confirmations.authorized(request.headers.authorization)) {
         return send(response, 401, { error: 'unauthorized' });
@@ -81,6 +94,13 @@ export function createHandlers({ config, service, apiKey, confirmations }: Depen
   }
 
   const health: RouteHandler = async (_request, response) => {
+    const database = await sharedDatabaseStatus();
+    // These sources know if they were loaded at startup, not if they can still be read. The
+    // administrative catalog is held in memory and needs no database after that.
+    const readable = <T extends { status: string }>(source: T) =>
+      database === 'unavailable' && source.status === 'ready'
+        ? { ...source, status: 'unavailable' }
+        : source;
     const details = {
       apiKeyRequired: apiKey.required,
       mode: provider.mode,
@@ -90,17 +110,18 @@ export function createHandlers({ config, service, apiKey, confirmations }: Depen
       confidenceScoringMode: config.confidenceScoring,
       confidenceMinScore: config.confidenceMinScore,
       confidenceMinMargin: config.confidenceMinMargin,
-      addressConfirmation: confirmations.status(),
+      database: { status: database },
+      addressConfirmation: readable(confirmations.status()),
       localAddressPoints: service.localPoints.status(),
       adaptiveSearchMode: config.adaptiveSearch,
       vnNormalizationMode: config.vnNormalization,
       contextSearchMode: config.contextSearch,
       ruralSearchMode: config.ruralSearch,
-      geonames: service.observer.status(),
-      whosonfirst: service.wofObserver.status(),
-      vnPolygon: service.vnPolygon.status(),
+      geonames: readable(service.observer.status()),
+      whosonfirst: readable(service.wofObserver.status()),
+      vnPolygon: readable(service.vnPolygon.status()),
       administrative: adminResolver.status(),
-      cache: service.cache.status(),
+      cache: { ...service.cache.status(), osmVersion: service.osmVersion?.current() ?? null },
       dedup: service.dedup.status(),
       metrics: service.metrics,
     };
@@ -152,7 +173,7 @@ export function createHandlers({ config, service, apiKey, confirmations }: Depen
       return receipt ? { ...shown, confirmationReceipt: receipt } : shown;
     });
     const saved = confirmations.authorized(request.headers.authorization)
-      ? confirmations.lookup(address)
+      ? await confirmations.lookup(address)
       : null;
     return send(response, 200, {
       ...result,
@@ -184,13 +205,16 @@ export function createHandlers({ config, service, apiKey, confirmations }: Depen
     return send(response, 200, { address, ...result, convertedAddress });
   }
 
-  function confirm({ response, address, data }: AddressContext) {
-    const saved = confirmations.confirm(address, data.receipt);
+  async function confirm({ response, address, data }: AddressContext) {
+    const saved = await confirmations.confirm(address, data.receipt);
+    if (saved.status === 'unavailable') return sendUnconfirmed(response);
     return send(response, saved.status === 'saved' ? 200 : 400, saved);
   }
 
-  function confirmed({ response, address }: AddressContext) {
-    return send(response, 200, confirmations.lookup(address));
+  async function confirmed({ response, address }: AddressContext) {
+    const saved = await confirmations.lookup(address);
+    if (saved.status === 'unavailable') return sendUnconfirmed(response);
+    return send(response, 200, saved);
   }
 
   return {

@@ -245,12 +245,12 @@ export interface ReverseValidation {
 
 // What geocode() needs from the other modules, so that tests can pass simple stand-ins.
 export interface PlaceObserver {
-  observe(plan: QueryPlan): GeonamesObservation;
+  observe(plan: QueryPlan): Promise<GeonamesObservation>;
 }
 
 export interface PointObserver {
-  observe(plan: QueryPlan): WofObservation;
-  checkPoint?(observation: WofObservation, lat: number, lon: number): WofPointCheck;
+  observe(plan: QueryPlan): Promise<WofObservation>;
+  checkPoint?(observation: WofObservation, lat: number, lon: number): Promise<WofPointCheck>;
 }
 
 export interface PolygonObserver {
@@ -259,9 +259,10 @@ export interface PolygonObserver {
     conversion: Conversion | null | undefined,
     preferred: Candidate | null,
     providerMode: Provider['mode'],
-  ): PolygonObservation;
+  ): Promise<PolygonObservation>;
   // Both return null when unsure, and when polygons may not change a result.
-  provinceAt?(lat: number, lon: number): string | null;
+  // provinceAt rejects with PolygonUnavailableError when the polygons cannot be read.
+  provinceAt?(lat: number, lon: number): Promise<string | null>;
   // west, south, east, north
   wardBox?(code: string): number[] | null;
 }

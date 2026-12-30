@@ -106,7 +106,7 @@ Các con số là mặc định. Giới hạn 36 gồm `GEOCODE_MAX_CONCURRENT` 
 
 - **Tọa độ chỉ lấy từ Nominatim/OSM.** Các nguồn khác chỉ giúp lập truy vấn, bổ sung tên tỉnh hoặc đối chiếu.
 - **Không đoán khi mơ hồ.** Xã cũ bị chia hoặc điểm không đủ ngưỡng thì trả `needs_review`. `POST /api/geocode` không có trạng thái này nên trả tọa độ với `is_approximate_location=true`.
-- **Nguồn phụ lỗi thì vẫn chạy.** Thiếu GeoNames, WOF, GIS hoặc Redis không làm hỏng tra cứu; xem trạng thái ở `/api/health`.
+- **Nguồn phụ lỗi thì vẫn chạy.** Thiếu GeoNames, WOF, GIS hoặc Redis không làm hỏng tra cứu; xem trạng thái ở `/api/health`. Riêng khi GIS đã nạp mà mất kết nối PostgreSQL, địa chỉ cần ranh giới để ra kết quả được coi là tra cứu dở dang.
 - **Tra cứu dở dang không được coi là không tìm thấy.** Kết quả này không được lưu cache.
 
 ## Quan hệ với 101-hds-drs-map
@@ -121,10 +121,11 @@ Các con số là mặc định. Giới hạn 36 gồm `GEOCODE_MAX_CONCURRENT` 
 | `src/handlers.ts` | Việc của từng route: kiểm tra dữ liệu, gọi module, tạo response |
 | `src/modules/address/` | Phân tích và chuẩn hóa địa chỉ Việt Nam, khóa địa chỉ |
 | `src/modules/administrative/` | Chuyển đổi địa giới cũ và mới |
+| `src/modules/database/` | Kết nối PostgreSQL tới database `geodata` |
 | `src/modules/geodata/` | Đọc GeoNames, WOF, GIS Việt Nam, điểm địa chỉ cục bộ, hình học ranh giới |
 | `src/modules/geocoding/` | Lập truy vấn, gọi Nominatim, kiểm tra và chấm điểm ứng viên, dạng kết quả rút gọn |
 | `src/modules/cache/` | Cache Redis, gộp yêu cầu trùng và hàng đợi |
-| `src/modules/confirmations/` | Lưu lựa chọn của người vận hành |
+| `src/modules/confirmations/` | Lưu lựa chọn của người vận hành vào database `geodata` |
 | `src/modules/auth/` | API key |
 | `src/modules/http/` | Các bước chung của route JSON, gửi response và lỗi, header bảo mật, file của trang web |
 | `src/modules/shared/` | Cấu hình và hàm dùng chung |

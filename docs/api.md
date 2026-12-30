@@ -136,6 +136,7 @@ Ví dụ response từ fixture (tọa độ giả lập, catalog hardcode legacy
 - `routingEligible=false` được giữ để không tự động đưa tọa độ đại diện hoặc giả lập vào lộ trình. `candidate` là đề xuất, không đồng nghĩa địa chỉ đã được người vận hành xác minh. Kết quả cập nhật hành chính và kết quả chọn tọa độ độc lập: có thể xác định địa chỉ mới nhưng chưa chọn được tọa độ (hoặc ngược lại).
 - Không có biến môi trường mới. Khuyến nghị `ADMIN_RESOLVER_MODE=apply` và `CONFIDENCE_SCORING_MODE=apply`. Mọi ngưỡng scoring đều lấy từ cấu hình hiện tại. Lỗi request và lỗi upstream giữ nguyên HTTP status như API đầy đủ, trừ trường hợp tra cứu dở dang bên dưới.
 - Nominatim lỗi hoặc hết thời gian giữa chừng khi chưa có ứng viên nào: trả HTTP 503 `{"error":"search_incomplete","reason":"upstream_timeout"}` kèm `Retry-After`. Hãy gọi lại sau, không ghi nhận là không tìm thấy. Nếu đã có ứng viên, vẫn trả 200 với `status=needs_review` và `reason=search_incomplete`. API đầy đủ luôn trả 200 kèm `searchStatus: partial`.
+- Mất kết nối PostgreSQL khi kết quả cần ranh giới GIS (`VN_POLYGON_MODE=apply`): xử lý như trên, với lý do `database_unavailable`. Địa chỉ không cần ranh giới vẫn có kết quả bình thường.
 - Khi bên gọi ngắt kết nối, service dừng tra cứu và trả lại lượt xử lý, trừ khi có request khác đang chờ cùng địa chỉ.
 
 Ví dụ một phần response `needs_review` từ fixture (tọa độ đại diện giả lập của khu vực, không phải vị trí số nhà):
@@ -220,14 +221,14 @@ Bật khi cần tái sử dụng lựa chọn đã được người vận hành
    ```
 
 2. Tạo lại demo: `docker compose up -d --build --no-deps demo`. Không cần import lại OSM, GeoNames, WOF hay catalog hành chính.
-3. Kiểm tra `/api/health`: `addressConfirmation.status=ready`. Nếu token thiếu/ngắn hoặc không mở được SQLite, tính năng xác nhận không sẵn sàng; geocoding vẫn hoạt động. Fixture không cấp phiếu và không lưu điểm giả lập.
+3. Kiểm tra `/api/health`: `addressConfirmation.status=ready`. Nếu token thiếu/ngắn hoặc không kết nối được PostgreSQL, tính năng xác nhận không sẵn sàng; geocoding vẫn hoạt động. Fixture không cấp phiếu và không lưu điểm giả lập.
 4. Trong demo nhập token, chọn nút **Xác nhận** bên cạnh ứng viên đã kiểm tra. Có thể dùng **Tra lựa chọn đã lưu** để tra lại mà không gọi Nominatim.
 
 API:
 - `POST /api/geocode/raw` trả `candidates[].confirmationReceipt` cho ứng viên có tọa độ hợp lệ, không mâu thuẫn hành chính. Phiếu ký số có hạn 20 phút, gắn với địa chỉ đầu vào và đúng ứng viên đã trả về. Không chấp nhận lat/lon do client tự gửi. Nếu có Bearer token hợp lệ, response cũng trả `confirmedAddress` khi đã có lựa chọn.
 - `POST /api/geocode/confirm`: header `Authorization: Bearer <token>`, body `{"address":"...","receipt":"..."}`. Trả `status=saved` và `confirmedAddress`. Lưu lại cùng địa chỉ sẽ thay lựa chọn trước đó.
 - `POST /api/geocode/confirmed`: cùng header, body `{"address":"..."}`. Trả `status=found` hoặc `no_match`. **Không gọi provider/parser**; có thể tra ngay cả khi `GEOCODER_MODE=off`. Đây là đường tra cứu tiết kiệm chi phí cho địa chỉ lặp lại. Nếu no_match, phía gọi tiếp tục API geocode bình thường.
-- Mã trạng thái 401 khi token không hợp lệ, 409 khi dịch vụ xác nhận chưa sẵn sàng, 400 khi phiếu không hợp lệ/hết hạn.
+- Mã trạng thái 401 khi token không hợp lệ, 409 khi dịch vụ xác nhận chưa sẵn sàng hoặc PostgreSQL mất kết nối, 400 khi phiếu không hợp lệ/hết hạn.
 
 Ví dụ với curl và jq (kiểm tra ứng viên trước khi chọn index; không tự động xác nhận kết quả đầu):
 
@@ -252,7 +253,7 @@ curl -fsS http://localhost:3000/api/geocode/confirmed \
 unset TOKEN RECEIPT
 ```
 
-SQLite lưu hash của toàn bộ địa chỉ (giữ dấu, chữ hoa/thường, số nhà, hẻm và địa giới; chỉ chuẩn hóa Unicode và khoảng trắng như inputKey), ứng viên, thời điểm lựa chọn và mức precision gốc. Không áp dụng fuzzy match, alias trước/sau sáp nhập hoặc lựa chọn của địa chỉ gần giống. Không đưa lựa chọn xác nhận vào bộ điểm độc lập; không dùng lại phiếu trong cache/dedup. Dữ liệu lưu trên volume `geocode-cache` tồn tại sau restart; bảo vệ và backup file như dữ liệu cá nhân. Dùng API trong mạng nội bộ có kiểm soát hoặc HTTPS, không công khai token. Nếu cần nhiều đơn vị vận hành, phân quyền theo người dùng hoặc lịch sử duyệt, cần một DB và cơ chế xác thực tập trung riêng.
+Bảng `confirmations.address` trong database `geodata` lưu hash của toàn bộ địa chỉ (giữ dấu, chữ hoa/thường, số nhà, hẻm và địa giới; chỉ chuẩn hóa Unicode và khoảng trắng như inputKey), ứng viên, thời điểm lựa chọn và mức precision gốc. Không áp dụng fuzzy match, alias trước/sau sáp nhập hoặc lựa chọn của địa chỉ gần giống. Không đưa lựa chọn xác nhận vào bộ điểm độc lập; không dùng lại phiếu trong cache/dedup. Dữ liệu tồn tại sau restart và được backup cùng server PostgreSQL; bảo vệ như dữ liệu cá nhân. Dùng API trong mạng nội bộ có kiểm soát hoặc HTTPS, không công khai token. Nếu cần nhiều đơn vị vận hành, phân quyền theo người dùng hoặc lịch sử duyệt, cần một DB và cơ chế xác thực tập trung riêng.
 
 ## API bằng PowerShell (UTF-8)
 

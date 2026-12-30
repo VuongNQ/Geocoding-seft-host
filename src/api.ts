@@ -1,8 +1,9 @@
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { createHandlers } from './handlers.ts';
+import { createHandlers, type DatabaseStatus } from './handlers.ts';
 import { createApiKey } from './modules/auth/index.ts';
 import { createAddressConfirmations } from './modules/confirmations/index.ts';
+import { openDatabase } from './modules/database/index.ts';
 import { createGeocodeService } from './modules/geocoding/index.ts';
 import {
   createJsonRoute,
@@ -16,14 +17,38 @@ import { readConfig } from './modules/shared/index.ts';
 
 const config = readConfig();
 const apiKey = createApiKey(process.env.GEOCODE_API_KEY);
-const confirmations = createAddressConfirmations({
+const needsDatabase =
+  config.geonames !== 'off' ||
+  config.wof !== 'off' ||
+  config.vnPolygon !== 'off' ||
+  config.addressConfirmation !== 'off' ||
+  // Holds the version of the OSM data that the cache keys need.
+  (config.cache !== 'off' && config.provider !== 'fixture') ||
+  ['observe', 'apply'].includes(config.admin);
+// The sources are only opened here, so a database that is still starting is worth a wait.
+const db = needsDatabase
+  ? await openDatabase(process.env, { waitMs: 30_000, queryTimeoutMs: 3000 }).catch((error) => {
+      console.error('Database unavailable, restart once it is ready:', error.message);
+      return null;
+    })
+  : null;
+const confirmations = await createAddressConfirmations({
   mode: config.addressConfirmation,
   providerMode: config.provider,
   token: process.env.ADDRESS_CONFIRMATION_TOKEN,
-  path: process.env.ADDRESS_CONFIRMATION_DB ?? 'data/cache/address-confirmations.sqlite',
+  db,
 });
-const service = createGeocodeService(config);
-const handlers = createHandlers({ config, service, apiKey, confirmations });
+const service = await createGeocodeService(config, db);
+async function databaseStatus(): Promise<DatabaseStatus> {
+  if (!needsDatabase || !process.env.PGHOST) return 'disabled';
+  // Null: it could not be opened, which is only tried at startup.
+  if (!db) return 'unavailable';
+  return db.query('SELECT 1').then(
+    () => 'ready',
+    () => 'unavailable',
+  );
+}
+const handlers = createHandlers({ config, service, apiKey, confirmations, databaseStatus });
 
 // API key, JSON content type, free slot, body, then the handler.
 const jsonRoute = createJsonRoute({

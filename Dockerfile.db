@@ -1,0 +1,4 @@
+# PostgreSQL and PostGIS for Nominatim. Same major version as inside mediagis/nominatim:5.3.
+FROM postgres:16-bookworm
+RUN apt-get update && apt-get install -y --no-install-recommends postgresql-16-postgis-3 \
+    && rm -rf /var/lib/apt/lists/*

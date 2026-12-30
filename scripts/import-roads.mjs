@@ -390,7 +390,7 @@ async function main() {
   inNominatim(['nominatim', 'add-data', '--file', target]);
   inNominatim(['nominatim', 'index']);
   console.log(
-    'Đã nạp. Đổi GEOCODE_SOURCE_VERSION trong .env rồi chạy "docker compose up -d demo" để bỏ cache cũ.',
+    'Đã nạp. Đổi nhãn osm_version trong database geodata để bỏ cache cũ, xem docs/operations.md.',
   );
 }
 

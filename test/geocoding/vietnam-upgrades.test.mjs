@@ -1,9 +1,5 @@
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { DatabaseSync } from 'node:sqlite';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { createAdminResolver } from '../../src/modules/administrative/admin-resolver.ts';
 import { createAddressParser } from '../../src/modules/address/address-parser.ts';
 import { geocode, queryPlan } from '../../src/modules/geocoding/geocode.ts';
@@ -13,39 +9,27 @@ import {
   MAX_QUERY_VARIANTS,
 } from '../../src/modules/geocoding/query-planner.ts';
 import { readConfig } from '../../src/modules/shared/config.ts';
+import { publishCatalog, startGeodata } from '../helpers/geodata.mjs';
 
-function withCatalog(t) {
-  const dir = mkdtempSync(join(tmpdir(), 'drs-vn-upgrades-'));
-  const path = join(dir, 'catalog.sqlite');
-  const db = new DatabaseSync(path);
-  db.exec(
-    "CREATE TABLE snapshot(date,sha256); INSERT INTO snapshot VALUES ('2026-09-20','fixture'); CREATE TABLE ward(code,name,province_code,province,resolution); CREATE TABLE mapping(old_code,old_ward,old_district,old_province,new_code,scope,old_alias); BEGIN",
+const { db } = await startGeodata({ after });
+
+async function withCatalog() {
+  await publishCatalog(
+    db,
+    [
+      ['00001', 'Phường Mới A', '79', 'Thành phố Hồ Chí Minh'],
+      ['00002', 'Phường Mới B', '79', 'Thành phố Hồ Chí Minh'],
+      ['00003', 'Xã Mới C', '92', 'Tỉnh Mẫu Mới'],
+    ],
+    [
+      ['10001', 'Phường 6', 'Quận 8', 'TP. Hồ Chí Minh', '00001', 'toàn bộ'],
+      ['10002', 'Phường 5', 'Quận 8', 'TP. Hồ Chí Minh', '00001', 'một phần'],
+      ['10002', 'Phường 5', 'Quận 8', 'TP. Hồ Chí Minh', '00002', 'một phần'],
+      ['10003', 'Phường Mẫu', 'Thị xã Mẫu', 'Tỉnh Mẫu', '00003', 'toàn bộ'],
+      ['10004', 'Xã Mẫu', 'Huyện Mẫu', 'Tỉnh Mẫu', '00003', 'toàn bộ'],
+    ],
   );
-  const w = db.prepare('INSERT INTO ward VALUES (?,?,?,?,?)');
-  const m = db.prepare('INSERT INTO mapping VALUES (?,?,?,?,?,?,?)');
-  w.run('00001', 'Phường Mới A', '79', 'Thành phố Hồ Chí Minh', 'fixture');
-  w.run('00002', 'Phường Mới B', '79', 'Thành phố Hồ Chí Minh', 'fixture');
-  w.run('00003', 'Xã Mới C', '92', 'Tỉnh Mẫu Mới', 'fixture');
-  for (let i = 4; i <= 3321; i++)
-    w.run(String(i).padStart(5, '0'), 'Xã giả ' + i, '01', 'Tỉnh giả', 'fixture');
-  const rows = [
-    ['10001', 'Phường 6', 'Quận 8', 'TP. Hồ Chí Minh', '00001', 'toàn bộ', null],
-    ['10002', 'Phường 5', 'Quận 8', 'TP. Hồ Chí Minh', '00001', 'một phần', null],
-    ['10002', 'Phường 5', 'Quận 8', 'TP. Hồ Chí Minh', '00002', 'một phần', null],
-    ['10003', 'Phường Mẫu', 'Thị xã Mẫu', 'Tỉnh Mẫu', '00003', 'toàn bộ', null],
-    ['10004', 'Xã Mẫu', 'Huyện Mẫu', 'Tỉnh Mẫu', '00003', 'toàn bộ', null],
-  ];
-  for (const r of rows) m.run(...r);
-  for (let i = rows.length; i < 10618; i++)
-    m.run('19999', 'Xã giả', 'Huyện giả', 'Tỉnh giả', '00004', 'toàn bộ', null);
-  db.exec('COMMIT');
-  db.close();
-  const resolver = createAdminResolver({ mode: 'apply', path });
-  t.after(() => {
-    resolver.close();
-    rmSync(dir, { recursive: true, force: true });
-  });
-  return { resolver, path };
+  return { resolver: await createAdminResolver({ mode: 'apply', db }) };
 }
 const noResults = { mode: 'fixture', search: async () => [] };
 const row = (name, address, extra = {}) => ({
@@ -59,7 +43,7 @@ const row = (name, address, extra = {}) => ({
 });
 
 test('priority 1: normalized numeric wards, district, placeholders, separated house and street; flags validated', async (t) => {
-  const { resolver } = withCatalog(t);
+  const { resolver } = await withCatalog();
   const input = '174, Đường Mẫu, P.06, -, Q.08, HCM';
   const result = await geocode(input, noResults, null, undefined, null, {
     adminResolver: resolver,
@@ -78,7 +62,7 @@ test('priority 1: normalized numeric wards, district, placeholders, separated ho
 });
 
 test('priority 1: whole relation versus split and ward type mismatch; no forced conversion', async (t) => {
-  const { resolver, path } = withCatalog(t);
+  const { resolver } = await withCatalog();
   const split = resolver.convert(['Phường 05', 'Quận 08', 'HCM']);
   assert.equal(split.status, 'ambiguous');
   assert.deepEqual(split.candidates.map((c) => c.code).sort(), ['00001', '00002']);
@@ -88,16 +72,12 @@ test('priority 1: whole relation versus split and ward type mismatch; no forced 
   assert.equal(historic.reason, 'historical_ward_type_mismatch');
   assert.equal(historic.mapping, undefined);
   assert.equal(resolver.convert(['Phường 11', 'Quận 8', 'HCM']).status, 'unresolved');
-  const legacy = createAdminResolver({ mode: 'apply', path, enhanced: false });
-  try {
-    assert.equal(legacy.convert(['Xã Mẫu', 'Thị xã Mẫu', 'Tỉnh Mẫu']).status, 'unresolved');
-  } finally {
-    legacy.close();
-  }
+  const legacy = await createAdminResolver({ mode: 'apply', db, enhanced: false });
+  assert.equal(legacy.convert(['Xã Mẫu', 'Thị xã Mẫu', 'Tỉnh Mẫu']).status, 'unresolved');
 });
 
 test('priority 2: split queries independently cover both targets, cannot suggest a house from hypothesis', async (t) => {
-  const { resolver } = withCatalog(t);
+  const { resolver } = await withCatalog();
   const provider = {
     mode: 'fixture',
     search: async (q) =>
@@ -141,7 +121,7 @@ test('priority 2: split queries independently cover both targets, cannot suggest
 });
 
 test('priority 2: missing ward permits district-only review, not a fabricated mapping', async (t) => {
-  const { resolver } = withCatalog(t);
+  const { resolver } = await withCatalog();
   const result = await geocode('12 Mẫu, P.11, Q.8, HCM', noResults, null, undefined, null, {
     adminResolver: resolver,
   });
@@ -152,7 +132,7 @@ test('priority 2: missing ward permits district-only review, not a fabricated ma
 });
 
 test('priority 2: verified ward boundary bias and OSM name aliases, wrong province and oversized box rejected', async (t) => {
-  const { resolver } = withCatalog(t);
+  const { resolver } = await withCatalog();
   const input = '12 Tên Cũ, P.06, Q.8, HCM';
   const mapping = resolver.convert(queryPlan(input).parts).mapping;
   const base = queryPlan(input, { adminMode: 'apply', mapping });
@@ -191,7 +171,7 @@ test('priority 2: verified ward boundary bias and OSM name aliases, wrong provin
 });
 
 test('priority 3: village and household groups parsed separately without inventing a house number', async (t) => {
-  const { resolver } = withCatalog(t);
+  const { resolver } = await withCatalog();
   const parser = createAddressParser();
   const input = 'Tổ 2, Khóm Mẫu Nhỏ, X. Mẫu, H. Mẫu, Tỉnh Mẫu';
   const result = await geocode(input, noResults, null, parser, null, { adminResolver: resolver });
@@ -203,7 +183,7 @@ test('priority 3: village and household groups parsed separately without inventi
 });
 
 test('priority 3: exact named khóm with complete current chain can be a village candidate only, subgroup cannot', async (t) => {
-  const { resolver } = withCatalog(t);
+  const { resolver } = await withCatalog();
   const provider = {
     mode: 'fixture',
     search: async () => [
@@ -255,9 +235,8 @@ test('priority 3: exact named khóm with complete current chain can be a village
 });
 
 test('observe mode does not use a historical type hypothesis to modify candidate selection', async (t) => {
-  const { path } = withCatalog(t);
-  const resolver = createAdminResolver({ mode: 'observe', path });
-  t.after(() => resolver.close());
+  await withCatalog();
+  const resolver = await createAdminResolver({ mode: 'observe', db });
   const candidate = row('12', {
     house_number: '12',
     road: 'Mẫu',
@@ -308,22 +287,14 @@ test('keeps names that only look like abbreviations', () => {
   assert.equal(queryPlan(raw, { vnNormalization: 'off', ruralSearch: 'off' }).normalized, raw);
 });
 
-test('catalog lookup ignores tone mark placement but not the tone itself', (t) => {
-  const { path } = withCatalog(t);
-  const db = new DatabaseSync(path);
-  db.exec(
-    "UPDATE mapping SET old_ward='Xã Hoà Thuỷ' WHERE old_code='10004'; UPDATE mapping SET old_district='Huyện Hoà' WHERE old_code='10004'",
+test('catalog lookup ignores tone mark placement but not the tone itself', async () => {
+  await withCatalog();
+  await db.query(
+    "UPDATE admin.mapping SET old_ward='Xã Hoà Thuỷ', old_district='Huyện Hoà' WHERE old_code='10004'",
   );
-  db.close();
-  const status = (enhanced, ...parts) => {
-    const resolver = createAdminResolver({ mode: 'apply', path, enhanced });
-    try {
-      return resolver.convert(parts).status;
-    } finally {
-      resolver.close();
-    }
-  };
-  assert.equal(status(true, 'xã HÒA THỦY', 'huyện HÒA', 'Tỉnh Mẫu'), 'exact');
-  assert.equal(status(true, 'xã HÓA THỦY', 'huyện HÒA', 'Tỉnh Mẫu'), 'unresolved');
-  assert.equal(status(false, 'xã HÒA THỦY', 'huyện HÒA', 'Tỉnh Mẫu'), 'unresolved');
+  const status = async (enhanced, ...parts) =>
+    (await createAdminResolver({ mode: 'apply', db, enhanced })).convert(parts).status;
+  assert.equal(await status(true, 'xã HÒA THỦY', 'huyện HÒA', 'Tỉnh Mẫu'), 'exact');
+  assert.equal(await status(true, 'xã HÓA THỦY', 'huyện HÒA', 'Tỉnh Mẫu'), 'unresolved');
+  assert.equal(await status(false, 'xã HÒA THỦY', 'huyện HÒA', 'Tỉnh Mẫu'), 'unresolved');
 });

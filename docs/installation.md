@@ -10,11 +10,11 @@ Các khối `sh`/`bash` dùng Terminal macOS, Linux hoặc WSL; các khối `pow
 |---|---|
 | OS | macOS với Docker Desktop; Windows với Docker Desktop/Linux containers (WSL 2); Linux với Docker Engine + Compose plugin |
 | Docker | Docker Engine/Desktop, Docker Compose V2 >= 2.20.0 (optional dependency); đủ RAM và dung lượng cho import OSM |
-| Phần cứng PoC | 4 vCPU, 16 GB RAM, SSD 100 GB là cấu hình khởi điểm của Nominatim; bốn file SQLite trong `./data` cần thêm khoảng 400 MB, và gấp đôi trong lúc đồng bộ lại |
+| Phần cứng PoC | 4 vCPU, 16 GB RAM, SSD 100 GB là cấu hình khởi điểm của Nominatim; database `geodata` cần thêm dưới 1 GB, kể cả lúc đồng bộ lại |
 | Công cụ host | Git, Docker/Compose; curl hoặc trình duyệt để kiểm thử. Node.js/npm chỉ tùy chọn khi phát triển trên host |
 | Demo | Node.js 24 trong container; HTTP cổng 3000 |
-| Nominatim | `mediagis/nominatim:5.3`, PostgreSQL 16/PostGIS nội bộ |
-| GeoNames / WOF / catalog / GIS | Các job init Docker dùng Node.js 24, npm dependency `adm-zip`, Git và SQLite; không cần database server riêng |
+| Nominatim | `mediagis/nominatim:5.3`; PostgreSQL 16/PostGIS ở container riêng `nominatim-db` |
+| GeoNames / WOF / catalog / GIS | Các job init Docker dùng Node.js 24, npm dependency `adm-zip`, `pg` và Git; lưu trong database `geodata` của `nominatim-db` |
 
 Máy host **không cần cài Node.js, npm, PostgreSQL hoặc PostGIS để triển khai Docker**. Các runtime/dependency nằm trong image tương ứng. Node.js >=24 và npm trên host chỉ cần cho fixture, chạy test, batch/benchmark hoặc sync thủ công ngoài Docker.
 
@@ -29,9 +29,9 @@ docker compose version
 df -h .
 ```
 
-Trên Docker Desktop, kiểm tra giới hạn RAM/CPU/disk của VM Docker, không chỉ thông số MacBook. Với host giới hạn RAM (ví dụ 16 GB), nên theo dõi tài nguyên khi import Nominatim. Đồng bộ SQLite là tác vụ độc lập, có thể chuẩn bị song song nếu đủ tài nguyên.
+Trên Docker Desktop, kiểm tra giới hạn RAM/CPU/disk của VM Docker, không chỉ thông số MacBook. Với host giới hạn RAM (ví dụ 16 GB), nên theo dõi tài nguyên khi import Nominatim. Đồng bộ bốn nguồn còn lại là tác vụ độc lập, có thể chuẩn bị song song nếu đủ tài nguyên.
 
-Nếu Docker chỉ có khoảng 8 GB RAM, đặt trong `.env`: `POSTGRES_SHARED_BUFFERS=1GB`, `POSTGRES_MAINTENANCE_WORK_MEM=512MB`, `POSTGRES_EFFECTIVE_CACHE_SIZE=4GB`. Đổi các biến này sẽ tạo lại container Nominatim ở lần `up` tiếp theo nhưng giữ volume. Import lần đầu vẫn nên có 16 GB: tăng ở Docker Desktop → Settings → Resources → Memory.
+Nếu Docker chỉ có khoảng 8 GB RAM, đặt trong `.env`: `POSTGRES_SHARED_BUFFERS=1GB`, `POSTGRES_MAINTENANCE_WORK_MEM=512MB`, `POSTGRES_EFFECTIVE_CACHE_SIZE=4GB`. Đổi các biến này sẽ tạo lại container `nominatim-db` ở lần `up` tiếp theo nhưng giữ volume. Import lần đầu vẫn nên có 16 GB: tăng ở Docker Desktop → Settings → Resources → Memory.
 
 `--remove-orphans` (có sẵn trong `start-stack.sh`) xóa container của service không còn trong `compose.yaml`, ví dụ `address-parser` của bản dùng Libpostal; không xóa volume.
 
@@ -105,14 +105,14 @@ Lưu file tên chính xác `.env`, UTF-8 (không phải `.env.txt`). Các lệnh
 
 ```dotenv
 # Secret riêng, đặt trước khi chạy lần đầu.
-NOMINATIM_PASSWORD=CHANGE_ME_TO_A_UNIQUE_SECRET
+NOMINATIM_DB_PASSWORD=CHANGE_ME_TO_A_UNIQUE_SECRET
 # Dùng catalog 34 tỉnh/thành để đổi xã, tỉnh cũ sang mới. File mẫu để legacy.
 ADMIN_RESOLVER_MODE=apply
 ```
 
 Nếu đã import Nominatim trước đó, giữ mật khẩu và cấu hình DB đang dùng. Với `ADMIN_RESOLVER_MODE=legacy`, service chỉ đổi được vài địa bàn ghi sẵn trong code và không lọc kết quả lệch xã. Ý nghĩa mọi biến và bộ cấu hình để đo đối chứng: [configuration.md](configuration.md).
 
-`NOMINATIM_URL`, các đường dẫn SQLite và `GEOCODER_MODE=nominatim` đã được Compose cấu hình. Không cần thêm chúng vào `.env` khi chạy Docker. Không commit `.env`; script khởi tạo/import Nominatim có thể hiển thị thông tin nhạy cảm trong log, hãy che secret trước khi chia sẻ.
+`NOMINATIM_URL`, kết nối database `geodata` và `GEOCODER_MODE=nominatim` đã được Compose cấu hình. Không cần thêm chúng vào `.env` khi chạy Docker. Không commit `.env`; script khởi tạo/import Nominatim có thể hiển thị thông tin nhạy cảm trong log, hãy che secret trước khi chia sẻ.
 
 ```sh
 docker compose config --quiet
@@ -141,17 +141,18 @@ Không cần `npm ci`, `npm run sync:geonames`, `npm run sync:wof` hoặc `npm r
 
 | Service | Resource | Nơi lưu |
 |---|---|---|
-| `nominatim` | Image PostgreSQL/PostGIS/Nominatim, Vietnam PBF và chỉ mục OSM | Volume `nominatim-data` (DB) |
-| `geonames-init` | VN.zip và chỉ mục GeoNames | `./data/geonames.sqlite` |
-| `wof-init` | WOF Việt Nam (kèm boundary mặc định) | `./data/whosonfirst.sqlite` |
-| `vn-polygon-init` | Vietnamese Provinces Database GIS v5.2.0 | `./data/vn-boundaries.sqlite` |
-| `admin-init` | Danh mục mã hành chính và quan hệ cũ–mới | `./data/admin.sqlite` (observe/apply) |
+| `nominatim` | Image Nominatim, Vietnam PBF | Không lưu gì, dữ liệu nằm ở `nominatim-db` |
+| `nominatim-db` | PostgreSQL/PostGIS: database `nominatim` (OSM) và `geodata` | Volume `nominatim-db` |
+| `geonames-init` | VN.zip và chỉ mục GeoNames | `geodata`, schema `geonames` |
+| `wof-init` | WOF Việt Nam (kèm boundary mặc định) | `geodata`, schema `wof` |
+| `vn-polygon-init` | Vietnamese Provinces Database GIS v5.2.0 | `geodata`, schema `vn_polygon` |
+| `admin-init` | Danh mục mã hành chính và quan hệ cũ–mới | `geodata`, schema `admin` (observe/apply) |
 | `redis` | Cache kết quả geocode | Volume `redis-cache`; không publish port |
-| `demo` | Node.js, API/UI | Image demo; mount `./data` chỉ đọc; volume `geocode-cache` (lựa chọn xác nhận) ghi được |
+| `demo` | Node.js, API/UI | Image demo; mount `./data` chỉ đọc; lựa chọn xác nhận lưu ở `geodata`, schema `confirmations` |
 
-Bốn job init dùng cùng cấu hình `Dockerfile.data` (Node 24, Git, `npm ci` từ lockfile), chạy một lần và có thể thực thi song song. Mỗi job kiểm tra metadata/schema và các bảng cần thiết của SQLite hiện có; chỉ tải khi thiếu/không đọc được hoặc WOF thiếu geometry khi bật boundary. Đây là kiểm tra readiness nhanh, không phải kiểm định toàn bộ tính toàn vẹn/độ phủ dữ liệu. Dữ liệu cũ được giữ nguyên nếu import hoặc kiểm tra bản mới thất bại. Job exit 0 khi import thành công, reuse hoặc nguồn bị tắt; exit khác 0 sẽ chặn khởi động mới demo. Riêng `vn-polygon-init --init` ghi cảnh báo và cho phép demo chạy nếu không tải hoặc nhập được GIS. Kiểm tra `vnPolygon.status` trong health. Không chạy hai lần import cùng một nguồn đồng thời.
+Bốn job init dùng cùng cấu hình `Dockerfile.data` (Node 24, Git, `npm ci` từ lockfile), chạy một lần và có thể thực thi song song. Mỗi job kiểm tra metadata/schema và các bảng cần thiết trong database `geodata`; chỉ tải khi thiếu/không đọc được hoặc WOF thiếu geometry khi bật boundary. Đây là kiểm tra readiness nhanh, không phải kiểm định toàn bộ tính toàn vẹn/độ phủ dữ liệu. Dữ liệu cũ được giữ nguyên nếu import hoặc kiểm tra bản mới thất bại. Job exit 0 khi import thành công, reuse hoặc nguồn bị tắt; exit khác 0 sẽ chặn khởi động mới demo. Riêng `vn-polygon-init --init` ghi cảnh báo và cho phép demo chạy nếu không tải hoặc nhập được GIS. Kiểm tra `vnPolygon.status` trong health.
 
-Demo chờ cả bốn job init hoàn tất thành công. Nominatim được khởi động độc lập; demo có thể mở UI trong lúc Nominatim còn import và health sẽ báo chưa sẵn sàng. Điều này tránh bắt buộc chờ một import OSM kéo dài. Sau khi job thay thế file, nếu demo đã chạy từ trước và không được recreate, cần `docker compose restart demo` để mở index mới.
+Demo chờ cả bốn job init hoàn tất thành công. Nominatim được khởi động độc lập; demo có thể mở UI trong lúc Nominatim còn import và health sẽ báo chưa sẵn sàng. Điều này tránh bắt buộc chờ một import OSM kéo dài. Sau khi job thay dữ liệu, nếu demo đã chạy từ trước và không được recreate, cần `docker compose restart demo` để dùng dữ liệu mới.
 
 ### Bước 4 — Theo dõi khởi tạo
 
@@ -180,8 +181,6 @@ ssh -L 3000:127.0.0.1:3000 user@vm
 
 Compose chỉ publish demo ở loopback. Nominatim và PostgreSQL/PostGIS không công bố port ra host. Dùng reverse proxy nội bộ có kiểm soát truy cập nếu tích hợp UAT; không công bố API trực tiếp ra Internet.
 
-**Quyền dữ liệu trên Linux:** mặc định job chạy root trong container để ghi bind mount mới. SQLite xuất ra mode 0644, demo đọc read-only. Nếu muốn đồng bộ cả bằng user host, trước lần cài mới tạo `mkdir -p data`, chạy `id -u` và `id -g`, rồi đặt `DATA_INIT_USER=UID:GID` (ví dụ số thực tế `1000:1000`) trong .env. Với thư mục cũ, đảm bảo UID:GID được chọn có quyền ghi thư mục và demo có quyền đọc file; không chmod 777 hoặc thay quyền volume Nominatim. Trên Docker Desktop kiểm tra file sharing của thư mục dự án.
-
 ### Bước 7 — Kiểm tra end-to-end
 
 macOS / Linux / WSL (Windows PowerShell dùng [ví dụ API](api.md#api-bằng-powershell-utf-8)):
@@ -202,7 +201,7 @@ Checklist nghiệm thu cài đặt:
 
 | Kiểm tra | Kết quả mong đợi |
 |---|---|
-| `docker compose ps -a` | nominatim chạy/healthy, demo chạy, 4 job init Exited (0) |
+| `docker compose ps -a` | nominatim và nominatim-db chạy/healthy, demo chạy, 4 job init Exited (0) |
 | `GET /api/health` | HTTP 200, `ready: true`, `mode: nominatim`, `addressParserMode: rules` |
 | GeoNames | `geonames.status: ready` trong health, có `snapshot` |
 | WOF | `whosonfirst.status: ready` trong health; `boundaries.status: ready` nếu đã import boundary |
@@ -215,7 +214,7 @@ Checklist nghiệm thu cài đặt:
 
 ## Nâng cấp từ bản đang chạy
 
-Dùng đúng thư mục/Compose project hiện tại để tái sử dụng volume `nominatim-data`. Kiểm tra `git status` và lưu thay đổi local trước khi chuyển nhánh; không vượt qua các cảnh báo ghi đè.
+Dùng đúng thư mục/Compose project hiện tại để tái sử dụng volume `nominatim-db`. Nếu đang nâng cấp từ bản dùng volume `nominatim-data`, [chuyển dữ liệu](operations.md#chuyển-dữ-liệu-từ-bản-cũ) trước khi `up`. Kiểm tra `git status` và lưu thay đổi local trước khi chuyển nhánh; không vượt qua các cảnh báo ghi đè.
 
 ```sh
 git status --short
@@ -233,16 +232,18 @@ docker compose config --quiet
 docker compose ps -a
 ```
 
-Nếu Nominatim đang chạy, chỉ khởi tạo 4 job và cập nhật demo để không đụng đến Nominatim:
+Bản dùng bốn file SQLite trong `./data` không cần chuyển dữ liệu: job init tải và import lại vào database `geodata`. Bốn file cũ `geonames.sqlite`, `whosonfirst.sqlite`, `vn-boundaries.sqlite`, `admin.sqlite` không còn được dùng, có thể xóa sau khi kiểm tra health.
+
+Nếu Nominatim đang chạy (bỏ `nominatim-db` khỏi lệnh khi dùng server riêng), chỉ khởi tạo 4 job và cập nhật demo để không đụng đến Nominatim:
 
 ```sh
-docker compose up -d --build geonames-init wof-init admin-init vn-polygon-init
+docker compose up -d --build nominatim-db geonames-init wof-init admin-init vn-polygon-init
 docker compose logs -f geonames-init wof-init admin-init vn-polygon-init
 docker compose ps -a geonames-init wof-init admin-init vn-polygon-init
 # Sau khi các job hoàn tất:
 docker compose up -d --build --no-deps demo
 ```
 
-Nếu Nominatim đang dừng, dùng `bash scripts/start-stack.sh` hoặc `docker compose up -d --build --remove-orphans demo nominatim`. SQLite hợp lệ tại ./data sẽ được tái sử dụng.
+Nếu Nominatim đang dừng, dùng `bash scripts/start-stack.sh` hoặc `docker compose up -d --build --remove-orphans demo nominatim`. Dữ liệu hợp lệ trong `geodata` sẽ được tái sử dụng.
 
 Kiểm tra lại theo [bước 7](#bước-7--kiểm-tra-end-to-end). Không chạy `docker compose down -v`, `docker volume rm` hoặc dùng project khác nếu muốn giữ dữ liệu đã import. `docker compose down` không có `-v` sẽ giữ named volume, nhưng vẫn gây gián đoạn.

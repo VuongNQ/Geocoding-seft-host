@@ -1,7 +1,7 @@
-import { DatabaseSync } from 'node:sqlite';
 import { normalizeAdminNumber, expandAdminPrefix } from '../address/index.ts';
 import { getAdministrativeMapping } from './admin-mapping.ts';
 import { foldText, normalizeText, toneKey } from '../shared/index.ts';
+import type { Database } from '../database/index.ts';
 import type {
   AdminBoundary,
   AdminMode,
@@ -90,28 +90,32 @@ function unique<T>(items: T[], key: (item: T) => string): T[] {
   return [...map.values()];
 }
 
-export function createAdminResolver({
+export async function createAdminResolver({
   mode = 'legacy',
-  path = 'data/admin.sqlite',
+  db = null,
   boundary,
   enhanced = true,
-}: { mode?: AdminMode; path?: string; boundary?: AdminBoundary; enhanced?: boolean } = {}) {
-  let db: DatabaseSync | null | undefined,
-    snapshot: CatalogSnapshot | null | undefined,
+}: { mode?: AdminMode; db?: Database | null; boundary?: AdminBoundary; enhanced?: boolean } = {}) {
+  // The whole catalog is held in memory. Without a snapshot it is unavailable.
+  let snapshot: CatalogSnapshot | null = null,
     rows: MappingRow[] = [],
     wards: WardRow[] = [];
-  if (['observe', 'apply'].includes(mode)) {
+  if (['observe', 'apply'].includes(mode) && db) {
     try {
-      db = new DatabaseSync(path, { readOnly: true });
-      snapshot = db.prepare('SELECT * FROM snapshot').get() as CatalogSnapshot | undefined;
-      wards = db.prepare('SELECT * FROM ward').all() as unknown as WardRow[];
-      rows = db.prepare('SELECT * FROM mapping').all() as unknown as MappingRow[];
-      if (!snapshot || wards.length !== 3321 || rows.length !== 10618)
+      const [found] = await db.query<CatalogSnapshot>(
+        'SELECT revision, date, sha256, source FROM admin.snapshot',
+      );
+      wards = await db.query<WardRow>(
+        'SELECT code, name, province_code, province, resolution FROM admin.ward ORDER BY id',
+      );
+      rows = await db.query<MappingRow>(
+        `SELECT old_code, old_ward, old_district, old_province, new_code, scope, old_alias
+        FROM admin.mapping ORDER BY id`,
+      );
+      if (!found || wards.length !== 3321 || rows.length !== 10618)
         throw new Error('Invalid catalog');
+      snapshot = found;
     } catch {
-      db?.close();
-      db = null;
-      snapshot = null;
       rows = [];
       wards = [];
     }
@@ -139,9 +143,15 @@ export function createAdminResolver({
   const status = () => ({
     mode,
     status:
-      mode === 'off' ? 'disabled' : mode === 'legacy' ? 'ready' : db ? 'ready' : 'unavailable',
-    snapshot: snapshot ?? null,
-    ...(db && { wards: wards.length, mappings: rows.length }),
+      mode === 'off'
+        ? 'disabled'
+        : mode === 'legacy'
+          ? 'ready'
+          : snapshot
+            ? 'ready'
+            : 'unavailable',
+    snapshot,
+    ...(snapshot && { wards: wards.length, mappings: rows.length }),
     boundary: boundary?.status() ?? { mode: 'off', status: 'disabled' },
   });
   function lookup(parts: string[]): Matches {
@@ -181,7 +191,7 @@ export function createAdminResolver({
         return { status: 'unresolved', reason: 'legacy_snapshot_only', candidates: [] };
       return legacyResult(parts);
     }
-    if (!db) return { status: 'unresolved', reason: 'catalog_unavailable', candidates: [] };
+    if (!snapshot) return { status: 'unresolved', reason: 'catalog_unavailable', candidates: [] };
     const legacyDate = '2025-06-30',
       currentDate = snapshot!.date;
     const { strictMatches, relaxed, oldMatches, currentMatches } = matches ?? lookup(parts);
@@ -311,7 +321,8 @@ export function createAdminResolver({
     );
   }
   function current(parts: string[], found?: Matches | null): Conversion | null {
-    if (!db || parts.length < 2 || !/^(phường|xã|đặc khu)\s+/iu.test(parts.at(-2)!)) return null;
+    if (!snapshot || parts.length < 2 || !/^(phường|xã|đặc khu)\s+/iu.test(parts.at(-2)!))
+      return null;
     const matches = (found ?? lookup(parts)).currentMatches;
     if (matches.length !== 1) return null;
     const w = matches[0],
@@ -331,7 +342,7 @@ export function createAdminResolver({
     };
   }
   function recognizeContext(parts: string[], found?: Matches | null): CatalogContext | null {
-    if (!db || !enhanced || parts.length < 2) return null;
+    if (!snapshot || !enhanced || parts.length < 2) return null;
     const province = parts.at(-1);
     const {
       oldRows,
@@ -370,14 +381,14 @@ export function createAdminResolver({
     parts: string[],
     { includeContext = true }: { includeContext?: boolean } = {},
   ): Resolution {
-    const matches = db ? lookup(parts) : null;
+    const matches = snapshot ? lookup(parts) : null;
     const context = mode === 'apply' && includeContext ? recognizeContext(parts, matches) : null;
     let conversion = convert(parts, { direction: 'old_to_new' }, matches);
     if (conversion.reason === 'legacy_chain_not_found')
       conversion = current(parts, matches) ?? conversion;
     return { context, conversion };
   }
-  return { mode, status, convert, current, recognizeContext, resolve, close: () => db?.close() };
+  return { mode, status, convert, current, recognizeContext, resolve };
 }
 function resolveBoundary(
   result: Conversion & { sourceCodes: string[] },

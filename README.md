@@ -12,14 +12,15 @@ flowchart LR
 
   subgraph compose["Docker Compose"]
     demo["demo<br/>API + UI, Node.js 24"]
-    nominatim["nominatim<br/>OSM + PostgreSQL/PostGIS"]
+    nominatim["nominatim<br/>Geocoder OSM"]
+    db[("nominatim-db<br/>PostgreSQL/PostGIS<br/>nominatim, geodata")]
     redis[("redis<br/>cache")]
-    sqlite[("./data/*.sqlite<br/>chỉ đọc")]
     init["4 job init<br/>chạy một lần"]
     demo -->|tìm tọa độ| nominatim
+    nominatim --> db
     demo <-->|kết quả đã tra| redis
-    demo -->|đổi địa giới, đối chiếu| sqlite
-    init -->|tải và tạo| sqlite
+    demo -->|đổi địa giới, đối chiếu| db
+    init -->|tải và import| db
   end
 ```
 
@@ -27,10 +28,12 @@ flowchart LR
 |---|---|
 | `demo` | API và UI. Phân tích địa chỉ, lập truy vấn, chấm điểm, đối chiếu |
 | `nominatim` | Tìm trên dữ liệu OSM Việt Nam; nguồn duy nhất của tọa độ |
+| `geodata-db` | Tùy chọn: PostgreSQL riêng cho `geodata`, bật bằng [`GEODATA_DB_HOST=geodata-db`](docs/operations.md#container-riêng-cho-geodata) |
+| `nominatim-db` | PostgreSQL/PostGIS chứa database `nominatim` (OSM) và `geodata` (bốn nguồn dưới đây); có thể thay bằng [server riêng](docs/operations.md#database-của-nominatim) |
 | `redis` | Cache kết quả; Redis lỗi thì API vẫn chạy |
-| `admin-init` | Tạo `admin.sqlite`: danh mục và quan hệ địa giới cũ–mới |
-| `vn-polygon-init` | Tạo `vn-boundaries.sqlite`: ranh giới 34 tỉnh/thành, 3.321 xã/phường/đặc khu |
-| `geonames-init`, `wof-init` | Tạo chỉ mục GeoNames và Who’s On First để đối chiếu địa danh |
+| `admin-init` | Import schema `admin`: danh mục và quan hệ địa giới cũ–mới |
+| `vn-polygon-init` | Import schema `vn_polygon`: ranh giới 34 tỉnh/thành, 3.321 xã/phường/đặc khu |
+| `geonames-init`, `wof-init` | Import schema `geonames` và `wof` (Who’s On First) để đối chiếu địa danh |
 
 Một địa chỉ đi qua: **chuẩn hóa và phân tích → đổi địa giới cũ sang mới → lập và chạy các truy vấn Nominatim → chấm điểm ứng viên → đối chiếu ranh giới xã → trả kết quả**. Chi tiết và cấu trúc mã nguồn: [docs/architecture.md](docs/architecture.md).
 
@@ -54,7 +57,7 @@ test -f .env || cp .env.example .env
 Mở `.env` và sửa hai biến:
 
 ```dotenv
-NOMINATIM_PASSWORD=<mật khẩu riêng của bạn>
+NOMINATIM_DB_PASSWORD=<mật khẩu riêng của bạn>
 ADMIN_RESOLVER_MODE=apply
 ```
 

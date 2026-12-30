@@ -138,7 +138,7 @@ export interface PointArea {
   wards: (GisArea & { provinceCode: string })[];
   provinces: GisArea[];
 }
-export type PointLookup = (lat: number, lon: number) => PointArea;
+export type PointLookup = (lat: number, lon: number) => Promise<PointArea>;
 
 export type ExpectedArea =
   | { status: 'resolved'; wardCode: string; provinceCode: string | null }

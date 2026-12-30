@@ -1,28 +1,19 @@
 import AdmZip from 'adm-zip';
 import { createHash } from 'node:crypto';
-import { chmod, mkdir, mkdtemp, readFile, rename, rm } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
-import { parseArgs } from 'node:util';
+import { readFile } from 'node:fs/promises';
 import { key } from '../src/modules/geodata/index.ts';
-
-const SOURCE = 'https://download.geonames.org/export/dump/VN.zip';
-const { values } = parseArgs({
-  options: {
-    zip: { type: 'string' },
-    output: { type: 'string', default: 'data/geonames.sqlite' },
-    help: { type: 'boolean' },
-  },
-});
+import { downloadUrl, insertRows } from './geodata-db.mjs';
 
 async function download() {
   console.log('Downloading GeoNames VN.zip...');
-  const response = await fetch(SOURCE, { signal: AbortSignal.timeout(120_000) });
+  const response = await fetch(downloadUrl('GEONAMES_URL'), {
+    signal: AbortSignal.timeout(120_000),
+  });
   if (!response.ok) throw new Error('GeoNames download failed: HTTP ' + response.status);
   return Buffer.from(await response.arrayBuffer());
 }
 
-async function build(archive, destination) {
+export async function buildGeonames(sql, schema, archive) {
   const digest = createHash('sha256').update(archive).digest('hex');
   const zip = new AdmZip(archive);
   const entry = zip.getEntry('VN.txt');
@@ -54,57 +45,42 @@ async function build(archive, destination) {
     admin.set(id, names);
   }
 
-  await mkdir(dirname(destination), { recursive: true });
-  const tempDir = await mkdtemp(join(dirname(destination), '.geonames-'));
-  const tempPath = join(tempDir, 'index.sqlite');
-  try {
-    const db = new DatabaseSync(tempPath);
-    try {
-      db.exec(`
-        CREATE TABLE snapshot(date TEXT, sha256 TEXT);
-        CREATE TABLE place(id INTEGER PRIMARY KEY, name TEXT, code TEXT, parents TEXT);
-        CREATE TABLE alias(folded TEXT, exact TEXT, place_id INTEGER,
-                           PRIMARY KEY(folded, exact, place_id)) WITHOUT ROWID;
-        BEGIN;
-      `);
-      db.prepare('INSERT INTO snapshot VALUES (?,?)').run(date, digest);
-      const insertPlace = db.prepare('INSERT INTO place VALUES (?,?,?,?)');
-      const insertAlias = db.prepare('INSERT OR IGNORE INTO alias VALUES (?,?,?)');
-      for (const row of records) {
-        const depth = /^ADM[1-4]H?$/u.test(row[7]) ? Number(row[7][3]) - 1 : 4;
-        const parents = [];
-        for (let level = 1; level <= depth; level++) {
-          const names = admin.get(JSON.stringify(row.slice(10, 10 + level))) ?? [];
-          if (names.length === 1) parents.push(names[0]);
-        }
-        const id = Number(row[0]);
-        insertPlace.run(id, row[1], row[7], JSON.stringify(parents));
-        for (const name of [row[1], row[2], ...row[3].split(',')]) {
-          const { exact, folded } = key(name);
-          if (folded) insertAlias.run(folded, exact, id);
-        }
-      }
-      db.exec('COMMIT');
-    } finally {
-      db.close();
+  const places = [],
+    aliases = new Map();
+  for (const row of records) {
+    const depth = /^ADM[1-4]H?$/u.test(row[7]) ? Number(row[7][3]) - 1 : 4;
+    const parents = [];
+    for (let level = 1; level <= depth; level++) {
+      const names = admin.get(JSON.stringify(row.slice(10, 10 + level))) ?? [];
+      if (names.length === 1) parents.push(names[0]);
     }
-    await chmod(tempPath, 0o644);
-    await rename(tempPath, destination);
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
+    const id = Number(row[0]);
+    places.push([id, row[1], row[7], JSON.stringify(parents)]);
+    for (const name of [row[1], row[2], ...row[3].split(',')]) {
+      const { exact, folded } = key(name);
+      if (folded) aliases.set(JSON.stringify([folded, exact, id]), [folded, exact, id]);
+    }
   }
+  await sql.query(`CREATE TABLE ${schema}.snapshot(date text NOT NULL, sha256 text NOT NULL)`);
+  await sql.query(`CREATE TABLE ${schema}.place(id bigint PRIMARY KEY, name text NOT NULL,
+    code text NOT NULL, parents text NOT NULL)`);
+  await sql.query(`CREATE TABLE ${schema}.alias(folded text, exact text, place_id bigint,
+    PRIMARY KEY (folded, exact, place_id))`);
+  await sql.query(`INSERT INTO ${schema}.snapshot VALUES ($1, $2)`, [date, digest]);
+  await insertRows(
+    sql,
+    schema + '.place',
+    { id: 'bigint', name: 'text', code: 'text', parents: 'text' },
+    places,
+  );
+  await insertRows(sql, schema + '.alias', { folded: 'text', exact: 'text', place_id: 'bigint' }, [
+    ...aliases.values(),
+  ]);
   console.log(`${records.length} places · snapshot ${date} · SHA-256 ${digest}`);
-  console.log('Index ready: ' + destination);
 }
 
-if (values.help) {
-  console.log('npm run sync:geonames -- [--zip VN.zip] [--output data/geonames.sqlite]');
-} else {
-  try {
-    const archive = values.zip ? await readFile(values.zip) : await download();
-    await build(archive, resolve(values.output));
-  } catch (error) {
-    console.error(error.message);
-    process.exitCode = 1;
-  }
+// Downloads or reads the archive first, so the import transaction stays short.
+export async function loadGeonames({ zip }, publishIndex) {
+  const archive = zip ? await readFile(zip) : await download();
+  return publishIndex((sql, schema) => buildGeonames(sql, schema, archive));
 }

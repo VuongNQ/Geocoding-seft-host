@@ -9,10 +9,10 @@
   "scripts": {
     "start": "node src/api.ts",
     "test": "node --test \"test/**/*.test.mjs\"",
-    "sync:geonames": "node scripts/import-geonames.mjs",
+    "sync:geonames": "node scripts/init-data.mjs geonames --force",
     "batch": "node scripts/batch.mjs",
     "sync:admin": "node scripts/import-admin.mjs --force",
-    "sync:wof": "node scripts/import-whosonfirst.mjs",
+    "sync:wof": "node scripts/init-data.mjs wof --force",
     "sync:roads": "node scripts/import-roads.mjs",
     "sync:vn-polygon": "node scripts/import-vn-polygon.mjs",
     "benchmark:parser": "node scripts/benchmark-parser.mjs",
@@ -23,10 +23,14 @@
   },
   "dependencies": {
     "@redis/client": "6.4.0",
-    "adm-zip": "0.6.1"
+    "adm-zip": "0.6.1",
+    "pg": "8.23.1"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "0.6.4",
+    "@electric-sql/pglite-socket": "0.3.5",
     "@types/node": "24.19.5",
+    "@types/pg": "8.23.1",
     "prettier": "3.10.3",
     "typescript": "7.1.2"
   }

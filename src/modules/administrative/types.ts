@@ -12,7 +12,7 @@ export interface MappingSource {
   resolution?: string;
   url?: string;
   clause?: number;
-  // sha256 of the administrative catalog, when the mapping comes from ADMIN_DB.
+  // sha256 of the administrative catalog, when the mapping comes from schema admin.
   catalog?: string;
   reference?: true;
 }
@@ -38,7 +38,7 @@ export interface AdminContextEvidence {
   source?: MappingSource;
 }
 
-// Rows of ADMIN_DB, see scripts/import-admin.mjs.
+// Rows of schema admin, see scripts/import-admin.mjs.
 export interface CatalogSnapshot {
   revision: string;
   date: string;

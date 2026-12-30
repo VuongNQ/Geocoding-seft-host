@@ -1,13 +1,14 @@
-import { spawn } from 'node:child_process';
-import { chmod, mkdir, mkdtemp, rename, rm } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { pathToFileURL } from 'node:url';
+import { openGeodata, publish, readOrNull } from './geodata-db.mjs';
+import { loadGeonames } from './import-geonames.mjs';
+import { loadWof } from './import-whosonfirst.mjs';
 
+// Each source has its own schema, with the same name.
 const sources = {
-  geonames: { filename: 'geonames.sqlite', script: 'import-geonames.mjs', mode: 'GEONAMES_MODE' },
-  wof: { filename: 'whosonfirst.sqlite', script: 'import-whosonfirst.mjs', mode: 'WOF_MODE' },
+  geonames: { load: loadGeonames, mode: 'GEONAMES_MODE' },
+  wof: { load: loadWof, mode: 'WOF_MODE' },
 };
 
 function configFor(source) {
@@ -15,123 +16,76 @@ function configFor(source) {
   return sources[source];
 }
 
-// Fast, read-only readiness check, not a full integrity or geographic-coverage
-// audit. Inspect the schema/metadata and presence of rows the observers need.
-export function inspectIndex(source, destination, includeBoundaries = true) {
+// Fast readiness check, not a full integrity or geographic-coverage audit. Inspect the
+// metadata and presence of rows the observers need.
+export async function inspectIndex(sql, source, includeBoundaries = true, schema = source) {
   configFor(source);
-  let db;
-  try {
-    db = new DatabaseSync(destination, { readOnly: true });
-    const snapshot = db
-      .prepare(
-        source === 'wof'
-          ? 'SELECT date, sha256, revision, records FROM snapshot LIMIT 1'
-          : 'SELECT date, sha256 FROM snapshot LIMIT 1',
-      )
-      .get();
-    if (
-      !snapshot ||
-      !/^\d{4}-\d{2}-\d{2}$/.test(snapshot.date) ||
-      !/^[a-f0-9]{64}$/i.test(snapshot.sha256) ||
-      (source === 'wof' && !(snapshot.records > 0))
-    ) {
-      return { ready: false, reason: 'invalid_snapshot' };
-    }
-    const place = db
-      .prepare(
-        source === 'wof'
-          ? 'SELECT id, name, placetype, lifecycle, hierarchies, lat, lon, coordinate_kind, geometry_source FROM place LIMIT 1'
-          : 'SELECT id, name, code, parents FROM place LIMIT 1',
-      )
-      .get();
-    const alias = db.prepare('SELECT folded, exact, place_id FROM alias LIMIT 1').get();
-    if (!place || !alias) return { ready: false, reason: 'empty_index' };
-    // Require geometry only when explicitly requested. A name-only run can
-    // reuse a DB with boundaries rather than downloading a smaller replacement.
-    if (source === 'wof' && includeBoundaries) {
-      try {
-        const boundary = db
-          .prepare(
-            'SELECT place_id, min_lon, min_lat, max_lon, max_lat, geometry FROM boundary LIMIT 1',
-          )
-          .get();
-        if (!boundary) return { ready: false, reason: 'boundary_index_unavailable' };
-      } catch {
-        return { ready: false, reason: 'boundary_index_unavailable' };
-      }
-    }
-    return { ready: true, snapshot };
-  } catch {
-    return { ready: false, reason: 'index_missing_or_unreadable' };
-  } finally {
-    db?.close();
+  const [snapshot] = await sql.query(
+    source === 'wof'
+      ? `SELECT date, sha256, revision, records FROM ${schema}.snapshot LIMIT 1`
+      : `SELECT date, sha256 FROM ${schema}.snapshot LIMIT 1`,
+  );
+  if (
+    !snapshot ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(snapshot.date) ||
+    !/^[a-f0-9]{64}$/i.test(snapshot.sha256) ||
+    (source === 'wof' && !(snapshot.records > 0))
+  )
+    return { ready: false, reason: 'invalid_snapshot' };
+  const [place] = await sql.query(
+    source === 'wof'
+      ? `SELECT id, name, placetype, lifecycle, hierarchies, lat, lon, coordinate_kind,
+          geometry_source FROM ${schema}.place LIMIT 1`
+      : `SELECT id, name, code, parents FROM ${schema}.place LIMIT 1`,
+  );
+  const [alias] = await sql.query(`SELECT folded, exact, place_id FROM ${schema}.alias LIMIT 1`);
+  if (!place || !alias) return { ready: false, reason: 'empty_index' };
+  // Require geometry only when explicitly requested. A name-only run can
+  // reuse data with boundaries rather than downloading a smaller replacement.
+  if (source === 'wof' && includeBoundaries) {
+    const [boundary] = await sql.query(`SELECT place_id, min_lon, min_lat, max_lon, max_lat
+      FROM ${schema}.boundary LIMIT 1`);
+    if (!boundary) return { ready: false, reason: 'boundary_index_unavailable' };
   }
-}
-
-async function runImporter(source, output, { includeBoundaries, zip, localSource }) {
-  const script = fileURLToPath(new URL(configFor(source).script, import.meta.url));
-  const args = [script, '--output', output];
-  if (source === 'geonames' && zip) args.push('--zip', zip);
-  if (source === 'wof') {
-    if (localSource) args.push('--source', localSource);
-    if (includeBoundaries) args.push('--include-boundaries');
-  }
-  await new Promise((resolvePromise, reject) => {
-    const child = spawn(process.execPath, args, { stdio: 'inherit' });
-    child.once('error', reject);
-    child.once('exit', (code, signal) => {
-      if (code === 0) resolvePromise();
-      else reject(new Error(source + ' import failed (' + (signal ?? code) + ')'));
-    });
-  });
+  return { ready: true, snapshot };
 }
 
 export async function initializeData({
+  db,
   source,
-  output,
-  mode = 'observe',
   includeBoundaries = true,
   force = false,
   zip,
   localSource,
-  importData = runImporter,
+  load = configFor(source).load,
   log = console.log,
 }) {
-  const config = configFor(source);
-  if (!['observe', 'off'].includes(mode)) throw new Error(config.mode + ' must be observe or off');
   if (typeof includeBoundaries !== 'boolean') throw new Error('Invalid boundary configuration');
   if ((zip && source !== 'geonames') || (localSource && source !== 'wof')) {
     throw new Error('--zip is for geonames; --source is for wof');
   }
-  const destination = resolve(output || join('data', config.filename));
-  // Off disables automatic downloads. A manual --force explicitly requests one.
-  if (mode === 'off' && !force) {
-    log(source + ': disabled; skipping initialization');
-    return { status: 'disabled' };
-  }
-  const previous = inspectIndex(source, destination, includeBoundaries);
+  const previous = (await readOrNull(() => inspectIndex(db, source, includeBoundaries))) ?? {
+    ready: false,
+    reason: 'index_missing_or_unreadable',
+  };
   if (!force && previous.ready) {
-    log(source + ': existing index ready; reusing ' + destination);
+    log(source + ': existing index ready; reusing it');
     return { status: 'reused', snapshot: previous.snapshot };
   }
 
   log(source + ': ' + (force ? 'forced refresh' : previous.reason) + '; building index');
-  await mkdir(dirname(destination), { recursive: true });
-  // Stage on the SAME filesystem so rename is atomic. A failed download,
-  // importer, or readiness check must never replace the last published DB.
-  const staging = await mkdtemp(join(dirname(destination), '.' + source + '-init-'));
-  const staged = join(staging, config.filename);
-  try {
-    await importData(source, staged, { includeBoundaries, zip, localSource });
-    const next = inspectIndex(source, staged, includeBoundaries);
-    if (!next.ready) throw new Error(source + ' new index not ready: ' + next.reason);
-    await chmod(staged, 0o644);
-    await rename(staged, destination);
-    log(source + ': published ' + destination);
-    return { status: 'imported', snapshot: next.snapshot };
-  } finally {
-    await rm(staging, { recursive: true, force: true });
-  }
+  let snapshot;
+  await load({ includeBoundaries, zip, localSource }, (build) =>
+    publish(db, source, async (sql, schema) => {
+      const result = await build(sql, schema);
+      const next = await inspectIndex(sql, source, includeBoundaries, schema);
+      if (!next.ready) throw new Error(source + ' new index not ready: ' + next.reason);
+      snapshot = next.snapshot;
+      return result;
+    }),
+  );
+  log(source + ': published');
+  return { status: 'imported', snapshot };
 }
 
 function boundarySetting(value = 'true') {
@@ -144,32 +98,43 @@ async function main() {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
     options: {
-      force: { type: 'boolean' },
+      force: { type: 'boolean', default: false },
       zip: { type: 'string' },
       source: { type: 'string' },
-      output: { type: 'string' },
       help: { type: 'boolean', short: 'h' },
     },
   });
   if (values.help) {
     console.log(
-      'node scripts/init-data.mjs <geonames|wof> [--force] [--zip VN.zip | --source /path/to/wof] [--output path]',
+      'node scripts/init-data.mjs <geonames|wof> [--force] [--zip VN.zip | --source /path/to/wof]',
     );
     return;
   }
   if (positionals.length !== 1) throw new Error('Specify geonames or wof (use --help)');
   const source = positionals[0],
     config = configFor(source);
-  await initializeData({
-    source,
-    output: values.output,
-    mode: process.env[config.mode] ?? 'observe',
-    includeBoundaries:
-      source === 'wof' ? boundarySetting(process.env.WOF_INCLUDE_BOUNDARIES) : false,
-    force: values.force ?? false,
-    zip: values.zip,
-    localSource: values.source,
-  });
+  const mode = process.env[config.mode] ?? 'observe';
+  if (!['observe', 'off'].includes(mode)) throw new Error(config.mode + ' must be observe or off');
+  const includeBoundaries =
+    source === 'wof' ? boundarySetting(process.env.WOF_INCLUDE_BOUNDARIES) : false;
+  // Off disables automatic downloads. A manual --force explicitly requests one.
+  if (mode === 'off' && !values.force) {
+    console.log(source + ': disabled; skipping initialization');
+    return;
+  }
+  const db = await openGeodata();
+  try {
+    await initializeData({
+      db,
+      source,
+      includeBoundaries,
+      force: values.force,
+      zip: values.zip,
+      localSource: values.source,
+    });
+  } finally {
+    await db.close();
+  }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
