@@ -11,7 +11,7 @@ Sửa `.env` bằng editor trước, sau đó chọn đúng dòng. Các lệnh C
 | `nominatim` | `docker compose up -d --build --remove-orphans demo nominatim` | |
 | `off` hoặc `fixture` | `docker compose up -d --build demo nominatim-db` | `docker compose stop nominatim` |
 
-`nominatim-db` vẫn chạy ở mọi mode vì chứa database `geodata`. Khi dùng [server riêng](#dùng-server-postgresql-khác), bỏ `nominatim-db` khỏi lệnh.
+`nominatim-db` vẫn chạy ở mọi mode vì chứa database `geodata`. Khi `geodata` nằm ở [server riêng](#dùng-server-riêng-cho-geodata) hoặc cả hai database dùng [server khác](#dùng-server-postgresql-khác), bỏ `nominatim-db` khỏi lệnh.
 
 `off` chỉ tắt geocoder. Có thể đặt các mode nguồn dữ liệu thành off độc lập khi chỉ cần chuyển đổi hành chính.
 
@@ -91,7 +91,7 @@ ma,ten,ten_khac,osm_way_id,toa_do,nguon,xoa,ghi_chu
 
 ## Database của Nominatim
 
-Server PostgreSQL có hai database: `nominatim` do Nominatim quản lý, và `geodata` (đổi tên bằng `GEODATA_DB_NAME`) chứa GeoNames, WOF, GIS, catalog hành chính (mỗi nguồn một schema) và lựa chọn xác nhận của người vận hành (schema `confirmations`). Tách riêng để import lại OSM không ảnh hưởng `geodata`; job init và `demo` tự tạo `geodata` nếu chưa có.
+Mặc định một server PostgreSQL có hai database: `nominatim` do Nominatim quản lý, và `geodata` (đổi tên bằng `GEODATA_DB_NAME`) chứa GeoNames, WOF, GIS, catalog hành chính (mỗi nguồn một schema) và lựa chọn xác nhận của người vận hành (schema `confirmations`). Tách riêng để import lại OSM không ảnh hưởng `geodata`; job init và `demo` tự tạo `geodata` nếu chưa có.
 
 Nominatim không còn chạy PostgreSQL bên trong container của nó. Mặc định nó kết nối tới service `nominatim-db` (PostgreSQL 16 + PostGIS, volume `nominatim-db`), không publish port ra host. `scripts/nominatim-start.sh` thay entrypoint của image: chờ database, import nếu chưa có database `nominatim`, rồi chạy API.
 
@@ -113,16 +113,49 @@ NOMINATIM_DB_HOST=db.example.internal
 NOMINATIM_DB_PORT=5432
 NOMINATIM_DB_USER=nominatim
 NOMINATIM_DB_SSLMODE=require
-NOMINATIM_PASSWORD=
+NOMINATIM_DB_PASSWORD=
 ```
 
 - Server cần PostGIS (gồm `postgis_raster`) và `hstore`. User cần quyền tạo database, role và các extension này: import tự tạo database `nominatim` và role chỉ đọc `www-data`. Tên database cố định là `nominatim`; không tạo sẵn database rỗng cùng tên.
-- `geodata` dùng cùng server và user, không cần extension. User không có quyền tạo database thì tạo sẵn: `CREATE DATABASE geodata OWNER <user>`.
-- `demo` và job init không thử TLS khi `NOMINATIM_DB_SSLMODE=prefer`, khác với libpq. Server ngoài nên đặt `require` trở lên.
+- `geodata` mặc định dùng cùng server và user, không cần extension; muốn tách thì xem [phần dưới](#dùng-server-riêng-cho-geodata). User không có quyền tạo database thì tạo sẵn: `CREATE DATABASE geodata OWNER <user>`.
+- `demo` và job init không thử TLS khi sslmode là `prefer`, khác với libpq. Server ngoài nên đặt `require` trở lên.
 - Chạy bằng `bash scripts/start-stack.sh`: script không khởi động `nominatim-db`. Trên PowerShell chạy `docker compose up -d --no-deps nominatim` rồi `docker compose up -d --build demo`; `up nominatim` không có `--no-deps` sẽ khởi động thêm `nominatim-db` không dùng đến.
 - Đặt server gần container Nominatim: mỗi lượt tìm chạy nhiều truy vấn, nên độ trễ mạng cộng dồn.
 - `POSTGRES_*` chỉ áp dụng cho `nominatim-db`; server riêng tự cấu hình bộ nhớ.
 - Khi import bị ngắt, Nominatim dừng với thông báo thay vì tự xóa database. Kiểm tra rồi tự `DROP DATABASE nominatim` trước khi chạy lại.
+
+### Dùng server riêng cho geodata
+
+Các biến `GEODATA_DB_*` cho Geocoding API và job init kết nối tới server hoặc user khác với Nominatim:
+
+```dotenv
+GEODATA_DB_HOST=geodata.example.internal
+GEODATA_DB_PORT=5432
+GEODATA_DB_USER=geodata
+GEODATA_DB_PASSWORD=
+GEODATA_DB_SSLMODE=require
+GEODATA_DB_NAME=geodata
+```
+
+- Biến nào để trống thì lấy giá trị `NOMINATIM_*` tương ứng, kể cả mật khẩu. Khi tách server, điền đủ cả nhóm.
+- User không có quyền tạo database thì tạo sẵn: `CREATE DATABASE geodata OWNER <user>`.
+- `start-stack.sh` chỉ khởi động `nominatim-db` khi có ít nhất một database còn dùng nó. Trên PowerShell tự chọn service tương tự.
+- Đổi server không chuyển dữ liệu cũ. Bốn nguồn tự import lại, nhưng lựa chọn xác nhận (schema `confirmations`) thì không: chuyển bằng `pg_dump --schema=confirmations` trước khi dùng server mới.
+
+#### Container riêng cho geodata
+
+Compose có sẵn service `geodata-db` (PostgreSQL 16, volume `geodata-db`). Trên máy host, kết nối bằng DBeaver/pgAdmin qua `127.0.0.1:5433`, đổi cổng bằng `GEODATA_DB_PUBLISHED_PORT`. Đặt trong `.env`:
+
+```dotenv
+GEODATA_DB_HOST=geodata-db
+GEODATA_DB_PORT=5432
+GEODATA_DB_USER=geodata
+GEODATA_DB_PASSWORD=
+GEODATA_DB_SSLMODE=prefer
+GEODATA_DB_NAME=geodata
+```
+
+Điền mật khẩu rồi chạy `bash scripts/start-stack.sh`. Trên PowerShell thêm `geodata-db` vào lệnh `up`, ví dụ `docker compose up -d --build --remove-orphans demo nominatim geodata-db`. User, mật khẩu và tên database chỉ được đọc lúc tạo volume; đổi mật khẩu sau đó phải `ALTER ROLE` trong database.
 
 ## Dừng, sao lưu và nâng cấp
 
@@ -139,9 +172,9 @@ docker compose up -d demo nominatim
 | Dữ liệu | Nơi lưu | Cách giữ lại |
 |---|---|---|
 | OSM/PostgreSQL | named volume `nominatim-db` của Compose project, hoặc server ở `NOMINATIM_DB_HOST` | Backup DB/volume nhất quán khi `nominatim-db` đã dừng, hoặc dùng quy trình backup PostgreSQL phù hợp; không copy file DB đang ghi |
-| GeoNames / WOF / catalog / GIS | Database `geodata` trên cùng server | Backup cùng server PostgreSQL; mất riêng các schema này thì chạy lại job init |
+| GeoNames / WOF / catalog / GIS | Database `geodata`, trên server ở `GEODATA_DB_HOST` (mặc định cùng server OSM; volume `geodata-db` nếu dùng container riêng) | Backup server đó; mất riêng các schema này thì chạy lại job init |
 | Điểm nội bộ, ranh giới tự cung cấp, nguồn tải sẵn | `./data` trên host | Sao chép thư mục |
-| Lựa chọn xác nhận đã lưu | Database `geodata`, schema `confirmations` | Bắt buộc backup cùng server PostgreSQL: không tạo lại được. Không `DROP DATABASE geodata` để import lại nguồn |
+| Lựa chọn xác nhận đã lưu | Database `geodata`, schema `confirmations` | Bắt buộc backup server đó: không tạo lại được. Không `DROP DATABASE geodata` để import lại nguồn |
 | Cache geocode | named volume `redis-cache` | Không cần backup, tự tạo lại khi có request |
 | Cấu hình | `.env`, revision Git, image/version nguồn | Lưu ở nơi riêng có kiểm soát truy cập; không commit secret |
 

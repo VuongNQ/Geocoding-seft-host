@@ -4,19 +4,17 @@ import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { mode } from '../src/modules/shared/index.ts';
 import { GIS, readSnapshot, prepareBoundary } from '../src/modules/geodata/index.ts';
-import { openGeodata, publish, readOrNull } from './geodata-db.mjs';
+import { downloadUrl, openGeodata, publish, readOrNull } from './geodata-db.mjs';
 
-const archiveUrl =
-  'https://raw.githubusercontent.com/thanglequoc/vietnamese-provinces-database/' +
-  GIS.revision +
-  '/json/vn_provinces_wards_geojson.zip';
 // SHA-256 of sorted "ma_tinh/ma_xa" pairs joined with LF (no trailing LF)
 // from xa.csv at HuyChuong/vietnam-administrative-units@17bc7dd, as in import-admin.
 const catalogDigest = '161f35f9853f6808fa5d0dd74691b5739d59809a3ca9831c633f31938f61e4a1';
 const hash = (data) => createHash('sha256').update(data).digest('hex');
 
 async function download() {
-  const response = await fetch(archiveUrl, { signal: AbortSignal.timeout(300_000) });
+  const response = await fetch(downloadUrl('VN_POLYGON_URL'), {
+    signal: AbortSignal.timeout(300_000),
+  });
   if (!response.ok) throw new Error('Vietnam GIS download failed: HTTP ' + response.status);
   return Buffer.from(await response.arrayBuffer());
 }

@@ -105,7 +105,7 @@ Lưu file tên chính xác `.env`, UTF-8 (không phải `.env.txt`). Các lệnh
 
 ```dotenv
 # Secret riêng, đặt trước khi chạy lần đầu.
-NOMINATIM_PASSWORD=CHANGE_ME_TO_A_UNIQUE_SECRET
+NOMINATIM_DB_PASSWORD=CHANGE_ME_TO_A_UNIQUE_SECRET
 # Dùng catalog 34 tỉnh/thành để đổi xã, tỉnh cũ sang mới. File mẫu để legacy.
 ADMIN_RESOLVER_MODE=apply
 ```

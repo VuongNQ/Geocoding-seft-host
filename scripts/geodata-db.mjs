@@ -8,6 +8,13 @@ export async function openGeodata(env = process.env) {
   return db;
 }
 
+// Download addresses are configuration only: compose.yaml holds the defaults.
+export function downloadUrl(name) {
+  const url = process.env[name];
+  if (!url) throw new Error(`Set ${name} to the download address (see .env.example)`);
+  return url;
+}
+
 // Builds a source in its own schema, then swaps it in, all in one transaction: a failure keeps
 // the previous data, and readers never see a partial import.
 export async function publish(db, schema, build) {

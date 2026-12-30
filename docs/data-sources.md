@@ -18,13 +18,13 @@ Các lệnh `npm run sync:*` chạy trên host cần `PGHOST`, `PGPORT`, `PGUSER
 
 Catalog tham khảo được pin tại [HuyChuong/vietnam-administrative-units, revision 17bc7dd](https://github.com/HuyChuong/vietnam-administrative-units/tree/17bc7dd44aa71b1aff671664c6ccb2bd21ed5e32), attribution Địa Chỉ Việt ([dữ liệu mở](https://diachiviet.com/du-lieu-mo/), CC BY 4.0). Hai CSV có 3.321 xã/phường/đặc khu hiện tại, 34 tỉnh/thành và 10.618 quan hệ cũ–mới. Đếm quan hệ không phải đếm số đơn vị cũ riêng biệt; có dòng thiếu mã cũ, chia tách và quan hệ trung gian. Đây là nguồn cộng đồng, cần đối chiếu với Nghị quyết 202/2025/QH15, các nghị quyết sắp xếp cấp xã và Quyết định 19/2025/QĐ-TTg trước khi dùng như dữ liệu pháp lý. Không tuyên bố bao phủ lịch sử mọi năm.
 
-`admin-init` tự tải và kiểm tra checksum, số dòng và quan hệ trước khi thay dữ liệu. Lần sau reuse snapshot. Để chạy offline, đặt hai CSV đúng revision trong `./data/admin-source` và `ADMIN_SOURCE_DIR=/app/data/admin-source`. Import thủ công:
+`admin-init` đọc hai CSV có sẵn trong repo ở [sources/admin/](../sources/admin/), không tải từ mạng, và kiểm tra checksum, số dòng và quan hệ trước khi thay dữ liệu. Lần sau reuse snapshot. Import thủ công:
 
 ```sh
 docker compose run --rm --build --no-deps admin-init --force
 docker compose restart demo
 # Hoặc dùng Node 24 trên host
-npm run sync:admin -- --source data/admin-source
+npm run sync:admin
 ```
 
 ## Đối chiếu polygon Việt Nam
@@ -65,7 +65,7 @@ Kiểm tra `vnPolygon.status=ready`, `snapshot.provinces=34`, `snapshot.wards=33
 - Job kiểm tra SHA-256 của ZIP, đọc từng GeoJSON, kiểm tra vòng khép kín, tọa độ, diện tích khác 0 và danh sách cặp mã tỉnh/xã đối chiếu với `xa.csv` ở revision `17bc7dd`. Sau khi kiểm tra xong, job mới thay dữ liệu cũ.
 - Khởi động tự động dùng lại chỉ mục hợp lệ. Khi nguồn không khả dụng, job tự động ghi lỗi và cho phép demo chạy. Xem `docker compose logs vn-polygon-init` và health, vì `ready` của geocoder và trạng thái GIS độc lập. Cập nhật thủ công bằng `--force` trả mã lỗi khi thất bại và giữ bản cũ.
 - Offline trên Docker, đặt ZIP nguyên bản vào `./data/vn_provinces_wards_geojson.zip` rồi đặt `VN_POLYGON_ZIP=/app/data/vn_provinces_wards_geojson.zip`. Có thể dùng `docker compose run --rm --build --no-deps vn-polygon-init --zip /app/data/vn_provinces_wards_geojson.zip`.
-- Trên host có Node.js 24, chạy `npm ci` và `npm run sync:vn-polygon`. Có thể thêm `-- --force` hoặc `-- --zip data/vn_provinces_wards_geojson.zip`. Để kiểm thử thêm với ZIP thật, đặt `VN_POLYGON_TEST_ZIP` trỏ tới file ZIP trước khi chạy `npm test`. Bài kiểm thử dùng PostgreSQL chạy trong tiến trình test (PGlite).
+- Trên host có Node.js 24, chạy `npm ci`, export `VN_POLYGON_URL` (giá trị trong `.env.example`) rồi chạy `npm run sync:vn-polygon`. Có thể thêm `-- --force` hoặc `-- --zip data/vn_provinces_wards_geojson.zip`. Để kiểm thử thêm với ZIP thật, đặt `VN_POLYGON_TEST_ZIP` trỏ tới file ZIP trước khi chạy `npm test`. Bài kiểm thử dùng PostgreSQL chạy trong tiến trình test (PGlite).
 
 ### Đọc kết quả GIS
 
@@ -111,6 +111,7 @@ Thông thường Docker job `geonames-init` tự xử lý. Các lệnh dưới d
 
 ```sh
 npm ci
+export GEONAMES_URL=https://download.geonames.org/export/dump/VN.zip
 npm run sync:geonames
 ```
 
@@ -151,6 +152,7 @@ Nguồn thứ ba của PoC là [Who’s On First administrative Vietnam](https:/
 Docker job `wof-init` tự đồng bộ với cấu hình `WOF_INCLUDE_BOUNDARIES`. Xem [lệnh cập nhật bằng Docker](operations.md#cập-nhật-dữ-liệu). Các lệnh bên dưới là tùy chọn ngoài Docker, cần Node.js >=24, Git, outbound HTTPS tới github.com. Từ thư mục repo:
 
 ```sh
+export WOF_REPO_URL=https://github.com/whosonfirst-data/whosonfirst-data-admin-vn.git
 npm run sync:wof
 # Nếu demo đang chạy:
 docker compose restart demo

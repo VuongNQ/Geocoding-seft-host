@@ -1,14 +1,16 @@
-# Imported sources and operator confirmations: their own database, on the PostgreSQL server of Nominatim.
+# Imported sources and operator confirmations: their own database, by default on the PostgreSQL
+# server of Nominatim.
+# NOMINATIM_PASSWORD is the former name of NOMINATIM_DB_PASSWORD, still accepted.
 x-geodata-db: &geodata-db
-  PGHOST: "${NOMINATIM_DB_HOST:-nominatim-db}"
-  PGPORT: "${NOMINATIM_DB_PORT:-5432}"
-  PGUSER: "${NOMINATIM_DB_USER:-nominatim}"
-  PGPASSWORD: "${NOMINATIM_PASSWORD:-}"
-  PGSSLMODE: "${NOMINATIM_DB_SSLMODE:-prefer}"
+  PGHOST: "${GEODATA_DB_HOST:-${NOMINATIM_DB_HOST:-nominatim-db}}"
+  PGPORT: "${GEODATA_DB_PORT:-${NOMINATIM_DB_PORT:-5432}}"
+  PGUSER: "${GEODATA_DB_USER:-${NOMINATIM_DB_USER:-nominatim}}"
+  PGPASSWORD: "${GEODATA_DB_PASSWORD:-${NOMINATIM_DB_PASSWORD:-${NOMINATIM_PASSWORD:-}}}"
+  PGSSLMODE: "${GEODATA_DB_SSLMODE:-${NOMINATIM_DB_SSLMODE:-prefer}}"
   PGDATABASE: "${GEODATA_DB_NAME:-geodata}"
 
 # Shared image for independent, one-shot import jobs. They wait for the database themselves:
-# depends_on would also start nominatim-db when NOMINATIM_DB_HOST names another server.
+# depends_on would also start nominatim-db when GEODATA_DB_HOST names another server.
 x-data-init: &data-init
   build:
     context: .
@@ -23,7 +25,7 @@ x-data-init: &data-init
 
 services:
   # Databases nominatim and geodata. Not started by scripts/start-stack.sh when
-  # NOMINATIM_DB_HOST names another server.
+  # NOMINATIM_DB_HOST and GEODATA_DB_HOST name other servers.
   nominatim-db:
     build:
       context: .
@@ -34,7 +36,7 @@ services:
       - no-new-privileges:true
     environment:
       POSTGRES_USER: "${NOMINATIM_DB_USER:-nominatim}"
-      POSTGRES_PASSWORD: "${NOMINATIM_PASSWORD:-}"
+      POSTGRES_PASSWORD: "${NOMINATIM_DB_PASSWORD:-${NOMINATIM_PASSWORD:-}}"
       # The nominatim database itself is created by the import, which needs it not to exist.
       POSTGRES_DB: postgres
     command:
@@ -63,6 +65,30 @@ services:
       retries: 6
       start_period: 1m
 
+  # Optional server for geodata alone: started by scripts/start-stack.sh when
+  # GEODATA_DB_HOST=geodata-db.
+  geodata-db:
+    image: "${GEODATA_DB_IMAGE:-postgres:16-bookworm}"
+    stop_grace_period: 1m
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      POSTGRES_USER: "${GEODATA_DB_USER:-${NOMINATIM_DB_USER:-nominatim}}"
+      POSTGRES_PASSWORD: "${GEODATA_DB_PASSWORD:-${NOMINATIM_DB_PASSWORD:-${NOMINATIM_PASSWORD:-}}}"
+      POSTGRES_DB: "${GEODATA_DB_NAME:-geodata}"
+    volumes:
+      - geodata-db:/var/lib/postgresql/data
+    # Loopback only, for database tools on this machine.
+    ports:
+      - "127.0.0.1:${GEODATA_DB_PUBLISHED_PORT:-5433}:5432"
+    healthcheck:
+      # Over TCP: the temporary server of the first start only listens on its socket.
+      test: ["CMD-SHELL", "pg_isready -q -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 1m
+
   nominatim:
     image: "${NOMINATIM_IMAGE:-mediagis/nominatim:5.3}"
     init: true
@@ -71,10 +97,10 @@ services:
       PGHOST: "${NOMINATIM_DB_HOST:-nominatim-db}"
       PGPORT: "${NOMINATIM_DB_PORT:-5432}"
       PGUSER: "${NOMINATIM_DB_USER:-nominatim}"
-      PGPASSWORD: "${NOMINATIM_PASSWORD:-}"
+      PGPASSWORD: "${NOMINATIM_DB_PASSWORD:-${NOMINATIM_PASSWORD:-}}"
       PGSSLMODE: "${NOMINATIM_DB_SSLMODE:-prefer}"
       PBF_URL: "${PBF_URL:-https://download.geofabrik.de/asia/vietnam-latest.osm.pbf}"
-      REPLICATION_URL: https://download.geofabrik.de/asia/vietnam/updates/
+      REPLICATION_URL: "${REPLICATION_URL:-https://download.geofabrik.de/asia/vietnam/updates/}"
       UPDATE_MODE: "${UPDATE_MODE:-none}"
       REPLICATION_UPDATE_INTERVAL: "86400"
       IMPORT_STYLE: full
@@ -109,6 +135,7 @@ services:
     environment:
       <<: *geodata-db
       GEONAMES_MODE: "${GEONAMES_MODE:-observe}"
+      GEONAMES_URL: "${GEONAMES_URL:-https://download.geonames.org/export/dump/VN.zip}"
 
   wof-init:
     <<: *data-init
@@ -118,6 +145,7 @@ services:
       <<: *geodata-db
       WOF_MODE: "${WOF_MODE:-observe}"
       WOF_INCLUDE_BOUNDARIES: "${WOF_INCLUDE_BOUNDARIES:-true}"
+      WOF_REPO_URL: "${WOF_REPO_URL:-https://github.com/whosonfirst-data/whosonfirst-data-admin-vn.git}"
 
   vn-polygon-init:
     <<: *data-init
@@ -127,6 +155,8 @@ services:
       <<: *geodata-db
       VN_POLYGON_MODE: "${VN_POLYGON_MODE:-apply}"
       VN_POLYGON_ZIP: "${VN_POLYGON_ZIP:-}"
+      # Pinned release: the import checks the SHA-256.
+      VN_POLYGON_URL: "${VN_POLYGON_URL:-https://raw.githubusercontent.com/thanglequoc/vietnamese-provinces-database/62b1abdfe39625289c37a58ef6678e9db3d37f84/json/vn_provinces_wards_geojson.zip}"
 
   admin-init:
     <<: *data-init
@@ -135,7 +165,6 @@ services:
     environment:
       <<: *geodata-db
       ADMIN_RESOLVER_MODE: "${ADMIN_RESOLVER_MODE:-legacy}"
-      ADMIN_SOURCE_DIR: "${ADMIN_SOURCE_DIR:-}"
 
   # Geocode cache only. It holds addresses and has no password: do not publish its port.
   redis:
@@ -215,6 +244,7 @@ services:
         condition: service_completed_successfully
 
 volumes:
-  # Holds the confirmations of the operators: not disposable.
+  # The one that serves geodata holds the confirmations of the operators: not disposable.
   nominatim-db:
+  geodata-db:
   redis-cache:

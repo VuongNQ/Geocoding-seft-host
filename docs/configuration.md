@@ -19,7 +19,6 @@ Các biến dưới đây nằm trong `.env.example`. Tạo hoặc bổ sung và
 | `ADMIN_RESOLVER_MODE` | legacy | off = bỏ mapping; legacy = mapping hardcode cũ; observe = trả đối chiếu catalog nhưng giữ query cũ; apply = dùng mapping chính xác và mở rộng truy vấn có kiểm soát cho quan hệ chưa chắc chắn (không tự chọn mapping) |
 | `ADMIN_BOUNDARY_MODE` | off | off / observe / apply, chỉ áp dụng kết quả GIS khi resolver apply |
 | `ADMIN_BOUNDARY_FILE` | /app/data/admin-boundaries.geojson | file boundary tùy chọn do đơn vị vận hành cung cấp |
-| `ADMIN_SOURCE_DIR` | trống | thư mục offline trong container, chứa đúng hai CSV của revision đã pin |
 | `ADAPTIVE_SEARCH_MODE` | apply | off / apply: bỏ truy vấn cấp đường hoặc khu vực còn lại khi đã có đường khớp địa bàn |
 | `LOCAL_ADDRESS_POINTS_MODE` | off | off / observe: đối chiếu điểm số nhà từ JSONL nội bộ |
 | `LOCAL_ADDRESS_POINTS_FILE` | data/address-points.jsonl | đường dẫn file JSONL; Docker dùng /app/data/address-points.jsonl |
@@ -44,17 +43,28 @@ Các biến dưới đây nằm trong `.env.example`. Tạo hoặc bổ sung và
 | `REDIS_URL` | redis://redis:6379 (Docker), redis://127.0.0.1:6379 (host) | `redis://` hoặc `rediss://`; chỉ đổi khi dùng Redis khác. Khi đó `GEOCODE_CACHE_MAX_MEMORY` không có tác dụng, tự cấu hình `maxmemory` và policy bên Redis đó |
 | `REDIS_IMAGE` | redis:7-alpine | image Redis |
 | `GEOCODE_SOURCE_VERSION` | trống | bắt buộc cho cache OSM thật; mã nhận diện snapshot PBF/database đang dùng, gợi ý `vietnam-<dataUpdated trong /api/health>`; đổi khi dữ liệu OSM đổi |
-| `NOMINATIM_PASSWORD` | trống | bắt buộc ở mọi mode; mật khẩu của `NOMINATIM_DB_USER`. `nominatim-db` chỉ đọc biến này lúc tạo volume, đổi sau đó phải `ALTER ROLE` trong database |
-| `NOMINATIM_DB_HOST`, `NOMINATIM_DB_PORT` | nominatim-db, 5432 | PostgreSQL chứa database `nominatim` và `geodata`; đổi khi dùng [server riêng](operations.md#dùng-server-postgresql-khác) |
+| `NOMINATIM_DB_PASSWORD` | trống | mật khẩu của `NOMINATIM_DB_USER`; bắt buộc, trừ khi không chạy Nominatim và `geodata` nằm ở server riêng. `nominatim-db` chỉ đọc biến này lúc tạo volume, đổi sau đó phải `ALTER ROLE` trong database. Tên cũ `NOMINATIM_PASSWORD` vẫn được nhận khi biến này trống |
+| `NOMINATIM_DB_HOST`, `NOMINATIM_DB_PORT` | nominatim-db, 5432 | PostgreSQL chứa database `nominatim`; đổi khi dùng [server riêng](operations.md#dùng-server-postgresql-khác) |
 | `NOMINATIM_DB_USER` | nominatim | User của database; cần quyền tạo database, role và extension |
-| `NOMINATIM_DB_SSLMODE` | prefer | `sslmode` của libpq; server ngoài nên dùng `require` trở lên. Với `prefer`, `demo` và job init kết nối không TLS |
-| `GEODATA_DB_NAME` | geodata | Database của GeoNames, WOF, GIS, catalog hành chính và lựa chọn xác nhận, cùng server và user; tự tạo khi chưa có |
+| `NOMINATIM_DB_SSLMODE` | prefer | `sslmode` của libpq; server ngoài nên dùng `require` trở lên. Với `prefer`, Nominatim thử TLS trước |
+| `GEODATA_DB_HOST`, `GEODATA_DB_PORT` | theo `NOMINATIM_DB_HOST`, `NOMINATIM_DB_PORT` | PostgreSQL chứa database của Geocoding API; đổi khi dùng [server riêng cho geodata](operations.md#dùng-server-riêng-cho-geodata) |
+| `GEODATA_DB_USER`, `GEODATA_DB_PASSWORD` | theo `NOMINATIM_DB_USER`, `NOMINATIM_DB_PASSWORD` | Chỉ cần quyền trên database `geodata`, không cần extension |
+| `GEODATA_DB_PUBLISHED_PORT` | 5433 | Cổng loopback trên host của container `geodata-db`; các container vẫn dùng `GEODATA_DB_PORT` |
+| `GEODATA_DB_IMAGE` | postgres:16-bookworm | Image của container `geodata-db`, chỉ dùng khi [`GEODATA_DB_HOST=geodata-db`](operations.md#container-riêng-cho-geodata) |
+| `GEODATA_DB_SSLMODE` | theo `NOMINATIM_DB_SSLMODE` | Với `prefer`, `demo` và job init kết nối **không** TLS; server ngoài nên dùng `require` trở lên |
+| `GEODATA_DB_NAME` | geodata | Database của GeoNames, WOF, GIS, catalog hành chính và lựa chọn xác nhận; tự tạo khi chưa có |
 | `NOMINATIM_IMAGE` | mediagis/nominatim:5.3 | image provider |
-| `PBF_URL` | Vietnam latest Geofabrik | nguồn import lần đầu |
+| `PBF_URL` | Vietnam latest Geofabrik | URL tải OSM cho lần import đầu |
+| `REPLICATION_URL` | Vietnam updates Geofabrik | URL cập nhật OSM, phải cùng vùng với `PBF_URL` |
+| `GEONAMES_URL` | `VN.zip` của GeoNames | URL tải ZIP của `geonames-init` |
+| `WOF_REPO_URL` | whosonfirst-data-admin-vn trên GitHub | Git repo mà `wof-init` clone |
+| `VN_POLYGON_URL` | ZIP GIS v5.2.0 trên GitHub | URL tải ZIP của `vn-polygon-init`; bị bỏ qua khi có `VN_POLYGON_ZIP`. File phải đúng SHA-256 đã pin |
 | `UPDATE_MODE` | none | chế độ replication Nominatim |
 | `DEMO_PORT` | 3000 | cổng loopback host |
 
-Biến runtime được Compose đặt sẵn: `NOMINATIM_URL=http://nominatim:8080`, `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, `PGSSLMODE`, `PGDATABASE` (lấy từ `NOMINATIM_DB_*` và `GEODATA_DB_NAME`). Khi chạy Node trực tiếp trên host, tự export các biến tương ứng (không có `PGHOST` thì bốn nguồn trên báo unavailable; cache Redis tại `REDIS_URL`; PORT và HOST mặc định 3000 và 127.0.0.1).
+Các biến URL tải dữ liệu dùng để trỏ sang mirror nội bộ; để trống thì Compose dùng địa chỉ mặc định trong `compose.yaml`. Script không chứa URL nào: khi chạy `npm run sync:*` trên host mà không dùng file offline, phải tự export biến tương ứng, giá trị lấy trong `.env.example`. Không đặt user hoặc mật khẩu trong URL vì có thể lộ trong log. Đổi URL không tự import lại dữ liệu đã có: với ba nguồn GeoNames, WOF và GIS, chạy lại job kèm `--force`.
+
+Biến runtime được Compose đặt sẵn: `NOMINATIM_URL=http://nominatim:8080`, `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, `PGSSLMODE`, `PGDATABASE` (lấy từ `GEODATA_DB_*`, biến nào trống thì lấy từ `NOMINATIM_*` tương ứng). Khi chạy Node trực tiếp trên host, tự export các biến tương ứng (không có `PGHOST` thì bốn nguồn trên báo unavailable; cache Redis tại `REDIS_URL`; PORT và HOST mặc định 3000 và 127.0.0.1).
 
 ## Cấu hình PoC khuyến nghị
 

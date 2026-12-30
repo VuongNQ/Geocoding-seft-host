@@ -2,14 +2,14 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { readCsv } from './batch.mjs';
 import { mode } from '../src/modules/shared/index.ts';
 import { insertRows, openGeodata, publish, readOrNull } from './geodata-db.mjs';
 
+// The two files of this revision are part of the repository.
+const SOURCE_DIR = fileURLToPath(new URL('../sources/admin/', import.meta.url));
 export const REVISION = '17bc7dd44aa71b1aff671664c6ccb2bd21ed5e32';
-const base =
-  'https://raw.githubusercontent.com/HuyChuong/vietnam-administrative-units/' + REVISION + '/data/';
 const expectedHashes = {
   'xa.csv': '6ab00248124472ea335303a1c7bc8d9da68547f154c9b64af66d0d604919787a',
   'xa-cu-moi.csv': '5274a4282c2bfa57ad61f6984715e848c886b987c8b857f12ce4ac8b5757b930',
@@ -30,14 +30,6 @@ async function csv(text) {
   }
   return result;
 }
-async function load(name, local) {
-  if (local) return readFile(join(local, name), 'utf8');
-  const response = await fetch(base + name, { signal: AbortSignal.timeout(60000) });
-  if (!response.ok) throw new Error('Download failed: ' + name + ' ' + response.status);
-  const text = await response.text();
-  if (text.length > 10_000_000) throw new Error('Catalog too large');
-  return text;
-}
 export async function inspectAdmin(sql, schema = 'admin') {
   const [meta] = await sql.query(`SELECT revision, date, sha256, source FROM ${schema}.snapshot`);
   const [counts] = await sql.query(`SELECT
@@ -47,12 +39,12 @@ export async function inspectAdmin(sql, schema = 'admin') {
     ? meta
     : null;
 }
-export async function importAdmin({ db, local, force = false }) {
+export async function importAdmin({ db, local = SOURCE_DIR, force = false }) {
   const previous = await readOrNull(() => inspectAdmin(db));
   if (previous && !force) return { status: 'reused', ...previous };
   const [wardText, mappingText] = await Promise.all([
-    load('xa.csv', local),
-    load('xa-cu-moi.csv', local),
+    readFile(join(local, 'xa.csv'), 'utf8'),
+    readFile(join(local, 'xa-cu-moi.csv'), 'utf8'),
   ]);
   for (const [name, text] of [
     ['xa.csv', wardText],
@@ -154,8 +146,7 @@ async function main() {
   if (!['observe', 'apply'].includes(selected) && !values.force) return { status: 'disabled' };
   const db = await openGeodata();
   try {
-    const local = values.source || process.env.ADMIN_SOURCE_DIR;
-    return await importAdmin({ db, local, force: values.force });
+    return await importAdmin({ db, local: values.source, force: values.force });
   } finally {
     await db.close();
   }

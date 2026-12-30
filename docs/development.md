@@ -87,11 +87,11 @@ Import thủ công bằng Node trên host cần PostgreSQL truy cập được t
 ```sh
 npm run sync:geonames -- --zip "data/VN.zip"
 npm run sync:wof -- --source "data/wof-vn"
-npm run sync:admin -- --source "data/admin-source"
+npm run sync:admin
 npm run sync:vn-polygon -- --zip "data/vn_provinces_wards_geojson.zip"
 ```
 
-ZIP của GeoNames và GIS cần chuẩn bị trước nếu dùng `--zip`; WOF source có thư mục con `data/`; admin source chứa `xa.csv` và `xa-cu-moi.csv` đúng revision. Bỏ `--zip` hoặc `--source` để dùng cơ chế tải của script tương ứng. WOF cần Git trên PATH khi clone; Với Docker, dùng [các job refresh](operations.md#cập-nhật-dữ-liệu) để có runtime thống nhất; sau import thành công restart demo để dùng dữ liệu mới.
+ZIP của GeoNames và GIS cần chuẩn bị trước nếu dùng `--zip`; WOF source có thư mục con `data/`; catalog hành chính dùng hai CSV có sẵn trong `sources/admin/`. Bỏ `--zip` hoặc `--source` để dùng cơ chế tải của script tương ứng. WOF cần Git trên PATH khi clone; Với Docker, dùng [các job refresh](operations.md#cập-nhật-dữ-liệu) để có runtime thống nhất; sau import thành công restart demo để dùng dữ liệu mới.
 
 Benchmark Rules Parser có thể chạy trên host bằng `npm run benchmark:parser` hoặc trong demo bằng `docker compose exec demo node scripts/benchmark-parser.mjs`.
 

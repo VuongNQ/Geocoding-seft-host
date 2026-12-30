@@ -28,6 +28,7 @@ flowchart LR
 |---|---|
 | `demo` | API và UI. Phân tích địa chỉ, lập truy vấn, chấm điểm, đối chiếu |
 | `nominatim` | Tìm trên dữ liệu OSM Việt Nam; nguồn duy nhất của tọa độ |
+| `geodata-db` | Tùy chọn: PostgreSQL riêng cho `geodata`, bật bằng [`GEODATA_DB_HOST=geodata-db`](docs/operations.md#container-riêng-cho-geodata) |
 | `nominatim-db` | PostgreSQL/PostGIS chứa database `nominatim` (OSM) và `geodata` (bốn nguồn dưới đây); có thể thay bằng [server riêng](docs/operations.md#database-của-nominatim) |
 | `redis` | Cache kết quả; Redis lỗi thì API vẫn chạy |
 | `admin-init` | Import schema `admin`: danh mục và quan hệ địa giới cũ–mới |
@@ -56,7 +57,7 @@ test -f .env || cp .env.example .env
 Mở `.env` và sửa hai biến:
 
 ```dotenv
-NOMINATIM_PASSWORD=<mật khẩu riêng của bạn>
+NOMINATIM_DB_PASSWORD=<mật khẩu riêng của bạn>
 ADMIN_RESOLVER_MODE=apply
 ```
 

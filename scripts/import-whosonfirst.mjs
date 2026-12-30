@@ -4,11 +4,10 @@ import { createHash } from 'node:crypto';
 import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { join, relative, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
-import { key, WOF_SOURCE, prepareBoundary } from '../src/modules/geodata/index.ts';
-import { insertRows } from './geodata-db.mjs';
+import { key, prepareBoundary } from '../src/modules/geodata/index.ts';
+import { downloadUrl, insertRows } from './geodata-db.mjs';
 
 const exec = promisify(execFile);
-const dataRepo = WOF_SOURCE + '.git';
 const positiveId = (value) => Number.isSafeInteger(value) && value > 0;
 const dateSet = (value) => typeof value === 'string' && /^\d{4}/.test(value);
 const strings = (value) =>
@@ -264,7 +263,8 @@ export async function loadWof({ localSource, includeBoundaries }, publishIndex) 
   try {
     if (temp) {
       console.log('Downloading Who’s On First Vietnam administrative records...');
-      await exec('git', ['clone', '--depth', '1', '--no-tags', dataRepo, source], {
+      const repo = downloadUrl('WOF_REPO_URL');
+      await exec('git', ['clone', '--depth', '1', '--no-tags', '--', repo, source], {
         timeout: 600_000,
         maxBuffer: 1024 * 1024,
       });

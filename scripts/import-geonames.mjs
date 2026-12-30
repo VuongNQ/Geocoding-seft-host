@@ -2,12 +2,13 @@ import AdmZip from 'adm-zip';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { key } from '../src/modules/geodata/index.ts';
-import { insertRows } from './geodata-db.mjs';
+import { downloadUrl, insertRows } from './geodata-db.mjs';
 
-const SOURCE = 'https://download.geonames.org/export/dump/VN.zip';
 async function download() {
   console.log('Downloading GeoNames VN.zip...');
-  const response = await fetch(SOURCE, { signal: AbortSignal.timeout(120_000) });
+  const response = await fetch(downloadUrl('GEONAMES_URL'), {
+    signal: AbortSignal.timeout(120_000),
+  });
   if (!response.ok) throw new Error('GeoNames download failed: HTTP ' + response.status);
   return Buffer.from(await response.arrayBuffer());
 }
