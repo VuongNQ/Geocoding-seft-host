@@ -1,6 +1,11 @@
 import { createAddressParser, inputKey } from '../address/index.ts';
 import { createAdminBoundary, createAdminResolver } from '../administrative/index.ts';
-import { cachedProvider, createCache, createDeduplicator } from '../cache/index.ts';
+import {
+  cachedProvider,
+  createCache,
+  createDeduplicator,
+  createOsmVersion,
+} from '../cache/index.ts';
 import {
   createLocalAddressPoints,
   createObserver,
@@ -65,29 +70,36 @@ export async function createGeocodeService(
     db,
   });
   const sourceName = config.provider === 'fixture' ? 'fixture' : 'nominatim';
-  const namespace =
-    sourceName === 'fixture' || config.osmVersion
-      ? digest([
-          'drs-cache-v13',
-          vnPolygon.status(),
-          sourceName,
-          config.osmVersion,
-          'vn-rules-v2',
-          config.reverse,
-          localPoints.status(),
-          config.confidenceScoring,
-          config.confidenceMinScore,
-          config.confidenceMinMargin,
-          config.wofPoint,
-          config.adaptiveSearch,
-          config.vnNormalization,
-          config.contextSearch,
-          config.ruralSearch,
-          observer.status(),
-          wofObserver.status(),
-          adminResolver.status(),
-        ])
-      : null;
+  // With a database that could not be opened, the label is unknown: an old one from the
+  // environment could bring back old results.
+  const osmVersion =
+    config.cache === 'off' || sourceName === 'fixture' || (!db && env.PGHOST)
+      ? null
+      : await createOsmVersion({ provider, db, initialLabel: config.osmVersion });
+  const baseNamespace = digest([
+    'drs-cache-v14',
+    vnPolygon.status(),
+    sourceName,
+    'vn-rules-v2',
+    config.reverse,
+    localPoints.status(),
+    config.confidenceScoring,
+    config.confidenceMinScore,
+    config.confidenceMinMargin,
+    config.wofPoint,
+    config.adaptiveSearch,
+    config.vnNormalization,
+    config.contextSearch,
+    config.ruralSearch,
+    observer.status(),
+    wofObserver.status(),
+    adminResolver.status(),
+  ]);
+  function namespace(): string | null {
+    if (sourceName === 'fixture') return baseNamespace;
+    const version = osmVersion?.current();
+    return version ? digest([baseNamespace, version.label, version.dataUpdated]) : null;
+  }
   const cache = createCache({
     mode: config.cache,
     url: config.redisUrl,
@@ -119,7 +131,6 @@ export async function createGeocodeService(
       return parser.parse(...args);
     },
   };
-  const cached = cachedProvider(measured, cache);
 
   function cacheable(result: GeocodeResult): boolean {
     return (
@@ -133,7 +144,8 @@ export async function createGeocodeService(
   }
 
   async function execute(address: string, key: string, signal: AbortSignal): Promise<CachedResult> {
-    const hit = await cache.get('response', key);
+    const lookupCache = cache.pinned();
+    const hit = await lookupCache.get('response', key);
     if (hit) {
       metrics.responseHits++;
       return { ...hit, cache: { status: 'hit' } };
@@ -141,6 +153,7 @@ export async function createGeocodeService(
     if (provider.mode === 'off') throw new NominatimError('geocoder_disabled');
     metrics.executions++;
     const failures = db?.failures();
+    const cached = cachedProvider(measured, lookupCache);
     const result = await geocode(address, cached, observer, measuredParser, wofObserver, {
       reverseMode: config.reverse,
       wofPointMode: config.wofPoint,
@@ -158,7 +171,7 @@ export async function createGeocodeService(
     });
     // A failed lookup can also have changed the search itself.
     if (cacheable(result) && db?.failures() === failures)
-      void cache.put('response', key, result, result.status !== 'candidate');
+      void lookupCache.put('response', key, result, result.status !== 'candidate');
     return { ...result, cache: { status: config.cache === 'off' ? 'disabled' : 'miss' } };
   }
 
@@ -177,6 +190,7 @@ export async function createGeocodeService(
     lookUp,
     metrics,
     observer,
+    osmVersion,
     parser,
     provider,
     vnPolygon,

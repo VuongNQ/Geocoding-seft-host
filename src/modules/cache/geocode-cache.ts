@@ -5,14 +5,15 @@ import type { Provider } from '../geocoding/index.ts';
 import type { Config } from '../shared/index.ts';
 
 type Kind = 'response' | 'search';
+type Scope = string | null | undefined;
 
 export interface CacheOptions {
   mode?: Config['cache'];
   url?: string;
   ttl?: number;
   negativeTtl?: number;
-  // The cache stays off without one.
-  namespace?: string | null;
+  // The cache stays off without one. A function can return another one later, or null for now.
+  namespace?: string | null | (() => string | null);
   timeoutMs?: number;
   pauseMs?: number;
 }
@@ -44,6 +45,7 @@ export function createCache({
   timeoutMs = 500,
   pauseMs = 5000,
 }: CacheOptions) {
+  const currentNamespace = typeof namespace === 'function' ? namespace : () => namespace;
   const stats = { hits: 0, misses: 0, writes: 0, errors: 0 };
   let client: ReturnType<typeof createClient> | undefined;
   let reported = false;
@@ -69,7 +71,8 @@ export function createCache({
     // Connects in the background, so that the API starts without Redis.
     client.connect().catch(() => {});
   }
-  const key = (kind: Kind, value: unknown): string => KEY_PREFIX + digest([namespace, kind, value]);
+  const key = (scope: string, kind: Kind, value: unknown): string =>
+    KEY_PREFIX + digest([scope, kind, value]);
   const available = () => client!.isReady && Date.now() >= pausedUntil;
   function failed(error: unknown): void {
     stats.errors++;
@@ -77,14 +80,14 @@ export function createCache({
       pausedUntil = Date.now() + pauseMs;
   }
   // Cached JSON is trusted to have the shape it was stored with, hence any.
-  async function get(kind: Kind, value: unknown): Promise<any> {
-    if (!client) return undefined;
+  async function read(scope: Scope, kind: Kind, value: unknown): Promise<any> {
+    if (!client || !scope) return undefined;
     if (!available()) {
       stats.errors++;
       return undefined;
     }
     try {
-      const payload = await client.get(key(kind, value));
+      const payload = await client.get(key(scope, kind, value));
       if (payload === null) {
         stats.misses++;
         return undefined;
@@ -98,8 +101,14 @@ export function createCache({
     return undefined;
   }
   // Never rejects, so callers do not need to wait for the write.
-  async function put(kind: Kind, value: unknown, result: unknown, negative = false): Promise<void> {
-    if (!client || mode !== 'read_write') return;
+  async function write(
+    scope: Scope,
+    kind: Kind,
+    value: unknown,
+    result: unknown,
+    negative = false,
+  ): Promise<void> {
+    if (!client || !scope || mode !== 'read_write') return;
     if (!available()) {
       stats.errors++;
       return;
@@ -107,7 +116,7 @@ export function createCache({
     try {
       const payload = JSON.stringify(result);
       if (Buffer.byteLength(payload) > 512 * 1024) return;
-      await client.set(key(kind, value), payload, {
+      await client.set(key(scope, kind, value), payload, {
         expiration: { type: 'EX', value: negative ? negativeTtl : ttl },
       });
       stats.writes++;
@@ -115,15 +124,27 @@ export function createCache({
       failed(error);
     }
   }
+  // Keeps one namespace for a whole lookup: a result must not be stored under a version that
+  // was announced after the lookup started.
+  function pinned() {
+    const scope = currentNamespace();
+    return {
+      get: (kind: Kind, value: unknown) => read(scope, kind, value),
+      put: (kind: Kind, value: unknown, result: unknown, negative?: boolean) =>
+        write(scope, kind, value, result, negative),
+    };
+  }
   return {
-    get,
-    put,
+    pinned,
+    get: (kind: Kind, value: unknown) => pinned().get(kind, value),
+    put: (kind: Kind, value: unknown, result: unknown, negative?: boolean) =>
+      pinned().put(kind, value, result, negative),
     status: () => ({
       mode,
       status:
         mode === 'off'
           ? 'disabled'
-          : !client
+          : !client || !currentNamespace()
             ? 'version_missing'
             : available()
               ? 'ready'

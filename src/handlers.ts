@@ -26,7 +26,9 @@ interface Dependencies {
   service: Awaited<ReturnType<typeof createGeocodeService>>;
   apiKey: ReturnType<typeof createApiKey>;
   confirmations: Awaited<ReturnType<typeof createAddressConfirmations>>;
+  databaseStatus: () => Promise<DatabaseStatus>;
 }
+export type DatabaseStatus = 'ready' | 'unavailable' | 'disabled';
 interface AddressContext extends JsonContext {
   address: string;
 }
@@ -63,10 +65,17 @@ function withMapOption(handle: Handler<MapContext>): Handler<AddressContext> {
 }
 
 // What each route of src/api.ts does once its request has been accepted.
-export function createHandlers({ config, service, apiKey, confirmations }: Dependencies) {
+export function createHandlers({
+  config,
+  service,
+  apiKey,
+  confirmations,
+  databaseStatus,
+}: Dependencies) {
   const { adminResolver, lookUp, provider } = service;
   // /api/health needs no key, so repeated calls must not add load on Nominatim.
   const providerStatus = shareFor(1000, () => provider.status());
+  const sharedDatabaseStatus = shareFor(1000, databaseStatus);
   // Synthetic coordinates must not pass for real ones where they are stored.
   const providerName = provider.mode === 'fixture' ? 'fixture' : 'nominatim';
 
@@ -85,6 +94,13 @@ export function createHandlers({ config, service, apiKey, confirmations }: Depen
   }
 
   const health: RouteHandler = async (_request, response) => {
+    const database = await sharedDatabaseStatus();
+    // These sources know if they were loaded at startup, not if they can still be read. The
+    // administrative catalog is held in memory and needs no database after that.
+    const readable = <T extends { status: string }>(source: T) =>
+      database === 'unavailable' && source.status === 'ready'
+        ? { ...source, status: 'unavailable' }
+        : source;
     const details = {
       apiKeyRequired: apiKey.required,
       mode: provider.mode,
@@ -94,17 +110,18 @@ export function createHandlers({ config, service, apiKey, confirmations }: Depen
       confidenceScoringMode: config.confidenceScoring,
       confidenceMinScore: config.confidenceMinScore,
       confidenceMinMargin: config.confidenceMinMargin,
-      addressConfirmation: confirmations.status(),
+      database: { status: database },
+      addressConfirmation: readable(confirmations.status()),
       localAddressPoints: service.localPoints.status(),
       adaptiveSearchMode: config.adaptiveSearch,
       vnNormalizationMode: config.vnNormalization,
       contextSearchMode: config.contextSearch,
       ruralSearchMode: config.ruralSearch,
-      geonames: service.observer.status(),
-      whosonfirst: service.wofObserver.status(),
-      vnPolygon: service.vnPolygon.status(),
+      geonames: readable(service.observer.status()),
+      whosonfirst: readable(service.wofObserver.status()),
+      vnPolygon: readable(service.vnPolygon.status()),
       administrative: adminResolver.status(),
-      cache: service.cache.status(),
+      cache: { ...service.cache.status(), osmVersion: service.osmVersion?.current() ?? null },
       dedup: service.dedup.status(),
       metrics: service.metrics,
     };

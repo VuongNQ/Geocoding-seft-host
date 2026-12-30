@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { geocode } from '../../src/modules/geocoding/geocode.ts';
+import { itemOutcome } from '../../src/modules/geocoding/geocode-item.ts';
+import { PolygonUnavailableError } from '../../src/modules/geodata/index.ts';
 import { withProvince } from '../../src/modules/geocoding/missing-province.ts';
 
 const ward = (name, address = {}, more = {}) => ({
@@ -106,4 +108,25 @@ test('no extra search when a result matches, or without polygons', async () => {
   for (const { calls } of [found, none])
     assert.ok(calls.every(({ query }) => query.endsWith('Tỉnh Mẫu')));
   assert.equal(none.result.status, 'unresolved');
+});
+
+test('without its polygons, a ward without a province is an interrupted search, not a missing address', async () => {
+  const lost = {
+    ...polygon,
+    provinceAt: async () => {
+      throw new PolygonUnavailableError();
+    },
+  };
+  const { result, calls } = await run({ 'Xã Mới': [ward('Xã Mới')] }, { vnPolygon: lost });
+  assert.equal(result.searchStatus, 'partial');
+  assert.equal(result.searchStopReason, 'database_unavailable');
+  assert.equal(result.reason, 'search_incomplete');
+  assert.equal(itemOutcome(result).status, 'GEOCODING_UNAVAILABLE');
+  assert.equal(calls.at(-1).query, 'Xã Mới', 'no further search');
+  // The polygons are not needed when the row names its province.
+  const linked = ward('Xã Mới', { state: 'Tỉnh Mẫu' });
+  const found = await run({ 'Xã Mới, Tỉnh Mẫu': [linked] }, { vnPolygon: lost });
+  assert.equal(found.result.searchStatus, 'complete');
+  const broken = { ...polygon, provinceAt: async () => assert.fail('bug') };
+  await assert.rejects(run({ 'Xã Mới': [ward('Xã Mới')] }, { vnPolygon: broken }), /bug/);
 });

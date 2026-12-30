@@ -17,6 +17,11 @@ const GEODATA_DB = 'geodata';
 // After losing the server, fail at once for this long instead of making every query wait.
 const RETRY_MS = 3000;
 
+// Errors that the server reports are DatabaseError. Anything else is the connection, and so are
+// 57P01 to 57P03: shutting down, crashed, starting up.
+const isLost = (error: unknown): boolean =>
+  !(error instanceof pg.DatabaseError) || /^57P0[123]$/.test(error.code ?? '');
+
 // "prefer" connects without TLS, unlike libpq, which tries TLS first.
 function sslOption(mode = 'prefer') {
   if (['disable', 'allow', 'prefer'].includes(mode)) return false;
@@ -45,17 +50,24 @@ export function createDatabase(
   // An idle connection was lost. The pool replaces it; without a listener Node would exit.
   pool.on('error', () => {});
   let failed = 0,
-    retryAt = 0;
+    retryAt = 0,
+    lost = false;
 
   async function query<Row>(text: string, params?: unknown[]): Promise<Row[]> {
     try {
       if (Date.now() < retryAt) throw new Error('Database is unreachable');
-      return (await pool.query(text, params)).rows as Row[];
+      const { rows } = await pool.query(text, params);
+      if (lost) console.error('Database reachable again');
+      lost = false;
+      return rows as Row[];
     } catch (error) {
       failed++;
-      // Errors that the server reports are DatabaseError. Anything else is the connection.
-      if (!(error instanceof pg.DatabaseError) && Date.now() >= retryAt)
+      if (isLost(error) && Date.now() >= retryAt) {
         retryAt = Date.now() + RETRY_MS;
+        // Once per outage.
+        if (!lost) console.error('Database unreachable:', (error as Error).message);
+        lost = true;
+      }
       throw error;
     }
   }

@@ -60,7 +60,7 @@ Dùng khi OSM thiếu tên đường hoặc thiếu hẻm. Dữ liệu chỉ n�
 1. Chép `examples/duong-hem-mau.csv` thành `data/private/duong-hem.csv` (thư mục này không vào Git) rồi điền, mỗi dòng một đường/hẻm. Giữ một file duy nhất cho mọi thành phố.
 2. Kiểm tra, chưa thay đổi database: `npm run sync:roads -- data/private/duong-hem.csv`
 3. Sửa các lỗi và cảnh báo, rồi nạp: `npm run sync:roads -- data/private/duong-hem.csv --apply`
-4. Đổi `GEOCODE_SOURCE_VERSION` trong `.env` rồi chạy `docker compose up -d demo` để không dùng kết quả cache cũ.
+4. [Đổi nhãn dữ liệu OSM](#đổi-nhãn-dữ-liệu-osm) để không dùng kết quả cache cũ.
 
 | Cột | Cách điền |
 |---|---|
@@ -89,9 +89,19 @@ ma,ten,ten_khac,osm_way_id,toa_do,nguon,xoa,ghi_chu
 - File `output/duong-hem.osc` là đúng nội dung được nạp bằng `nominatim add-data --file`. File này sinh theo trạng thái database lúc chạy, nên lưu CSV chứ không lưu file `.osc`.
 - Đường tự vẽ không nối vào mạng đường OSM, chỉ dùng để tìm địa chỉ, không dùng để định tuyến. Không hỗ trợ Nominatim dùng flatnode file.
 
+### Đổi nhãn dữ liệu OSM
+
+Cache tự làm mới khi `dataUpdated` của Nominatim đổi (import lại hoặc replication). Chỉ cần đổi nhãn khi dữ liệu đổi mà ngày này giữ nguyên, ví dụ sau `sync:roads`, hoặc khi muốn bỏ toàn bộ cache cũ. Chạy trên database `geodata`:
+
+```sql
+UPDATE settings.app SET value = 'vietnam-v2' WHERE key = 'osm_version';
+```
+
+API nhận nhãn mới trong khoảng 60 giây, không cần khởi động lại. Kiểm tra `cache.osmVersion` trong `/api/health`. Không sửa dòng `osm_data_updated`: API tự ghi. Bảng được tạo khi API khởi động lần đầu với `GEOCODE_CACHE_MODE` khác `off`.
+
 ## Database của Nominatim
 
-Mặc định một server PostgreSQL có hai database: `nominatim` do Nominatim quản lý, và `geodata` (đổi tên bằng `GEODATA_DB_NAME`) chứa GeoNames, WOF, GIS, catalog hành chính (mỗi nguồn một schema) và lựa chọn xác nhận của người vận hành (schema `confirmations`). Tách riêng để import lại OSM không ảnh hưởng `geodata`; job init và `demo` tự tạo `geodata` nếu chưa có.
+Mặc định một server PostgreSQL có hai database: `nominatim` do Nominatim quản lý, và `geodata` (đổi tên bằng `GEODATA_DB_NAME`) chứa GeoNames, WOF, GIS, catalog hành chính (mỗi nguồn một schema) lựa chọn xác nhận của người vận hành (schema `confirmations`) và nhãn dữ liệu OSM (schema `settings`). Tách riêng để import lại OSM không ảnh hưởng `geodata`; job init và `demo` tự tạo `geodata` nếu chưa có.
 
 Nominatim không còn chạy PostgreSQL bên trong container của nó. Mặc định nó kết nối tới service `nominatim-db` (PostgreSQL 16 + PostGIS, volume `nominatim-db`), không publish port ra host. `scripts/nominatim-start.sh` thay entrypoint của image: chờ database, import nếu chưa có database `nominatim`, rồi chạy API.
 

@@ -150,8 +150,8 @@ export function readConfig(env: Env = process.env) {
     //   off    không gộp, mỗi request tự tìm
     //   exact  các request có cùng địa chỉ dùng chung một lần tìm
     dedup: mode(env, 'ADDRESS_DEDUP_MODE', ['off', 'exact'], 'off'),
-    // Cache Redis cho response và kết quả tìm kiếm. Thiếu GEOCODE_SOURCE_VERSION thì cache không
-    // hoạt động, trừ khi GEOCODER_MODE=fixture.
+    // Cache Redis cho response và kết quả tìm kiếm. Chỉ hoạt động khi đã biết phiên bản dữ liệu
+    // OSM, trừ khi GEOCODER_MODE=fixture.
     //   off         không đọc, không ghi, không kết nối Redis
     //   read_only   chỉ đọc dữ liệu đã có, không ghi thêm
     //   read_write  đọc và ghi
@@ -170,9 +170,9 @@ export function readConfig(env: Env = process.env) {
     maxQueued: nonNegativeInt(env, 'GEOCODE_MAX_QUEUE', 16, 256),
     // Thời gian chờ tối đa trong hàng đợi (mili giây), quá hạn thì trả lỗi như khi hàng đợi đầy.
     queueTimeoutMs: positiveInt(env, 'GEOCODE_QUEUE_TIMEOUT_MS', 5000, 30000),
-    // Tên bản dữ liệu OSM trong Nominatim, ví dụ vietnam-<dataUpdated trong /api/health>. Là một
-    // phần của khóa cache: phải đổi mỗi khi dữ liệu OSM đổi, nếu không sẽ trả kết quả cũ.
-    osmVersion: env.GEOCODE_SOURCE_VERSION?.trim() || '',
+    // Nhãn ban đầu của dữ liệu OSM, một phần của khóa cache. Chỉ dùng khi database geodata chưa có
+    // nhãn; sau đó đổi trong bảng settings.app, xem docs/operations.md.
+    osmVersion: env.GEOCODE_SOURCE_VERSION?.trim() || 'vietnam-v1',
   };
 }
 

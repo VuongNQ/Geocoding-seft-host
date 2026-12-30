@@ -38,6 +38,9 @@ export const GIS = Object.freeze({
   wards: 3321,
 });
 export const GIS_SOURCE = 'https://github.com/thanglequoc/vietnamese-provinces-database';
+// The shapes could not be read. Not the same as a point that is in no province.
+export class PolygonUnavailableError extends Error {}
+
 // Margin of the box filter. The exact test on the shape decides.
 const BOX_MARGIN = 1e-6;
 
@@ -198,16 +201,24 @@ export async function observeCandidates(
 
 // Only a definite mismatch counts. Overlaps, borders, missing coverage and an
 // unresolved expected ward say nothing about the candidate.
-export function contradictsSuggestion(
+export function contradictsSuggestion(...args: SuggestionCheck): boolean {
+  return suggestionStatus(...args) === 'mismatch';
+}
+
+// The check that could have withdrawn the suggestion did not run.
+export function missesSuggestionCheck(...args: SuggestionCheck): boolean {
+  return suggestionStatus(...args) === 'unavailable';
+}
+
+type SuggestionCheck = [
   observation: PolygonObservation | undefined,
   candidates: CandidatePoint[],
   suggested: CandidatePoint | null,
-): boolean {
-  if (observation?.mode !== 'apply' || !suggested) return false;
+];
+function suggestionStatus(...[observation, candidates, suggested]: SuggestionCheck) {
+  if (observation?.mode !== 'apply' || !suggested) return undefined;
   const index = candidates.indexOf(suggested);
-  return observation.pointChecks.some(
-    (check) => check.candidateIndex === index && check.status === 'mismatch',
-  );
+  return observation.pointChecks.find((check) => check.candidateIndex === index)?.status;
 }
 
 export async function createVnPolygon({
@@ -255,9 +266,11 @@ export async function createVnPolygon({
         : 'observed',
     };
   }
+  // Null when the province is not certain. Rejects with PolygonUnavailableError.
   async function provinceAt(lat: number, lon: number): Promise<string | null> {
     if (mode !== 'apply' || !lookup) return null;
-    const { provinces } = await lookup(lat, lon);
+    const { status, provinces } = await lookup(lat, lon);
+    if (status === 'unavailable') throw new PolygonUnavailableError();
     return provinces.length === 1 && provinces[0].relation === 'inside' ? provinces[0].name : null;
   }
   function wardBox(code: string): number[] | null {

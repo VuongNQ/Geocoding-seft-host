@@ -136,6 +136,7 @@ Ví dụ response từ fixture (tọa độ giả lập, catalog hardcode legacy
 - `routingEligible=false` được giữ để không tự động đưa tọa độ đại diện hoặc giả lập vào lộ trình. `candidate` là đề xuất, không đồng nghĩa địa chỉ đã được người vận hành xác minh. Kết quả cập nhật hành chính và kết quả chọn tọa độ độc lập: có thể xác định địa chỉ mới nhưng chưa chọn được tọa độ (hoặc ngược lại).
 - Không có biến môi trường mới. Khuyến nghị `ADMIN_RESOLVER_MODE=apply` và `CONFIDENCE_SCORING_MODE=apply`. Mọi ngưỡng scoring đều lấy từ cấu hình hiện tại. Lỗi request và lỗi upstream giữ nguyên HTTP status như API đầy đủ, trừ trường hợp tra cứu dở dang bên dưới.
 - Nominatim lỗi hoặc hết thời gian giữa chừng khi chưa có ứng viên nào: trả HTTP 503 `{"error":"search_incomplete","reason":"upstream_timeout"}` kèm `Retry-After`. Hãy gọi lại sau, không ghi nhận là không tìm thấy. Nếu đã có ứng viên, vẫn trả 200 với `status=needs_review` và `reason=search_incomplete`. API đầy đủ luôn trả 200 kèm `searchStatus: partial`.
+- Mất kết nối PostgreSQL khi kết quả cần ranh giới GIS (`VN_POLYGON_MODE=apply`): xử lý như trên, với lý do `database_unavailable`. Địa chỉ không cần ranh giới vẫn có kết quả bình thường.
 - Khi bên gọi ngắt kết nối, service dừng tra cứu và trả lại lượt xử lý, trừ khi có request khác đang chờ cùng địa chỉ.
 
 Ví dụ một phần response `needs_review` từ fixture (tọa độ đại diện giả lập của khu vực, không phải vị trí số nhà):

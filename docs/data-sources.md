@@ -12,6 +12,8 @@ Hai database nằm trên cùng server PostgreSQL. Mỗi lần import chạy tron
 
 Lệnh cập nhật từng nguồn: [operations.md](operations.md#cập-nhật-dữ-liệu).
 
+Cách đọc file nguồn và ghi vào từng bảng: [Cách đọc và ghi vào database `geodata`](#cách-đọc-và-ghi-vào-database-geodata).
+
 Các lệnh `npm run sync:*` chạy trên host cần `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, và `PGDATABASE` nếu không dùng `geodata`. `nominatim-db` không publish port ra host, nên với nó hãy dùng các job Docker.
 
 ## Nguồn chuyển đổi hành chính Việt Nam
@@ -187,3 +189,74 @@ curl -sS http://127.0.0.1:3000/api/health
 ```
 
 Import hình học Polygon/MultiPolygon làm tăng dung lượng và thời gian đồng bộ. Kiểm tra `whosonfirst.boundaries` trong health; index cũ không chứa geometry vẫn chạy bình thường. JSON `whosonfirst.pointChecks` ghi kết quả point-in-polygon của tối đa 3 ứng viên Nominatim đối với các địa danh WOF cùng ngữ cảnh. Ranh giới cũ, thiếu hoặc bất nhất chỉ là bằng chứng tham khảo; không xác minh ranh giới chính thức 2025 hoặc số nhà.
+
+## Cách đọc và ghi vào database `geodata`
+
+Phần này mô tả cách GeoNames, WOF và GIS Việt Nam đi từ file nguồn vào các bảng PostgreSQL.
+
+### Khung ghi chung
+
+Nếu dữ liệu đã có và hợp lệ, job init dùng lại, không tải. `--force` buộc nạp lại. Khi cần nạp, `publish()` trong [geodata-db.mjs](../scripts/geodata-db.mjs) chạy các bước sau trong một transaction:
+
+1. Lấy advisory lock theo nguồn, để hai lần import cùng nguồn không chạy chồng nhau.
+2. Tạo schema tạm `<tên>_next`, tạo bảng và insert dữ liệu.
+3. Kiểm tra các khóa ngoại đang hoãn, rồi chạy `ANALYZE`.
+4. Xóa schema cũ và đổi tên schema tạm thành schema chính.
+
+Bảng `place` và `alias` được insert theo lô bằng `INSERT ... SELECT * FROM unnest(...)`, tối đa 1.000 dòng mỗi lô. Ranh giới được insert từng dòng.
+
+Mỗi schema có bảng `snapshot` ghi ngày và SHA-256 của dữ liệu. API đọc bảng này lúc khởi động để biết nguồn đã sẵn sàng chưa.
+
+**Bảng `alias`** (GeoNames và WOF) dùng để tra tên. Mỗi tên được lưu thành hai dạng, đều viết thường và bỏ tiền tố như "phường", "quận": `exact` giữ dấu, `folded` bỏ dấu. Ví dụ "Phường Bến Nghé" thành `bến nghé` và `ben nghe`.
+
+**Hình học** (WOF và GIS) lưu dạng JSON text kèm bbox, không dùng kiểu PostGIS. Khi geocode, bbox lọc trước, sau đó code TypeScript tính điểm nằm trong hay ngoài.
+
+### GeoNames → schema `geonames`
+
+Code: [import-geonames.mjs](../scripts/import-geonames.mjs). Script mở ZIP trong RAM, đọc `VN.txt` và tách cột theo tab. Một dòng không đủ 19 cột làm dừng import. Chỉ giữ bản ghi có mã quốc gia `VN` (cột 8) thuộc nhóm hành chính `A` hoặc khu dân cư `P` (cột 6).
+
+| Cột nguồn (tính từ 0) | Ghi vào |
+|---|---|
+| 0: ID | `place.id` |
+| 1: tên | `place.name`, `alias` |
+| 2, 3: tên ASCII, các tên khác | `alias` |
+| 7: feature code (`ADM1`, `PPL`...) | `place.code` |
+| 10–13: mã ADM1–4 | Đổi thành tên đơn vị cha, ghi vào `place.parents` (JSON) |
+
+Nếu một mã ADM ứng với nhiều tên, script bỏ qua cấp cha đó. Tọa độ GeoNames không được lưu.
+
+### WOF → schema `wof`
+
+Code: [import-whosonfirst.mjs](../scripts/import-whosonfirst.mjs). Script duyệt thư mục `data/`, chỉ lấy file `<số>.geojson` và parse từng file. Ranh giới được insert ngay khi đọc. Tên và cây cha giữ trong RAM đến khi đọc hết, vì phải có đủ ID mới tra được tên đơn vị cha.
+
+| Thuộc tính nguồn | Ghi vào |
+|---|---|
+| `wof:id`, `wof:name`, `wof:placetype` | `place.id`, `name`, `placetype` |
+| `mz:is_current`, `edtf:cessation`, `wof:superseded_by`... | `place.lifecycle`: `current`, `historical` hoặc `unknown` |
+| `wof:hierarchy`, nếu không có thì `wof:parent_id` | `place.hierarchies` (JSON) |
+| `lbl:*`, rồi `geom:*`, rồi geometry dạng Point | `place.lat`, `lon`, `coordinate_kind` (lấy cặp hợp lệ đầu tiên) |
+| `src:geom` | `place.geometry_source` |
+| `wof:name`, `wof:shortname`, `wof:alias`, `name:*` | `alias` |
+| `geometry` (Polygon/MultiPolygon) của địa danh hành chính | `boundary`: bbox và hình học |
+
+Ranh giới không hợp lệ bị bỏ qua và đếm vào `boundarySkipped`; địa danh vẫn được giữ. Bảng `boundary` để trống khi `WOF_INCLUDE_BOUNDARIES=false`.
+
+### GIS Việt Nam → schema `vn_polygon`
+
+Code: [import-vn-polygon.mjs](../scripts/import-vn-polygon.mjs). Script kiểm tra SHA-256 của ZIP trước, rồi giải nén từng file trong RAM. Đường dẫn trong ZIP cho biết mã tỉnh và mã xã:
+
+```text
+geojson/<mã tỉnh>_<tên>/<mã tỉnh>_<tên>.geojson        tỉnh
+geojson/<mã tỉnh>_<tên>/wards/<mã xã>_<tên>.geojson    xã
+```
+
+| Nguồn | Ghi vào `area` |
+|---|---|
+| Mã trong tên file, phải khớp `feature.id` và `properties.code` | `code` |
+| `properties.fullName` | `name` |
+| Mã tỉnh trong đường dẫn | `province_code` (khóa ngoại trỏ về `area.code`) |
+| `geometry` | `min_lon`, `min_lat`, `max_lon`, `max_lat`, `geometry` |
+
+Khác với WOF, một file sai làm hủy toàn bộ import. Sau khi insert, script đối chiếu số tỉnh, số xã và mã băm danh sách mã với danh mục hành chính của DRS.
+
+Vì SHA-256 được pin, `VN_POLYGON_URL` chỉ có thể trỏ tới bản sao của đúng file v5.2.0. Để lên phiên bản mới, sửa hằng số `GIS` trong [vn-polygon.ts](../src/modules/geodata/vn-polygon.ts), và `catalogDigest` trong script import nếu danh sách mã xã thay đổi.

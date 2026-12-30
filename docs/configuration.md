@@ -36,13 +36,13 @@ Các biến dưới đây nằm trong `.env.example`. Tạo hoặc bổ sung và
 | `GEOCODE_QUEUE_TIMEOUT_MS` | 5000 | Thời gian chờ tối đa trong hàng đợi, 1–30000 ms; quá hạn thì trả lỗi như khi vượt `GEOCODE_MAX_QUEUE` |
 | `POSTGRES_SHARED_BUFFERS`, `POSTGRES_MAINTENANCE_WORK_MEM`, `POSTGRES_EFFECTIVE_CACHE_SIZE` | 2GB, 1GB, 8GB | Bộ nhớ của `nominatim-db`, xem [phần chuẩn bị](installation.md#chuẩn-bị-môi-trường) |
 | `ADDRESS_DEDUP_MODE` | exact (Docker), off (host) | off / exact, gộp request đồng thời trùng chính xác và hỗ trợ batch |
-| `GEOCODE_CACHE_MODE` | off (`.env.example`: read_write) | off / read_only / read_write; chưa hoạt động khi thiếu `GEOCODE_SOURCE_VERSION` |
+| `GEOCODE_CACHE_MODE` | off (`.env.example`: read_write) | off / read_only / read_write; chỉ hoạt động khi đã biết phiên bản dữ liệu OSM |
 | `GEOCODE_CACHE_TTL_SECONDS` | 86400 | TTL kết quả dương, 1–31536000 giây |
 | `GEOCODE_CACHE_NEGATIVE_TTL_SECONDS` | 900 | TTL no-match/kết quả chưa xác định, 1–86400 giây |
 | `GEOCODE_CACHE_MAX_MEMORY` | 256mb | `maxmemory` của Redis trong Compose, gồm cả response và search; khi đầy, Redis loại bản ghi lâu không dùng nhất |
 | `REDIS_URL` | redis://redis:6379 (Docker), redis://127.0.0.1:6379 (host) | `redis://` hoặc `rediss://`; chỉ đổi khi dùng Redis khác. Khi đó `GEOCODE_CACHE_MAX_MEMORY` không có tác dụng, tự cấu hình `maxmemory` và policy bên Redis đó |
 | `REDIS_IMAGE` | redis:7-alpine | image Redis |
-| `GEOCODE_SOURCE_VERSION` | trống | bắt buộc cho cache OSM thật; mã nhận diện snapshot PBF/database đang dùng, gợi ý `vietnam-<dataUpdated trong /api/health>`; đổi khi dữ liệu OSM đổi |
+| `GEOCODE_SOURCE_VERSION` | vietnam-v1 | Nhãn **ban đầu** của dữ liệu OSM, một phần của khóa cache. Chỉ dùng khi database `geodata` chưa có nhãn; sau đó [đổi trong database](operations.md#đổi-nhãn-dữ-liệu-osm), sửa biến này không có tác dụng |
 | `NOMINATIM_DB_PASSWORD` | trống | mật khẩu của `NOMINATIM_DB_USER`; bắt buộc, trừ khi không chạy Nominatim và `geodata` nằm ở server riêng. `nominatim-db` chỉ đọc biến này lúc tạo volume, đổi sau đó phải `ALTER ROLE` trong database. Tên cũ `NOMINATIM_PASSWORD` vẫn được nhận khi biến này trống |
 | `NOMINATIM_DB_HOST`, `NOMINATIM_DB_PORT` | nominatim-db, 5432 | PostgreSQL chứa database `nominatim`; đổi khi dùng [server riêng](operations.md#dùng-server-postgresql-khác) |
 | `NOMINATIM_DB_USER` | nominatim | User của database; cần quyền tạo database, role và extension |
@@ -80,7 +80,7 @@ ADDRESS_DEDUP_MODE=exact
 GEOCODE_CACHE_MODE=off
 ```
 
-Giai đoạn tối ưu sau khi nghiệm thu, đổi version minh họa thành snapshot **thực tế** đã kiểm chứng:
+Giai đoạn tối ưu sau khi nghiệm thu:
 
 ```dotenv
 ADMIN_RESOLVER_MODE=apply
@@ -90,7 +90,6 @@ CONTEXT_SEARCH_MODE=apply
 RURAL_SEARCH_MODE=apply
 ADDRESS_DEDUP_MODE=exact
 GEOCODE_CACHE_MODE=read_write
-GEOCODE_SOURCE_VERSION=your-osm-snapshot-id
 GEOCODE_CACHE_TTL_SECONDS=86400
 GEOCODE_CACHE_NEGATIVE_TTL_SECONDS=900
 GEOCODE_CACHE_MAX_MEMORY=256mb
@@ -98,7 +97,7 @@ GEOCODE_CACHE_MAX_MEMORY=256mb
 
 ## Cache Redis
 
-Cache nằm trong Redis, tách riêng khỏi DB nguồn, dùng chung được giữa nhiều instance demo. Redis lưu snapshot vào volume `redis-cache` khi dừng bình thường và mỗi 300 giây nếu có thay đổi; nếu bị kill đột ngột có thể mất phần ghi gần nhất. Redis lỗi không làm hỏng geocoding: request bỏ qua cache, `cache.status` trong health là `unavailable` và tự kết nối lại. Redis treo làm mỗi lượt đọc chờ tối đa 500 ms, sau đó cache tạm bỏ qua 5 giây. Cache có hai tầng: response địa chỉ đầy đủ (tránh parser và geocoder) và search query (tái sử dụng truy vấn giống nhau giữa các biến thể, kể cả cũ/mới). Không merge số nhà, hẻm, tên đường hay địa bàn khác nhau bằng fuzzy matching. Không cache lỗi kết nối hoặc toàn bộ response chưa hoàn chỉnh. Namespace phụ thuộc provider/snapshot/parser, modes (bao gồm ba mode nâng cấp), phiên bản thuật toán và metadata nguồn; namespace bao gồm phiên bản Rules Parser; thay version khi snapshot OSM thay đổi. Nếu dùng replication liên tục mà chưa có quy trình đổi version theo snapshot thì giữ cache off. Cache off không kết nối Redis; read_only chỉ đọc; cache miss ở geocoder off trả HTTP 503, API chuyển địa chỉ vẫn hoạt động.
+Cache nằm trong Redis, tách riêng khỏi DB nguồn, dùng chung được giữa nhiều instance demo. Redis lưu snapshot vào volume `redis-cache` khi dừng bình thường và mỗi 300 giây nếu có thay đổi; nếu bị kill đột ngột có thể mất phần ghi gần nhất. Redis lỗi không làm hỏng geocoding: request bỏ qua cache, `cache.status` trong health là `unavailable` và tự kết nối lại. Redis treo làm mỗi lượt đọc chờ tối đa 500 ms, sau đó cache tạm bỏ qua 5 giây. Cache có hai tầng: response địa chỉ đầy đủ (tránh parser và geocoder) và search query (tái sử dụng truy vấn giống nhau giữa các biến thể, kể cả cũ/mới). Không merge số nhà, hẻm, tên đường hay địa bàn khác nhau bằng fuzzy matching. Không cache lỗi kết nối hoặc toàn bộ response chưa hoàn chỉnh. Namespace phụ thuộc provider/snapshot/parser, modes (bao gồm ba mode nâng cấp), phiên bản thuật toán và metadata nguồn; namespace bao gồm phiên bản Rules Parser. Phiên bản dữ liệu OSM trong khóa cache gồm nhãn trong bảng `settings.app` và `dataUpdated` của Nominatim; API đọc lại cả hai mỗi 60 giây, nên import hoặc cập nhật OSM tự làm mới cache. Chưa biết đủ cả hai thì `cache.status` là `version_missing`. Khi Nominatim tắt hoặc chưa trả lời, API dùng ngày gần nhất đã lưu trong database. Cache off không kết nối Redis; read_only chỉ đọc; cache miss ở geocoder off trả HTTP 503, API chuyển địa chỉ vẫn hoạt động.
 
 Cache có địa chỉ dân sự và kết quả địa lý: chỉ dùng nội bộ, phân quyền volume, TTL phù hợp, backup được kiểm soát và không đưa cache vào Git. Redis của Compose không đặt mật khẩu và chỉ mở trong mạng Compose, không publish port 6379. Khi cần xóa cache, chạy `docker compose exec redis redis-cli FLUSHDB`; không xóa volume `nominatim-db`. Redis tự xóa bản ghi hết TTL.
 

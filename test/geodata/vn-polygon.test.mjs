@@ -257,6 +257,21 @@ test('apply mode keeps the suggestion unless the mismatch is definite', async ()
   }
 });
 
+test('apply mode does not suggest a point that could not be checked', async (t) => {
+  await fixture();
+  const lookup = createPointLookup(unreachable(t), await loadAreas(db));
+  const run = houseAt(10.25, 105.25);
+  const result = await run(gis(lookup, 'apply'));
+  assert.equal(result.vnPolygon.pointChecks[0].status, 'unavailable');
+  assert.equal(result.searchStatus, 'partial');
+  assert.equal(result.searchStopReason, 'database_unavailable');
+  assert.equal(result.status, 'needs_review');
+  assert.equal(result.suggested, null);
+  assert.equal(result.selection.reason, 'search_incomplete');
+  assert.equal(result.candidates.length, 1);
+  assert.equal((await run(gis(lookup, 'observe'))).status, 'candidate');
+});
+
 // Set VN_POLYGON_TEST_ZIP for a hermetic, full-release regression without
 // downloading data in ordinary unit tests or modifying a deployment index.
 if (process.env.VN_POLYGON_TEST_ZIP)

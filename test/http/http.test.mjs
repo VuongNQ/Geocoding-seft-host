@@ -4,8 +4,9 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { sendFailure, shareFor } from '../../src/modules/http/http.ts';
+import { startGeodata } from '../helpers/geodata.mjs';
 
-async function startApi(t, nominatim) {
+async function startApi(t, nominatim, env = {}) {
   const child = spawn(process.execPath, ['src/api.ts'], {
     cwd: new URL('../../', import.meta.url),
     env: {
@@ -16,6 +17,7 @@ async function startApi(t, nominatim) {
       GEONAMES_MODE: 'off',
       WOF_MODE: 'off',
       VN_POLYGON_MODE: 'off',
+      ...env,
     },
     stdio: ['ignore', 'pipe', 'inherit'],
   });
@@ -183,4 +185,31 @@ test('compact reports an interrupted search without candidates as 503, the full 
   const full = await post('/api/geocode/raw');
   assert.equal(full.status, 200);
   assert.equal((await full.json()).searchStatus, 'partial');
+});
+
+test('health tells when the database is lost after startup', async (t) => {
+  const nominatim = createServer((request, response) => response.end('{"status":0}'));
+  nominatim.listen(0, '127.0.0.1');
+  await once(nominatim, 'listening');
+  t.after(() => nominatim.close());
+  const { env, stop } = await startGeodata(t);
+  const base = await startApi(t, nominatim, {
+    ...env,
+    ADDRESS_CONFIRMATION_MODE: 'apply',
+    ADDRESS_CONFIRMATION_TOKEN: 'test-only-confirmation-token-12345',
+  });
+  const health = async () => {
+    const { ready, database, addressConfirmation } = await (
+      await fetch(base + '/api/health')
+    ).json();
+    return [ready, database.status, addressConfirmation.status];
+  };
+  assert.deepEqual(await health(), [true, 'ready', 'ready']);
+  await stop();
+  // The outcome of a check is reused for a second.
+  await new Promise((resolve) => setTimeout(resolve, 1100));
+  assert.deepEqual(await health(), [true, 'unavailable', 'unavailable']);
+
+  const without = await startApi(t, nominatim);
+  assert.equal((await (await fetch(without + '/api/health')).json()).database.status, 'disabled');
 });

@@ -261,6 +261,7 @@ export interface PolygonObserver {
     providerMode: Provider['mode'],
   ): Promise<PolygonObservation>;
   // Both return null when unsure, and when polygons may not change a result.
+  // provinceAt rejects with PolygonUnavailableError when the polygons cannot be read.
   provinceAt?(lat: number, lon: number): Promise<string | null>;
   // west, south, east, north
   wardBox?(code: string): number[] | null;

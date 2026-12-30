@@ -12,6 +12,7 @@ Bắt đầu bằng `docker compose ps -a` và `GET /api/health`.
 | WOF boundary unavailable | Đặt `WOF_INCLUDE_BOUNDARIES=true`, chạy wof-init với `--force` và restart demo |
 | GIS Việt Nam unavailable | Xem `docker compose logs vn-polygon-init` và [hướng dẫn đồng bộ](data-sources.md#đối-chiếu-polygon-việt-nam) |
 | Init Exited (1) | Xem `docker compose logs geonames-init wof-init`; kiểm tra network, dung lượng, mật khẩu và quyền tạo database trên PostgreSQL. Sau khi sửa, chạy lại job rồi up demo. |
+| `database.status` là `unavailable` | API không đọc được database `geodata`; log có dòng `Database unreachable`. Kiểm tra container ở `GEODATA_DB_HOST` (`geodata-db` hoặc `nominatim-db`). Mất kết nối khi đang chạy thì API tự nối lại sau vài giây; không kết nối được lúc khởi động thì phải restart demo. Trường `ready` chỉ nói về Nominatim |
 | Search partial | Kiểm tra `searchStopReason`, `attempts[].error`, tải Nominatim và log; không sử dụng suggested khi tra chưa hoàn tất |
 | Port 3000 đã dùng | Đổi `DEMO_PORT` rồi chạy `docker compose up -d --no-deps demo` và cập nhật URL truy cập |
 | Thiếu RAM / ổ đĩa | Kiểm tra `docker stats --no-stream`, `docker system df`, disk host và tài nguyên Docker Desktop; không xóa volume Nominatim |

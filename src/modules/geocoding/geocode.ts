@@ -9,7 +9,11 @@ import { enrichPlan, discoverVariants, MAX_QUERY_VARIANTS } from './query-planne
 import { candidateFrom, compareCandidates } from './candidate-validation.ts';
 import { variantsWithoutProvince, withProvince } from './missing-province.ts';
 import { NominatimError } from './provider.ts';
-import { contradictsSuggestion } from '../geodata/index.ts';
+import {
+  contradictsSuggestion,
+  missesSuggestionCheck,
+  PolygonUnavailableError,
+} from '../geodata/index.ts';
 import { scoreCandidate, chooseCandidate, compareScores } from './confidence-scoring.ts';
 import type { AddressComponents, AddressParser, ParsedAddress } from '../address/index.ts';
 import type {
@@ -43,6 +47,9 @@ interface PlanOptions {
   adminMode?: AdminMode;
   mapping?: AdministrativeMapping | null;
 }
+
+// The searchStopReason when the boundaries that decide a result could not be read.
+const DATABASE_UNAVAILABLE = 'database_unavailable';
 
 const adminPrefix = /^(thị xã|thị trấn|thành phố|tỉnh|huyện|quận|phường|xã)\s+/iu;
 const villagePrefix = /^(thôn|ấp|làng|khu phố|xóm|bản)\s+/iu;
@@ -311,7 +318,16 @@ export async function geocode(
     attempts.push({ ...variant, resultCount: rows.length, results: rows });
     const validRows: NominatimRow[] = [];
     for (const rawRow of rows) {
-      const row = await withProvince(rawRow, options.vnPolygon);
+      let row: NominatimRow;
+      try {
+        row = await withProvince(rawRow, options.vnPolygon);
+      } catch (error) {
+        if (!(error instanceof PolygonUnavailableError)) throw error;
+        // Without its province the row would be dropped, as if the address did not exist.
+        searchStatus = 'partial';
+        searchStopReason = DATABASE_UNAVAILABLE;
+        break;
+      }
       const candidate = candidateFrom(
         row,
         variant.kind,
@@ -330,6 +346,7 @@ export async function geocode(
       const previous = candidates.get(key);
       if (!previous || compareCandidates(candidate, previous) < 0) candidates.set(key, candidate);
     }
+    if (searchStatus === 'partial') break;
     const discovered = discoverVariants(plan, validRows);
     plan.variants.splice(
       i + 1,
@@ -398,11 +415,15 @@ export async function geocode(
   );
   // GIS can only withdraw a suggestion for review. It never picks another candidate.
   const polygonMismatch = contradictsSuggestion(vnPolygon, results, choice.suggested);
-  const suggested = polygonMismatch ? null : choice.suggested;
-  const selection: GeocodeResult['selection'] =
-    polygonMismatch && choice.selection
-      ? { ...choice.selection, reason: 'polygon_mismatch' }
-      : choice.selection;
+  const unchecked = missesSuggestionCheck(vnPolygon, results, choice.suggested);
+  if (unchecked) {
+    searchStatus = 'partial';
+    searchStopReason = DATABASE_UNAVAILABLE;
+  }
+  const suggested = polygonMismatch || unchecked ? null : choice.suggested;
+  let selection: GeocodeResult['selection'] = choice.selection;
+  if (selection && polygonMismatch) selection = { ...selection, reason: 'polygon_mismatch' };
+  if (selection && unchecked) selection = { ...selection, reason: 'search_incomplete' };
 
   return {
     ...(vnPolygon && { vnPolygon }),

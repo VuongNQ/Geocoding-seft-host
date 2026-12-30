@@ -106,7 +106,7 @@ Các con số là mặc định. Giới hạn 36 gồm `GEOCODE_MAX_CONCURRENT` 
 
 - **Tọa độ chỉ lấy từ Nominatim/OSM.** Các nguồn khác chỉ giúp lập truy vấn, bổ sung tên tỉnh hoặc đối chiếu.
 - **Không đoán khi mơ hồ.** Xã cũ bị chia hoặc điểm không đủ ngưỡng thì trả `needs_review`. `POST /api/geocode` không có trạng thái này nên trả tọa độ với `is_approximate_location=true`.
-- **Nguồn phụ lỗi thì vẫn chạy.** Thiếu GeoNames, WOF, GIS hoặc Redis không làm hỏng tra cứu; xem trạng thái ở `/api/health`.
+- **Nguồn phụ lỗi thì vẫn chạy.** Thiếu GeoNames, WOF, GIS hoặc Redis không làm hỏng tra cứu; xem trạng thái ở `/api/health`. Riêng khi GIS đã nạp mà mất kết nối PostgreSQL, địa chỉ cần ranh giới để ra kết quả được coi là tra cứu dở dang.
 - **Tra cứu dở dang không được coi là không tìm thấy.** Kết quả này không được lưu cache.
 
 ## Quan hệ với 101-hds-drs-map

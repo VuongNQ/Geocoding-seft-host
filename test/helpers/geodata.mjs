@@ -16,12 +16,15 @@ export async function startGeodata(t) {
     PGDATABASE: 'postgres',
   };
   const db = createDatabase(env);
+  let stopped;
+  // Ends the connections too, like a server that goes down.
+  const stop = () => (stopped ??= server.stop());
   t.after(async () => {
     await db.close();
-    await server.stop();
+    await stop();
     await postgres.close();
   });
-  return { db, env };
+  return { db, env, stop };
 }
 
 // A server that refuses connections.
