@@ -13,7 +13,7 @@ Các khối `sh`/`bash` dùng Terminal macOS, Linux hoặc WSL; các khối `pow
 | Phần cứng PoC | 4 vCPU, 16 GB RAM, SSD 100 GB là cấu hình khởi điểm của Nominatim; database `geodata` cần thêm dưới 1 GB, kể cả lúc đồng bộ lại |
 | Công cụ host | Git, Docker/Compose; curl hoặc trình duyệt để kiểm thử. Node.js/npm chỉ tùy chọn khi phát triển trên host |
 | Demo | Node.js 24 trong container; HTTP cổng 3000 |
-| Nominatim | `mediagis/nominatim:5.3`; PostgreSQL 16/PostGIS ở container riêng `nominatim-db` |
+| Nominatim | `mediagis/nominatim:5.3`; PostgreSQL 19/PostGIS ở container riêng `nominatim-db` |
 | GeoNames / WOF / catalog / GIS | Các job init Docker dùng Node.js 24, npm dependency `adm-zip`, `pg` và Git; lưu trong database `geodata` của `nominatim-db` |
 
 Máy host **không cần cài Node.js, npm, PostgreSQL hoặc PostGIS để triển khai Docker**. Các runtime/dependency nằm trong image tương ứng. Node.js >=24 và npm trên host chỉ cần cho fixture, chạy test, batch/benchmark hoặc sync thủ công ngoài Docker.
@@ -142,7 +142,7 @@ Không cần `npm ci`, `npm run sync:geonames`, `npm run sync:wof` hoặc `npm r
 | Service | Resource | Nơi lưu |
 |---|---|---|
 | `nominatim` | Image Nominatim, Vietnam PBF | Không lưu gì, dữ liệu nằm ở `nominatim-db` |
-| `nominatim-db` | PostgreSQL/PostGIS: database `nominatim` (OSM) và `geodata` | Volume `nominatim-db` |
+| `nominatim-db` | PostgreSQL/PostGIS: database `nominatim` (OSM) và `geodata` | Volume `nominatim-db-19` |
 | `geonames-init` | VN.zip và chỉ mục GeoNames | `geodata`, schema `geonames` |
 | `wof-init` | WOF Việt Nam (kèm boundary mặc định) | `geodata`, schema `wof` |
 | `vn-polygon-init` | Vietnamese Provinces Database GIS v5.2.0 | `geodata`, schema `vn_polygon` |
@@ -214,7 +214,7 @@ Checklist nghiệm thu cài đặt:
 
 ## Nâng cấp từ bản đang chạy
 
-Dùng đúng thư mục/Compose project hiện tại để tái sử dụng volume `nominatim-db`. Nếu đang nâng cấp từ bản dùng volume `nominatim-data`, [chuyển dữ liệu](operations.md#chuyển-dữ-liệu-từ-bản-cũ) trước khi `up`. Kiểm tra `git status` và lưu thay đổi local trước khi chuyển nhánh; không vượt qua các cảnh báo ghi đè.
+Dùng đúng thư mục/Compose project hiện tại để tái sử dụng volume `nominatim-db-19`. Nếu đang nâng cấp từ bản dùng PostgreSQL 16 (volume `nominatim-db`, `geodata-db`), [nâng cấp PostgreSQL](operations.md#nâng-cấp-postgresql) trước khi `up`. Nếu đang nâng cấp từ bản dùng volume `nominatim-data`, [chuyển dữ liệu](operations.md#chuyển-dữ-liệu-từ-bản-cũ) trước khi `up`. Kiểm tra `git status` và lưu thay đổi local trước khi chuyển nhánh; không vượt qua các cảnh báo ghi đè.
 
 ```sh
 git status --short

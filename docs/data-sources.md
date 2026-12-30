@@ -151,16 +151,16 @@ Nguồn thứ ba của PoC là [Who’s On First administrative Vietnam](https:/
 
 ### Cài và cập nhật dữ liệu
 
-Docker job `wof-init` tự đồng bộ với cấu hình `WOF_INCLUDE_BOUNDARIES`. Xem [lệnh cập nhật bằng Docker](operations.md#cập-nhật-dữ-liệu). Các lệnh bên dưới là tùy chọn ngoài Docker, cần Node.js >=24, Git, outbound HTTPS tới github.com. Từ thư mục repo:
+Docker job `wof-init` tự đồng bộ với cấu hình `WOF_INCLUDE_BOUNDARIES`. Xem [lệnh cập nhật bằng Docker](operations.md#cập-nhật-dữ-liệu). Các lệnh bên dưới là tùy chọn ngoài Docker, cần Node.js >=24, outbound HTTPS tới github.com và codeload.github.com (thêm Git nếu `WOF_REPO_URL` là địa chỉ `.git`). Từ thư mục repo:
 
 ```sh
-export WOF_REPO_URL=https://github.com/whosonfirst-data/whosonfirst-data-admin-vn.git
+export WOF_REPO_URL=https://github.com/whosonfirst-data/whosonfirst-data-admin-vn/archive/refs/heads/master.zip
 npm run sync:wof
 # Nếu demo đang chạy:
 docker compose restart demo
 ```
 
-Lệnh clone shallow dữ liệu Việt Nam từ repo chính thức, đọc bản GeoJSON chính (bỏ file hình học alternate), import vào schema `wof` và thay bản cũ sau khi thành công. Với `WOF_INCLUDE_BOUNDARIES=false`, không lưu hình học; chỉ lưu ID, tên/bí danh, placetype, lifecycle, chuỗi cha, tọa độ đại diện, nguồn geometry, snapshot ngày import, Git revision (nếu biết) và SHA-256 dữ liệu đầu vào. Dữ liệu thô trong thư mục tạm được xóa sau import. Có thể clone trước hoặc dùng bản export đã tải sẵn (thư mục chứa `data/`):
+Lệnh tải ZIP dữ liệu Việt Nam từ repo chính thức (hoặc clone shallow nếu `WOF_REPO_URL` không kết thúc bằng `.zip`), đọc bản GeoJSON chính (bỏ file hình học alternate), import vào schema `wof` và thay bản cũ sau khi thành công. Với `WOF_INCLUDE_BOUNDARIES=false`, không lưu hình học; chỉ lưu ID, tên/bí danh, placetype, lifecycle, chuỗi cha, tọa độ đại diện, nguồn geometry, snapshot ngày import, Git revision (nếu biết) và SHA-256 dữ liệu đầu vào. ZIP được đọc trong bộ nhớ, không giải nén ra đĩa; bản clone nằm trong thư mục tạm và được xóa sau import. Có thể clone trước hoặc dùng bản export đã tải sẵn (thư mục chứa `data/`):
 
 ```sh
 npm run sync:wof -- --source /path/to/whosonfirst-data-admin-vn

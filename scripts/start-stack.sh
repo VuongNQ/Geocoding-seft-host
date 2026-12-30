@@ -31,6 +31,16 @@ fi
 if [[ -z "$password" && -z "$(config_value GEODATA_DB_PASSWORD '')" ]]; then
   echo 'Set GEODATA_DB_PASSWORD in .env' >&2; exit 1
 fi
+# Without this, a new major version of PostgreSQL would start empty and import everything again.
+major=$(sed -n 's/^ARG PG_MAJOR=//p' Dockerfile.db)
+project=$(docker compose config | sed -n 's/^name: //p')
+for service in "${services[@]}"; do
+  if [[ "$service" == *-db ]] && docker volume inspect "${project}_$service" >/dev/null 2>&1 &&
+    ! docker volume inspect "${project}_$service-$major" >/dev/null 2>&1; then
+    echo "$service still has its data in the former volume: run bash scripts/upgrade-postgres.sh" >&2
+    exit 1
+  fi
+done
 if [[ "$provider" != nominatim ]]; then
   docker compose stop nominatim
 elif [[ "$database" == nominatim-db ]]; then
