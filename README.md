@@ -85,9 +85,22 @@ curl http://127.0.0.1:3000/api/geocode \
 
 Trong health, `administrative.status`, `vnPolygon.status`, `geonames.status` và `whosonfirst.status` cũng phải là `ready`. UI ở <http://127.0.0.1:3000>.
 
+Database `nominatim` và `geodata` được tạo tự động. Khi dùng [server PostgreSQL riêng](docs/operations.md#dùng-server-postgresql-khác), không tạo sẵn database `nominatim` rỗng: Nominatim sẽ coi đó là lần import dở dang và dừng.
+
 Hướng dẫn từng hệ điều hành, máy ít RAM và nâng cấp: [docs/installation.md](docs/installation.md). Khi có lỗi: [docs/troubleshooting.md](docs/troubleshooting.md).
 
 **Chỉ thử API/UI bằng dữ liệu giả lập**, không cần Docker (Node.js ≥ 24): `npm ci && npm start`.
+
+## Script vận hành
+
+| Script | Khi nào chạy |
+|---|---|
+| `scripts/start-stack.sh` | Cài lần đầu, sau khi sửa `.env` hoặc cập nhật mã nguồn |
+| `scripts/upgrade-postgres.sh` | Một lần, khi máy còn volume `nominatim-db` hoặc `geodata-db` của PostgreSQL 16 |
+| `scripts/migrate-nominatim-db.sh` | Một lần, khi máy còn dùng volume `nominatim-data` của bản cũ |
+| `scripts/nominatim-start.sh` | Không chạy tay: container `nominatim` tự chạy khi khởi động |
+
+Gọi bằng `bash`, không dùng `sh`. Nếu nâng cấp từ bản cũ, [kiểm tra volume](docs/installation.md#kiểm-tra-volume-trước-khi-up) trước khi chạy `start-stack.sh` hoặc `docker compose up`.
 
 ## API
 

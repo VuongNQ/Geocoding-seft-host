@@ -220,3 +220,22 @@ test('CLI imports a local GeoNames ZIP and reuses the resulting index', async (t
   const second = await exec(process.execPath, args, options);
   assert.match(second.stdout, /reusing/);
 });
+
+test('init jobs exit with 1 when their source cannot be reached', async (t) => {
+  const missing = join(await temporary(t), 'missing.zip');
+  const jobs = [
+    ['GEONAMES_URL', ['scripts/init-data.mjs', 'geonames'], { GEONAMES_MODE: 'observe' }],
+    ['WOF_REPO_URL', ['scripts/init-data.mjs', 'wof'], { WOF_MODE: 'observe' }],
+    ['VN_POLYGON_URL', ['scripts/import-vn-polygon.mjs', '--init'], { VN_POLYGON_MODE: 'apply' }],
+  ];
+  for (const [name, args, mode] of jobs) {
+    const options = {
+      env: { ...process.env, ...env, ...mode, VN_POLYGON_ZIP: '', [name]: missing },
+    };
+    await assert.rejects(exec(process.execPath, args, options), (error) => {
+      assert.equal(error.code, 1);
+      assert.match(error.stderr, new RegExp(name + ': cannot read .*ENOENT'));
+      return true;
+    });
+  }
+});

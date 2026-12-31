@@ -108,6 +108,15 @@ docker compose exec demo node scripts/benchmark-geocode.mjs /app/data/labeled-ge
 
 Tập mẫu mặc định chỉ dành cho smoke test fixture, không phải ground truth tọa độ hay kỳ vọng chính xác cho Nominatim thực tế. Để benchmark API Nominatim, cung cấp JSON gồm từng `address` và `expected` với `matchLevel` (string, array hoặc null), tọa độ chuẩn `lat`/`lon` nếu được xác minh, tùy chọn `maxDistanceMeters`, `status`, `routingEligible`. Báo cáo tách top candidate và suggested, coverage, cấp khớp, sai số Haversine P50/P95 và latency. Dữ liệu fixture không dùng tính sai số địa lý. Không đưa địa chỉ khách hàng hoặc tọa độ thật vào repo; đo trên tập nhãn nội bộ có quyền truy cập phù hợp, so sánh trước/sau cùng snapshot và cấu hình host. Không diễn giải tỷ lệ khớp cấp hẻm như độ chính xác số nhà.
 
+## Giả lập 101-hds-drs-map gọi service
+
+```sh
+npm run simulate:drs-map
+npm run simulate:drs-map -- --concurrency 20 --output data/private/simulate-1.json
+```
+
+Chạy lần lượt các lượt trong `examples/drs-map-batches.json`, mỗi lượt 20 địa chỉ. `POST /api/geocode` nhận một địa chỉ mỗi request nên một lượt là 20 request, mặc định gửi 8 request cùng lúc. Kịch bản có cả địa chỉ không geocode được: không tồn tại, mô tả bằng lời, số điện thoại, nước ngoài, trống, quá 500 ký tự (HTTP 422). Mỗi dòng so trạng thái với `expected`; có sai lệch thì mã thoát là 1. `LOCATED` không chứng minh tọa độ đúng. Dùng file khác bằng cách truyền đường dẫn, đổi máy chủ bằng `--url`; `--output` không ghi đè file cũ.
+
 ## Kiểm thử ba nâng cấp P1–P3
 
 Giữ file `.env` hiện tại (đặc biệt mật khẩu và volume Nominatim). Nội dung từng nâng cấp: [geocoding.md](geocoding.md#ba-nâng-cấp-truy-vấn-p1p3). Để đo chất lượng thật, dùng cấu hình sau rồi khởi động lại theo [bảng chọn lệnh theo mode](operations.md#chọn-lệnh-khởi-động-theo-mode) (macOS/Linux/WSL có thể dùng `bash scripts/start-stack.sh`):

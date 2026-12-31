@@ -108,6 +108,8 @@ services:
       GUNICORN_WORKERS: "2"
     volumes:
       - ./scripts/nominatim-start.sh:/app/nominatim-start.sh:ro
+      # Only for a PBF_URL that names a file.
+      - ./data:/app/data:ro
     depends_on:
       nominatim-db:
         condition: service_healthy

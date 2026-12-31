@@ -214,7 +214,7 @@ Checklist nghiệm thu cài đặt:
 
 ## Nâng cấp từ bản đang chạy
 
-Dùng đúng thư mục/Compose project hiện tại để tái sử dụng volume `nominatim-db-19`. Nếu đang nâng cấp từ bản dùng PostgreSQL 16 (volume `nominatim-db`, `geodata-db`), [nâng cấp PostgreSQL](operations.md#nâng-cấp-postgresql) trước khi `up`. Nếu đang nâng cấp từ bản dùng volume `nominatim-data`, [chuyển dữ liệu](operations.md#chuyển-dữ-liệu-từ-bản-cũ) trước khi `up`. Kiểm tra `git status` và lưu thay đổi local trước khi chuyển nhánh; không vượt qua các cảnh báo ghi đè.
+Dùng đúng thư mục/Compose project hiện tại để tái sử dụng volume `nominatim-db-19`. Kiểm tra `git status` và lưu thay đổi local trước khi chuyển nhánh; không vượt qua các cảnh báo ghi đè.
 
 ```sh
 git status --short
@@ -231,6 +231,26 @@ Nếu chưa có local branch, thay lệnh `git switch` bằng `git switch --trac
 docker compose config --quiet
 docker compose ps -a
 ```
+
+### Kiểm tra volume trước khi `up`
+
+Làm bước này trước mọi lệnh `docker compose up` bên dưới; bỏ qua thì database mới sẽ trống và phải import lại từ đầu.
+
+```sh
+docker volume ls --filter name=nominatim-d --filter name=geodata-db
+```
+
+Tên volume có tiền tố là tên Compose project. Chỉ xét volume của project đang nâng cấp, chọn dòng đúng đầu tiên:
+
+| Volume hiện có | Việc cần làm |
+|---|---|
+| `nominatim-db` hoặc `geodata-db`, chưa có bản đuôi `-19` tương ứng | `bash scripts/upgrade-postgres.sh`, xem [nâng cấp PostgreSQL](operations.md#nâng-cấp-postgresql) |
+| `nominatim-data`, chưa có `nominatim-db-19` | `bash scripts/migrate-nominatim-db.sh`, xem [chuyển dữ liệu từ bản cũ](operations.md#chuyển-dữ-liệu-từ-bản-cũ) |
+| Đã có bản đuôi `-19` | Không cần chuyển dữ liệu |
+
+Hai script chạy trên macOS/Linux/WSL và giữ nguyên volume cũ. Chạy xong thì khởi động bằng `bash scripts/start-stack.sh`. `start-stack.sh` chỉ phát hiện trường hợp ở dòng đầu, không cảnh báo khi còn `nominatim-data`; `docker compose up` trực tiếp không kiểm tra trường hợp nào.
+
+### Khởi động bản mới
 
 Bản dùng bốn file SQLite trong `./data` không cần chuyển dữ liệu: job init tải và import lại vào database `geodata`. Bốn file cũ `geonames.sqlite`, `whosonfirst.sqlite`, `vn-boundaries.sqlite`, `admin.sqlite` không còn được dùng, có thể xóa sau khi kiểm tra health.
 
