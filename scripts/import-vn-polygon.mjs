@@ -4,20 +4,12 @@ import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { mode } from '../src/modules/shared/index.ts';
 import { GIS, readSnapshot, prepareBoundary } from '../src/modules/geodata/index.ts';
-import { downloadUrl, openGeodata, publish, readOrNull } from './geodata-db.mjs';
+import { DownloadError, openGeodata, publish, readOrNull, readSource } from './geodata-db.mjs';
 
 // SHA-256 of sorted "ma_tinh/ma_xa" pairs joined with LF (no trailing LF)
 // from xa.csv at HuyChuong/vietnam-administrative-units@17bc7dd, as in import-admin.
 const catalogDigest = '161f35f9853f6808fa5d0dd74691b5739d59809a3ca9831c633f31938f61e4a1';
 const hash = (data) => createHash('sha256').update(data).digest('hex');
-
-async function download() {
-  const response = await fetch(downloadUrl('VN_POLYGON_URL'), {
-    signal: AbortSignal.timeout(300_000),
-  });
-  if (!response.ok) throw new Error('Vietnam GIS download failed: HTTP ' + response.status);
-  return Buffer.from(await response.arrayBuffer());
-}
 
 export async function indexAreas(sql, schema, entries) {
   await sql.query(`CREATE TABLE ${schema}.snapshot(version text, revision text, date text,
@@ -84,7 +76,7 @@ async function build(sql, schema, entries) {
 
 export async function importVnPolygon({ db, zip, force = false }) {
   if (!force && (await readOrNull(() => readSnapshot(db)))) return { status: 'reused', ...GIS };
-  const archive = zip ? await readFile(zip) : await download();
+  const archive = zip ? await readFile(zip) : await readSource('VN_POLYGON_URL', 300_000);
   if (hash(archive) !== GIS.sha256) throw new Error('Vietnam GIS v5.2.0 ZIP checksum mismatch');
   const { default: AdmZip } = await import('adm-zip');
   const entries = new AdmZip(archive).getEntries();
@@ -116,7 +108,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     .then((result) => console.log(JSON.stringify(result)))
     .catch((error) => {
       console.error('Vietnam GIS initialization failed:', error.message);
-      // Optional observer: an offline first boot must not prevent normal geocoding.
-      if (!values.init || values.force || values.zip) process.exitCode = 1;
+      // Any other failure of this optional source must not prevent normal geocoding.
+      if (!values.init || values.force || values.zip || error instanceof DownloadError)
+        process.exitCode = 1;
     });
 }

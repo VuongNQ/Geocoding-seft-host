@@ -1,3 +1,6 @@
+import { readFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { openDatabase } from '../src/modules/database/index.ts';
 
 const WAIT_MS = 120_000;
@@ -8,11 +11,44 @@ export async function openGeodata(env = process.env) {
   return db;
 }
 
-// Download addresses are configuration only: compose.yaml holds the defaults.
-export function downloadUrl(name) {
-  const url = process.env[name];
-  if (!url) throw new Error(`Set ${name} to the download address (see .env.example)`);
-  return url;
+// The source named by a *_URL variable cannot be reached or read.
+export class DownloadError extends Error {}
+
+const ROOT = fileURLToPath(new URL('..', import.meta.url));
+
+// Download addresses are configuration only: compose.yaml holds the defaults. One is either
+// remote (https://host/file, git@host:repo) or a path, relative to the project directory.
+export function sourceAddress(name) {
+  const value = process.env[name]?.trim();
+  if (!value)
+    throw new DownloadError(`Set ${name} to the download address or a file (see .env.example)`);
+  return /^[^./][^/]*:/.test(value) ? { url: value } : { path: resolve(ROOT, value) };
+}
+
+export async function readSource(name, timeoutMs) {
+  const { url, path } = sourceAddress(name);
+  if (path) {
+    try {
+      return await readFile(path);
+    } catch (cause) {
+      throw new DownloadError(`${name}: cannot read ${path}: ${cause.code}`, { cause });
+    }
+  }
+  // The address stays out of the messages: it may hold a password.
+  if (!/^https?:\/\//i.test(url) || !URL.canParse(url))
+    throw new DownloadError(`${name} must be an http(s) URL or a file path`);
+  let response;
+  try {
+    response = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
+    if (response.ok) return Buffer.from(await response.arrayBuffer());
+  } catch (error) {
+    const reason =
+      error.name === 'TimeoutError'
+        ? 'timed out'
+        : (error.cause?.code ?? error.cause?.message ?? error.name);
+    throw new DownloadError(`${name}: download failed: ${reason}`);
+  }
+  throw new DownloadError(`${name}: download failed: HTTP ${response.status}`);
 }
 
 // Builds a source in its own schema, then swaps it in, all in one transaction: a failure keeps

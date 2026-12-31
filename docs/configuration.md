@@ -54,15 +54,24 @@ Các biến dưới đây nằm trong `.env.example`. Tạo hoặc bổ sung và
 | `GEODATA_DB_SSLMODE` | theo `NOMINATIM_DB_SSLMODE` | Với `prefer`, `demo` và job init kết nối **không** TLS; server ngoài nên dùng `require` trở lên |
 | `GEODATA_DB_NAME` | geodata | Database của GeoNames, WOF, GIS, catalog hành chính và lựa chọn xác nhận; tự tạo khi chưa có |
 | `NOMINATIM_IMAGE` | mediagis/nominatim:5.3 | image provider |
-| `PBF_URL` | Vietnam latest Geofabrik | URL tải OSM cho lần import đầu |
+| `PBF_URL` | Vietnam latest Geofabrik | URL hoặc [file](#nguồn-tải-dữ-liệu) OSM cho lần import đầu |
 | `REPLICATION_URL` | Vietnam updates Geofabrik | URL cập nhật OSM, phải cùng vùng với `PBF_URL` |
-| `GEONAMES_URL` | `VN.zip` của GeoNames | URL tải ZIP của `geonames-init` |
-| `WOF_REPO_URL` | ZIP nhánh `master` của whosonfirst-data-admin-vn trên GitHub | URL tải ZIP của `wof-init` (đường dẫn kết thúc bằng `.zip`). URL khác được xem là Git repo và clone bằng Git |
-| `VN_POLYGON_URL` | ZIP GIS v5.2.0 trên GitHub | URL tải ZIP của `vn-polygon-init`; bị bỏ qua khi có `VN_POLYGON_ZIP`. File phải đúng SHA-256 đã pin |
+| `GEONAMES_URL` | `VN.zip` của GeoNames | URL hoặc [file](#nguồn-tải-dữ-liệu) ZIP của `geonames-init` |
+| `WOF_REPO_URL` | ZIP nhánh `master` của whosonfirst-data-admin-vn trên GitHub | URL hoặc [file](#nguồn-tải-dữ-liệu) ZIP của `wof-init` (kết thúc bằng `.zip`). URL khác được xem là Git repo và clone bằng Git; đường dẫn khác là thư mục chứa `data/` |
+| `VN_POLYGON_URL` | ZIP GIS v5.2.0 trên GitHub | URL hoặc [file](#nguồn-tải-dữ-liệu) ZIP của `vn-polygon-init`; bị bỏ qua khi có `VN_POLYGON_ZIP`. File phải đúng SHA-256 đã pin |
 | `UPDATE_MODE` | none | chế độ replication Nominatim |
 | `DEMO_PORT` | 3000 | cổng loopback host |
 
 Các biến URL tải dữ liệu dùng để trỏ sang mirror nội bộ; để trống thì Compose dùng địa chỉ mặc định trong `compose.yaml`. Script không chứa URL nào: khi chạy `npm run sync:*` trên host mà không dùng file offline, phải tự export biến tương ứng, giá trị lấy trong `.env.example`. Không đặt user hoặc mật khẩu trong URL vì có thể lộ trong log. Đổi URL không tự import lại dữ liệu đã có: với ba nguồn GeoNames, WOF và GIS, chạy lại job kèm `--force`.
+
+### Nguồn tải dữ liệu
+
+`PBF_URL`, `GEONAMES_URL`, `WOF_REPO_URL` và `VN_POLYGON_URL` nhận một trong hai dạng:
+
+- URL tuyệt đối: `https://mirror.example/VN.zip`.
+- Đường dẫn file: tuyệt đối, hoặc tương đối so với thư mục dự án (`./data/VN.zip`), không phụ thuộc thư mục đang đứng. Với Docker, thư mục dự án là `/app` và chỉ `./data` được mount, nên đặt file trong `./data`; đường dẫn tuyệt đối là đường dẫn trong container (`/app/data/VN.zip`).
+
+Địa chỉ thiếu `https://` (`mirror.example/VN.zip`) được hiểu là đường dẫn file. Khi cần tải mà không kết nối hoặc không đọc được, job dừng với exit code 1 và log nêu tên biến cùng lý do. `demo` chờ các job init nên cũng không khởi động, kể cả với `VN_POLYGON_URL`; nếu chưa cần GIS, đặt `VN_POLYGON_MODE=off`. Dữ liệu đã import trước đó được dùng lại, không tải lại.
 
 Biến runtime được Compose đặt sẵn: `NOMINATIM_URL=http://nominatim:8080`, `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, `PGSSLMODE`, `PGDATABASE` (lấy từ `GEODATA_DB_*`, biến nào trống thì lấy từ `NOMINATIM_*` tương ứng). Khi chạy Node trực tiếp trên host, tự export các biến tương ứng (không có `PGHOST` thì bốn nguồn trên báo unavailable; cache Redis tại `REDIS_URL`; PORT và HOST mặc định 3000 và 127.0.0.1).
 

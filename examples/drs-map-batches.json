@@ -1,0 +1,377 @@
+[
+  {
+    "name": "Lượt 1: dữ liệu thường, 14 tìm được và 6 không",
+    "items": [
+      {
+        "external_ref": "SIM001",
+        "address_type": "rs",
+        "address": "Lộc Giang, X. Ân Tường Đông, H. Hoài Ân, Bình Định",
+        "expected": "LOCATED"
+      },
+      {
+        "external_ref": "SIM002",
+        "address_type": "rs",
+        "address": "Định Bình Nam, Hoài Đức, TX. Hoài Nhơn, Bình Định",
+        "expected": "LOCATED"
+      },
+      {
+        "external_ref": "SIM003",
+        "address_type": "rs",
+        "address": "Thôn Tân Phú, X. Mỹ Đức, H. Phù Mỹ, Bình Định",
+        "expected": "LOCATED"
+      },
+      {
+        "external_ref": "SIM004",
+        "address_type": "rs",
+        "address": "ẤP TÂN THÀNH, LONG HƯNG, H.MỸ TÚ, SÓC TRĂNG",
+        "expected": "LOCATED"
+      },
+      {
+        "external_ref": "SIM005",
+        "address_type": "rs",
+        "address": "THÔN ĐỊNH TRỊ, X.HOÀI MỸ, TX.HOÀI NHƠN, BÌNH ĐỊNH",
+        "expected": "LOCATED"
+      },
+      {
+        "external_ref": "SIM006",
+        "address_type": "rs",
+        "address": "ẤP PHƯỚC HƯNG, X.PHƯỚC CHỈ, TX.TRẢNG BÀNG, TÂY NINH",
+        "expected": "LOCATED"
+      },
+      {
+        "external_ref": "SIM007",
+        "address_type": "rs",
+        "address": "KHÓM 4, P. 5, TP.CÀ MAU, CÀ MAU",
+        "expected": "LOCATED"
+      },
+      {
+        "external_ref": "SIM008",
+        "address_type": "rs",
+        "address": "THÔN 3, X.TÂN LẠC, H.BẢO LÂM, LÂM ĐỒNG",
+        "expected": "LOCATED"
+      },
+      {
+        "external_ref": "SIM009",
+        "address_type": "rs",
+        "address": "THÔN PHÚ THẠNH, X. VĨNH THẠNH, TP.NHA TRANG, KHÁNH HÒA",
+        "expected": "LOCATED"
+      },
+      {
+        "external_ref": "SIM010",
+        "address_type": "rs",
+        "address": "135 Nam Kỳ Khởi Nghĩa, P. Bến Thành, Q.1, TP. Hồ Chí Minh",
+        "expected": "LOCATED"
+      },
+      {
+        "external_ref": "SIM011",
+        "address_type": "rs",
+        "address": "125 Lê Lợi, P. Bến Thành, Q.1, TP. Hồ Chí Minh",
+        "expected": "LOCATED"
+      },
+      {
+        "external_ref": "SIM012",
+        "address_type": "rs",
+        "address": "Đường Nguyễn Huệ, P. Bến Nghé, Q.1, TP. Hồ Chí Minh",
+        "expected": "LOCATED"
+      },
+      {
+        "external_ref": "SIM013",
+        "address_type": "rs",
+        "address": "Đường Tràng Tiền, P. Tràng Tiền, Q. Hoàn Kiếm, Hà Nội",
+        "expected": "LOCATED"
+      },
+      {
+        "external_ref": "SIM014",
+        "address_type": "rs",
+        "address": "Đường Phan Xích Long, P.2, Q. Phú Nhuận, TP. Hồ Chí Minh",
+        "expected": "LOCATED"
+      },
+      {
+        "external_ref": "SIM015",
+        "address_type": "rs",
+        "address": "12/3B Đường Giả Lập Không Tồn Tại, P. Giả Lập, TP. Hồ Chí Minh",
+        "expected": "NO_GEOCODE"
+      },
+      {
+        "external_ref": "SIM016",
+        "address_type": "rs",
+        "address": "Ấp Không Có Thật, X. Giả Lập, H. Thử Nghiệm, Cà Mau",
+        "expected": "NO_GEOCODE"
+      },
+      {
+        "external_ref": "SIM017",
+        "address_type": "rs",
+        "address": "Gần chợ, hỏi nhà ông Sáu bán tạp hóa",
+        "expected": "NO_GEOCODE"
+      },
+      {
+        "external_ref": "SIM018",
+        "address_type": "rs",
+        "address": "Không rõ địa chỉ",
+        "expected": "NO_GEOCODE"
+      },
+      {
+        "external_ref": "SIM019",
+        "address_type": "rs",
+        "address": "0900000000",
+        "expected": "NO_GEOCODE"
+      },
+      {
+        "external_ref": "SIM020",
+        "address_type": "rs",
+        "address": "",
+        "expected": "NO_GEOCODE"
+      }
+    ]
+  },
+  {
+    "name": "Lượt 2: toàn địa chỉ không geocode được",
+    "items": [
+      {
+        "external_ref": "SIM021",
+        "address_type": "rs",
+        "address": "Địa danh thử nghiệm chưa có, Việt Nam",
+        "expected": "NO_GEOCODE"
+      },
+      {
+        "external_ref": "SIM022",
+        "address_type": "rs",
+        "address": "99 Đường Sao Hỏa, P. Mặt Trăng, Q. Ngân Hà, Hà Nội",
+        "expected": "NO_GEOCODE"
+      },
+      {
+        "external_ref": "SIM023",
+        "address_type": "rs",
+        "address": "Thôn Xyz Abc, X. Qwerty, H. Asdfgh, Nghệ An",
+        "expected": "NO_GEOCODE"
+      },
+      {
+        "external_ref": "SIM024",
+        "address_type": "rs",
+        "address": "12 Duong Gia Lap, P. Khong Ton Tai, Q. 99, TP HCM",
+        "expected": "NO_GEOCODE"
+      },
+      {
+        "external_ref": "SIM025",
+        "address_type": "rs",
+        "address": "Thôn Tân Phú, X. Mỹ Đức, H. Không Có, Bình Định",
+        "expected": "NO_GEOCODE"
+      },
+      {
+        "external_ref": "SIM026",
+        "address_type": "rs",
+        "address": "Đường Mậu Thân, H. Hoàn Kiếm, Bình Định",
+        "expected": "NO_GEOCODE"
+      },
+      {
+        "external_ref": "SIM027",
+        "address_type": "rs",
+        "address": "Nhà trọ sau cây xăng, đối diện quán cà phê",
+        "expected": "NO_GEOCODE"
+      },
+      {
+        "external_ref": "SIM028",
+        "address_type": "rs",
+        "address": "KH đã chuyển đi, không có địa chỉ mới",
+        "expected": "NO_GEOCODE"
+      },
+      {
+        "external_ref": "SIM029",
+        "address_type": "rs",
+        "address": "asdfgh qwerty zxcvbn",
+        "expected": "NO_GEOCODE"
+      },
+      {
+        "external_ref": "SIM030",
+        "address_type": "rs",
+        "address": "123456",
+        "expected": "NO_GEOCODE"
+      },
+      {
+        "external_ref": "SIM031",
+        "address_type": "rs",
+        "address": "Tổ 5",
+        "expected": "NO_GEOCODE"
+      },
+      {
+        "external_ref": "SIM032",
+        "address_type": "rs",
+        "address": "Số 10",
+        "expected": "NO_GEOCODE"
+      },
+      {
+        "external_ref": "SIM033",
+        "address_type": "rs",
+        "address": "N/A",
+        "expected": "NO_GEOCODE"
+      },
+      {
+        "external_ref": "SIM034",
+        "address_type": "rs",
+        "address": "1600 Pennsylvania Avenue, Washington DC, USA",
+        "expected": "NO_GEOCODE"
+      },
+      {
+        "external_ref": "SIM035",
+        "address_type": "rs",
+        "address": "221B Baker Street, London, UK",
+        "expected": "NO_GEOCODE"
+      },
+      {
+        "external_ref": "SIM036",
+        "address_type": "rs",
+        "address": "10.7769, 106.7009",
+        "expected": "NO_GEOCODE"
+      },
+      {
+        "external_ref": "SIM037",
+        "address_type": "rs",
+        "address": "---",
+        "expected": "NO_GEOCODE"
+      },
+      {
+        "external_ref": "SIM038",
+        "address_type": "rs",
+        "address": "...",
+        "expected": "NO_GEOCODE"
+      },
+      {
+        "external_ref": "SIM039",
+        "address_type": "rs",
+        "address": "   ",
+        "expected": "NO_GEOCODE"
+      },
+      {
+        "external_ref": "SIM040",
+        "address_type": "rs",
+        "address": "Đường Giả Lập, Đường Giả Lập, Đường Giả Lập, Đường Giả Lập, Đường Giả Lập, Đường Giả Lập, Đường Giả Lập, Đường Giả Lập, Đường Giả Lập, Đường Giả Lập, Đường Giả Lập, Đường Giả Lập, Đường Giả Lập, Đường Giả Lập, Đường Giả Lập, Đường Giả Lập, Đường Giả Lập, Đường Giả Lập, Đường Giả Lập, Đường Giả Lập, Đường Giả Lập, Đường Giả Lập, Đường Giả Lập, Đường Giả Lập, Đường Giả Lập, Đường Giả Lập, Đường Giả Lập, Đường Giả Lập, Đường Giả Lập, Đường Giả Lập, Đường Giả Lập, Đường Giả Lập, Đường Giả Lập, Đường Giả Lập, Đường Giả Lập, Đường Giả Lập, Đường Giả Lập, Đường Giả Lập, Đường Giả Lập, Đường Giả Lập,",
+        "expected": "HTTP_422"
+      }
+    ]
+  },
+  {
+    "name": "Lượt 3: gửi lại, trùng địa chỉ và chỉ khớp một phần",
+    "items": [
+      {
+        "external_ref": "SIM041",
+        "address_type": "rs",
+        "address": "Ấp 99, X. Phước Chỉ, TX. Trảng Bàng, Tây Ninh",
+        "expected": "LOCATED"
+      },
+      {
+        "external_ref": "SIM042",
+        "address_type": "rs",
+        "address": "999999 Đường Nguyễn Huệ, P. Bến Nghé, Q.1, TP. Hồ Chí Minh",
+        "expected": "LOCATED"
+      },
+      {
+        "external_ref": "SIM043",
+        "address_type": "rs",
+        "address": "Phường Bến Thành, TP. Hồ Chí Minh",
+        "expected": "LOCATED"
+      },
+      {
+        "external_ref": "SIM044",
+        "address_type": "rs",
+        "address": "Lộc Giang, X. Ân Tường Đông, H. Hoài Ân, Bình Định",
+        "expected": "LOCATED"
+      },
+      {
+        "external_ref": "SIM045",
+        "address_type": "rs",
+        "address": "Định Bình Nam, Hoài Đức, TX. Hoài Nhơn, Bình Định",
+        "expected": "LOCATED"
+      },
+      {
+        "external_ref": "SIM046",
+        "address_type": "rs",
+        "address": "Thôn Tân Phú, X. Mỹ Đức, H. Phù Mỹ, Bình Định",
+        "expected": "LOCATED"
+      },
+      {
+        "external_ref": "SIM047",
+        "address_type": "rs",
+        "address": "ẤP TÂN THÀNH, LONG HƯNG, H.MỸ TÚ, SÓC TRĂNG",
+        "expected": "LOCATED"
+      },
+      {
+        "external_ref": "SIM048",
+        "address_type": "rs",
+        "address": "THÔN ĐỊNH TRỊ, X.HOÀI MỸ, TX.HOÀI NHƠN, BÌNH ĐỊNH",
+        "expected": "LOCATED"
+      },
+      {
+        "external_ref": "SIM049",
+        "address_type": "rs",
+        "address": "ẤP PHƯỚC HƯNG, X.PHƯỚC CHỈ, TX.TRẢNG BÀNG, TÂY NINH",
+        "expected": "LOCATED"
+      },
+      {
+        "external_ref": "SIM050",
+        "address_type": "rs",
+        "address": "KHÓM 4, P. 5, TP.CÀ MAU, CÀ MAU",
+        "expected": "LOCATED"
+      },
+      {
+        "external_ref": "SIM051",
+        "address_type": "rs",
+        "address": "THÔN 3, X.TÂN LẠC, H.BẢO LÂM, LÂM ĐỒNG",
+        "expected": "LOCATED"
+      },
+      {
+        "external_ref": "SIM052",
+        "address_type": "rs",
+        "address": "THÔN PHÚ THẠNH, X. VĨNH THẠNH, TP.NHA TRANG, KHÁNH HÒA",
+        "expected": "LOCATED"
+      },
+      {
+        "external_ref": "SIM053",
+        "address_type": "rs",
+        "address": "Lộc Giang, X. Ân Tường Đông, H. Hoài Ân, Bình Định",
+        "expected": "LOCATED"
+      },
+      {
+        "external_ref": "SIM054",
+        "address_type": "rs",
+        "address": "135 Nam Kỳ Khởi Nghĩa, P. Bến Thành, Q.1, TP. Hồ Chí Minh",
+        "expected": "LOCATED"
+      },
+      {
+        "external_ref": "SIM055",
+        "address_type": "rs",
+        "address": "12/3B Đường Giả Lập Không Tồn Tại, P. Giả Lập, TP. Hồ Chí Minh",
+        "expected": "NO_GEOCODE"
+      },
+      {
+        "external_ref": "SIM056",
+        "address_type": "rs",
+        "address": "Ấp Không Có Thật, X. Giả Lập, H. Thử Nghiệm, Cà Mau",
+        "expected": "NO_GEOCODE"
+      },
+      {
+        "external_ref": "SIM057",
+        "address_type": "rs",
+        "address": "Gần chợ, hỏi nhà ông Sáu bán tạp hóa",
+        "expected": "NO_GEOCODE"
+      },
+      {
+        "external_ref": "SIM058",
+        "address_type": "rs",
+        "address": "Không rõ địa chỉ",
+        "expected": "NO_GEOCODE"
+      },
+      {
+        "external_ref": "SIM059",
+        "address_type": "rs",
+        "address": "12/3B Đường Giả Lập Không Tồn Tại, P. Giả Lập, TP. Hồ Chí Minh",
+        "expected": "NO_GEOCODE"
+      },
+      {
+        "external_ref": "SIM060",
+        "address_type": "rs",
+        "address": "Không rõ địa chỉ",
+        "expected": "NO_GEOCODE"
+      }
+    ]
+  }
+]

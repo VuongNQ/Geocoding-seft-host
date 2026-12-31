@@ -2,11 +2,11 @@ import AdmZip from 'adm-zip';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises';
 import { join, relative, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { key, prepareBoundary } from '../src/modules/geodata/index.ts';
-import { downloadUrl, insertRows } from './geodata-db.mjs';
+import { DownloadError, insertRows, readSource, sourceAddress } from './geodata-db.mjs';
 
 const exec = promisify(execFile);
 const positiveId = (value) => Number.isSafeInteger(value) && value > 0;
@@ -289,33 +289,44 @@ async function sourceRevision(source) {
   }
 }
 
-async function download(url) {
-  const response = await fetch(url, { signal: AbortSignal.timeout(600_000) });
-  if (!response.ok) throw new Error('WOF download failed: HTTP ' + response.status);
-  return Buffer.from(await response.arrayBuffer());
+async function clone(url, target) {
+  try {
+    await exec('git', ['clone', '--depth', '1', '--no-tags', '--', url, target], {
+      timeout: 600_000,
+      maxBuffer: 1024 * 1024,
+      // Fail instead of waiting for a user name.
+      env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+    });
+  } catch (error) {
+    const reason = error.killed ? 'timed out' : (error.stderr?.trim().split('\n').at(-1) ?? '');
+    throw new DownloadError('WOF_REPO_URL: git clone failed: ' + (reason || error.code));
+  }
 }
 
-// WOF_REPO_URL is the ZIP of the repository, or a Git repository to clone.
+async function requireDirectory(path) {
+  const found = await stat(path).catch(() => null);
+  if (!found?.isDirectory())
+    throw new DownloadError(`WOF_REPO_URL: ${path} is neither a .zip file nor a directory`);
+}
+
+// WOF_REPO_URL is the ZIP of the repository (URL or file), a Git repository to clone, or a
+// directory holding data/, read like --source.
 export async function loadWof({ localSource, includeBoundaries }, publishIndex) {
-  const url = localSource ? null : downloadUrl('WOF_REPO_URL');
-  if (url) console.log('Downloading Who’s On First Vietnam administrative records...');
-  if (url && /\.zip$/i.test(url.split(/[?#]/)[0])) {
-    const { files, revision } = readWofArchive(await download(url));
+  const { url, path } = localSource ? { path: localSource } : sourceAddress('WOF_REPO_URL');
+  if (!localSource) console.log('Downloading Who’s On First Vietnam administrative records...');
+  if (!localSource && /\.zip$/i.test(path ?? url.split(/[?#]/)[0])) {
+    const { files, revision } = readWofArchive(await readSource('WOF_REPO_URL', 600_000));
     const result = await publishIndex((sql, schema) =>
       buildWof(sql, schema, files(), revision, { includeBoundaries }),
     );
     console.log(JSON.stringify(result, null, 2));
     return result;
   }
-  const temp = localSource ? null : await mkdtemp(join(tmpdir(), 'drs-wof-'));
-  const source = localSource ? resolve(localSource) : join(temp, 'repo');
+  if (path && !localSource) await requireDirectory(path);
+  const temp = path ? null : await mkdtemp(join(tmpdir(), 'drs-wof-'));
+  const source = path ? resolve(path) : join(temp, 'repo');
   try {
-    if (temp) {
-      await exec('git', ['clone', '--depth', '1', '--no-tags', '--', url, source], {
-        timeout: 600_000,
-        maxBuffer: 1024 * 1024,
-      });
-    }
+    if (temp) await clone(url, source);
     const revision = await sourceRevision(source);
     const result = await publishIndex((sql, schema) =>
       buildWof(sql, schema, source, revision, { includeBoundaries }),
