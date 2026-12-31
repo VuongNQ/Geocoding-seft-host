@@ -134,14 +134,26 @@ export async function openDatabase(
 }
 
 async function createMissing(env: Env): Promise<void> {
+  const dbName = env.PGDATABASE || GEODATA_DB;
   const server = createDatabase(env, { database: 'postgres' })!;
   try {
-    const name = pg.escapeIdentifier(env.PGDATABASE || GEODATA_DB);
+    const name = pg.escapeIdentifier(dbName);
     // template1 cannot be copied while another client, such as a Nominatim import, uses it.
     await server.query(`CREATE DATABASE ${name} TEMPLATE template0 ENCODING 'UTF8'`);
   } catch (error) {
     // Another process has just created it.
-    if (!['42P04', '23505'].includes(errorCode(error)!)) throw error;
+    if (['42P04', '23505'].includes(errorCode(error)!)) return;
+    // 42501: insufficient_privilege. On infrastructure that provisions the database ahead of
+    // time and never grants this role CREATEDB, this means the role, host or database name is
+    // misconfigured rather than that the database is genuinely missing.
+    if (errorCode(error) === '42501') {
+      throw new Error(
+        `Database "${dbName}" does not exist on ${env.PGHOST}:${env.PGPORT || 5432}, and ` +
+          `role "${env.PGUSER}" has no permission to create it. Create the database ` +
+          'beforehand, or check that PGHOST/PGPORT/PGDATABASE/PGUSER point to the right server.',
+      );
+    }
+    throw error;
   } finally {
     await server.close();
   }
