@@ -1,0 +1,101 @@
+# Geocoding API and its cache, on their own server. Run it through deploy.sh. Guide: ../README.md
+name: drs-geocoding
+
+x-database: &database
+  PGHOST: "${GEODATA_DB_HOST:?set it in .env}"
+  PGPORT: "${GEODATA_DB_PORT:-5432}"
+  PGUSER: "${GEODATA_DB_USER:?set it in .env}"
+  PGPASSWORD: "${GEODATA_DB_PASSWORD:?set it in .env}"
+  PGSSLMODE: "${GEODATA_DB_SSLMODE:-require}"
+  PGDATABASE: "${GEODATA_DB_NAME:-geodata}"
+
+x-data: &data
+  image: "${GEOCODING_DATA_IMAGE:-drs-geocoding-data:local}"
+  build:
+    context: ../..
+    dockerfile: Dockerfile.data
+  profiles: [init]
+  init: true
+  restart: "no"
+  # Every setting of .env, such as the download addresses and the *_MODE variables.
+  env_file: .env
+  environment:
+    <<: *database
+  security_opt:
+    - no-new-privileges:true
+  volumes:
+    - ./data:/app/data:ro
+
+services:
+  check:
+    <<: *data
+    entrypoint: ["node", "scripts/check-deploy.mjs"]
+
+  # One source after the other. A source that is already there is kept.
+  init-data:
+    <<: *data
+    entrypoint: ["sh", "-c"]
+    command:
+      - >-
+        node scripts/import-admin.mjs &&
+        { [ "$$VN_POLYGON_MODE" = off ] || node scripts/import-vn-polygon.mjs; } &&
+        node scripts/init-data.mjs geonames &&
+        node scripts/init-data.mjs wof
+
+  api:
+    image: "${GEOCODING_IMAGE:-drs-geocoding-api:local}"
+    build:
+      context: ../..
+    init: true
+    restart: unless-stopped
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    env_file: .env
+    environment:
+      <<: *database
+      NOMINATIM_URL: "${NOMINATIM_URL:?set it in .env}"
+      GEOCODE_API_KEY: "${GEOCODE_API_KEY:?set it in .env}"
+      REDIS_URL: "${REDIS_URL:-redis://redis:6379}"
+      HOST: 0.0.0.0
+      PORT: "3000"
+    volumes:
+      - ./data:/app/data:ro
+    ports:
+      - "${API_BIND:-127.0.0.1}:${API_PORT:-3000}:3000"
+    depends_on:
+      redis:
+        condition: service_started
+    # Not /api/health, which also fails while Nominatim is down.
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/api/live').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 1m
+
+  # Cache only. It holds addresses and has no password: do not publish its port.
+  redis:
+    image: "${REDIS_IMAGE:-redis:7-alpine}"
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    command:
+      - redis-server
+      - --maxmemory
+      - "${GEOCODE_CACHE_MAX_MEMORY:-256mb}"
+      - --maxmemory-policy
+      - allkeys-lru
+      - --save
+      - "300 1"
+    volumes:
+      - redis-cache:/data
+
+volumes:
+  redis-cache:

@@ -103,7 +103,7 @@ test('HTTP server: security headers, bad requests and shared health checks', asy
 
   const base = await startApi(t, nominatim);
 
-  for (const path of ['/', '/api/health', '/missing']) {
+  for (const path of ['/', '/api/health', '/api/live', '/missing']) {
     const { headers } = await fetch(base + path);
     assert.match(headers.get('content-security-policy'), /form-action 'self'/, path);
     assert.equal(headers.get('x-content-type-options'), 'nosniff', path);

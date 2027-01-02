@@ -6,3 +6,5 @@ output
 node_modules
 **/.DS_Store
 test
+deploy/*/.env
+deploy/*/data

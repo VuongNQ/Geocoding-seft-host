@@ -85,7 +85,9 @@ curl http://127.0.0.1:3000/api/geocode \
 
 Trong health, `administrative.status`, `vnPolygon.status`, `geonames.status` và `whosonfirst.status` cũng phải là `ready`. UI ở <http://127.0.0.1:3000>.
 
-Database `nominatim` và `geodata` được tạo tự động. Khi dùng [server PostgreSQL riêng](docs/operations.md#dùng-server-postgresql-khác), không tạo sẵn database `nominatim` rỗng: Nominatim sẽ coi đó là lần import dở dang và dừng.
+Các bước 2 và 3 có thể thay bằng `bash scripts/init-local.sh`: script tạo `.env` với mật khẩu ngẫu nhiên rồi khởi động. Database `nominatim` và `geodata` được tạo tự động.
+
+**Deploy lên server** với database được cấp sẵn, từng service riêng: [deploy/README.md](deploy/README.md).
 
 Hướng dẫn từng hệ điều hành, máy ít RAM và nâng cấp: [docs/installation.md](docs/installation.md). Khi có lỗi: [docs/troubleshooting.md](docs/troubleshooting.md).
 
@@ -95,6 +97,8 @@ Hướng dẫn từng hệ điều hành, máy ít RAM và nâng cấp: [docs/in
 
 | Script | Khi nào chạy |
 |---|---|
+| `scripts/init-local.sh` | Cài lần đầu trên máy cá nhân |
+| `deploy/*/deploy.sh` | Trên server, deploy riêng [từng service](deploy/README.md) |
 | `scripts/start-stack.sh` | Cài lần đầu, sau khi sửa `.env` hoặc cập nhật mã nguồn |
 | `scripts/upgrade-postgres.sh` | Một lần, khi máy còn volume `nominatim-db` hoặc `geodata-db` của PostgreSQL 16 |
 | `scripts/migrate-nominatim-db.sh` | Một lần, khi máy còn dùng volume `nominatim-data` của bản cũ |
@@ -129,6 +133,8 @@ npm run format:check
 |---|---|
 | [Kiến trúc](docs/architecture.md) | Thành phần, luồng xử lý, cấu trúc mã nguồn |
 | [Cài đặt và nâng cấp](docs/installation.md) | macOS, Windows, Linux; kiểm tra sau cài; nâng cấp |
+| [Deploy từng service](deploy/README.md) | Dành cho ITI: Nominatim và Geocoding API trên database được cấp |
+| [Deploy cho DevOps](docs/deployment.md) | Deploy lần đầu và bản mới, kiểm tra, rollback, backup |
 | [Cấu hình](docs/configuration.md) | Mọi biến `.env`, cấu hình khuyến nghị, cache |
 | [API](docs/api.md) | Request, response, trạng thái, lưu lựa chọn của người vận hành |
 | [Cách tra cứu và chấm điểm](docs/geocoding.md) | Phân tích địa chỉ, truy vấn, Confidence Score |

@@ -1,0 +1,6 @@
+# Nominatim with the entrypoint of this project inside, so that the server needs no bind mount.
+ARG NOMINATIM_BASE_IMAGE=mediagis/nominatim:5.3
+FROM ${NOMINATIM_BASE_IMAGE}
+COPY scripts/nominatim-start.sh /app/nominatim-start.sh
+ENTRYPOINT ["bash", "/app/nominatim-start.sh"]
+CMD ["serve"]

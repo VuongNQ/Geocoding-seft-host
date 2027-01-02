@@ -1,0 +1,96 @@
+# Nominatim alone, on its own server. Run it through deploy.sh. Guide: ../README.md
+name: drs-nominatim
+
+x-nominatim: &nominatim
+  image: "${NOMINATIM_SERVICE_IMAGE:-drs-nominatim:local}"
+  build:
+    context: ../..
+    dockerfile: Dockerfile.nominatim
+  init: true
+  environment: &environment
+    PGHOST: "${NOMINATIM_DB_HOST:?set it in .env}"
+    PGPORT: "${NOMINATIM_DB_PORT:-5432}"
+    PGUSER: "${NOMINATIM_DB_USER:?set it in .env}"
+    PGPASSWORD: "${NOMINATIM_DB_PASSWORD:?set it in .env}"
+    PGSSLMODE: "${NOMINATIM_DB_SSLMODE:-require}"
+    NOMINATIM_DATABASE_DSN: "pgsql:dbname=${NOMINATIM_DB_NAME:-nominatim}"
+    PBF_URL: "${PBF_URL:-https://download.geofabrik.de/asia/vietnam-latest.osm.pbf}"
+    # No updates: they would need the Internet after the import.
+    REPLICATION_URL: ""
+    UPDATE_MODE: none
+    IMPORT_STYLE: full
+    THREADS: "${IMPORT_THREADS:-4}"
+    GUNICORN_WORKERS: "${GUNICORN_WORKERS:-2}"
+  volumes:
+    - ./data:/app/data:ro
+  depends_on:
+    nominatim-db:
+      condition: service_healthy
+      required: false
+
+services:
+  check:
+    <<: *nominatim
+    profiles: [init]
+    command: [check]
+    environment:
+      <<: *environment
+      DB_WAIT_ATTEMPTS: "5"
+
+  import:
+    <<: *nominatim
+    profiles: [init]
+    command: [import]
+    restart: "no"
+
+  nominatim:
+    <<: *nominatim
+    command: [serve]
+    restart: unless-stopped
+    # Nominatim has no authentication: bind a private address, never 0.0.0.0 on a public server.
+    ports:
+      - "${NOMINATIM_BIND:?set it in .env}:${NOMINATIM_PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "--max-time", "3", "http://localhost:8080/status"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 2m
+
+  # Only with COMPOSE_PROFILES=local-db: for a provided database that cannot have PostGIS.
+  nominatim-db:
+    profiles: [local-db]
+    image: "${NOMINATIM_DB_IMAGE:-drs-nominatim-db:local}"
+    build:
+      context: ../..
+      dockerfile: Dockerfile.db
+    restart: unless-stopped
+    shm_size: 1g
+    stop_grace_period: 2m
+    environment:
+      POSTGRES_USER: "${NOMINATIM_DB_USER:-nominatim}"
+      POSTGRES_PASSWORD: "${NOMINATIM_DB_PASSWORD:-}"
+      POSTGRES_DB: postgres
+    command:
+      - postgres
+      - -c
+      - "shared_buffers=${POSTGRES_SHARED_BUFFERS:-2GB}"
+      - -c
+      - "maintenance_work_mem=${POSTGRES_MAINTENANCE_WORK_MEM:-1GB}"
+      - -c
+      - "effective_cache_size=${POSTGRES_EFFECTIVE_CACHE_SIZE:-8GB}"
+      - -c
+      - work_mem=50MB
+      - -c
+      - synchronous_commit=off
+    volumes:
+      - nominatim-db-19:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", 'pg_isready -q -h 127.0.0.1 -U "$$POSTGRES_USER" -d postgres']
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 1m
+
+volumes:
+  nominatim-db-19:

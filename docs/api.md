@@ -4,6 +4,7 @@
 
 | Endpoint | Dùng cho | Xác thực |
 |---|---|---|
+| `GET /api/live` | Chỉ cho biết API còn chạy, không kiểm tra Nominatim hay database | Không |
 | `GET /api/health` | Trạng thái geocoder, nguồn dữ liệu, cache, hàng đợi | Không |
 | [`POST /api/geocode`](#api-tra-một-địa-chỉ-cho-drs-map--post-apigeocode) | 101-hds-drs-map gọi, mỗi request một địa chỉ | `X-API-Key` |
 | [`POST /api/geocode/compact`](#api-rút-gọn-cho-drs-map--post-apigeocodecompact) | Kết quả rút gọn kèm địa chỉ đã cập nhật | `X-API-Key` |

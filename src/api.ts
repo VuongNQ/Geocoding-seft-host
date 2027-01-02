@@ -59,6 +59,9 @@ const jsonRoute = createJsonRoute({
 const routes = new Map<string, RouteHandler>([
   ...(await loadAssets()),
   ['GET /api/health', handlers.health],
+  // Only tells that the process answers: /api/health fails while Nominatim is down, which
+  // restarting this service would not fix.
+  ['GET /api/live', (_request, response) => send(response, 200, { live: true })],
   ['POST /api/geocode', jsonRoute(handlers.geocode, { errors: envelopeErrors })],
   ['POST /api/geocode/raw', jsonRoute(handlers.raw)],
   ['POST /api/geocode/compact', jsonRoute(handlers.compact)],

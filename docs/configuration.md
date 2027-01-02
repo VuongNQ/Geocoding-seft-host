@@ -45,7 +45,7 @@ Các biến dưới đây nằm trong `.env.example`. Tạo hoặc bổ sung và
 | `GEOCODE_SOURCE_VERSION` | vietnam-v1 | Nhãn **ban đầu** của dữ liệu OSM, một phần của khóa cache. Chỉ dùng khi database `geodata` chưa có nhãn; sau đó [đổi trong database](operations.md#đổi-nhãn-dữ-liệu-osm), sửa biến này không có tác dụng |
 | `NOMINATIM_DB_PASSWORD` | trống | mật khẩu của `NOMINATIM_DB_USER`; bắt buộc, trừ khi không chạy Nominatim và `geodata` nằm ở server riêng. `nominatim-db` chỉ đọc biến này lúc tạo volume, đổi sau đó phải `ALTER ROLE` trong database. Tên cũ `NOMINATIM_PASSWORD` vẫn được nhận khi biến này trống |
 | `NOMINATIM_DB_HOST`, `NOMINATIM_DB_PORT` | nominatim-db, 5432 | PostgreSQL chứa database `nominatim`; đổi khi dùng [server riêng](operations.md#dùng-server-postgresql-khác) |
-| `NOMINATIM_DB_USER` | nominatim | User của database; cần quyền tạo database, role và extension |
+| `NOMINATIM_DB_USER` | nominatim | User của database; cần [quyền tạo database và extension, hoặc database đã chuẩn bị sẵn](operations.md#dùng-server-postgresql-khác) |
 | `NOMINATIM_DB_SSLMODE` | prefer | `sslmode` của libpq; server ngoài nên dùng `require` trở lên. Với `prefer`, Nominatim thử TLS trước |
 | `GEODATA_DB_HOST`, `GEODATA_DB_PORT` | theo `NOMINATIM_DB_HOST`, `NOMINATIM_DB_PORT` | PostgreSQL chứa database của Geocoding API; đổi khi dùng [server riêng cho geodata](operations.md#dùng-server-riêng-cho-geodata) |
 | `GEODATA_DB_USER`, `GEODATA_DB_PASSWORD` | theo `NOMINATIM_DB_USER`, `NOMINATIM_DB_PASSWORD` | Chỉ cần quyền trên database `geodata`, không cần extension |

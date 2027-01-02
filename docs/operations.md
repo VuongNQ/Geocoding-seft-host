@@ -141,13 +141,13 @@ NOMINATIM_DB_SSLMODE=require
 NOMINATIM_DB_PASSWORD=
 ```
 
-- Server cần PostGIS (gồm `postgis_raster`) và `hstore`. User cần quyền tạo database, role và các extension này: import tự tạo database `nominatim` và role chỉ đọc `www-data`. Tên database cố định là `nominatim`; không tạo sẵn database rỗng cùng tên.
+- Server cần PostGIS và `hstore`. Import tự tạo database `nominatim` và các extension còn thiếu nếu user có quyền. User không có quyền thì cần database `nominatim` rỗng do user làm owner, đã bật sẵn `postgis`; `hstore` do owner tự tạo được, `postgis_raster` không bắt buộc. Không cần role `www-data`. Deploy trên database được cấp sẵn: [deploy/README.md](../deploy/README.md).
 - `geodata` mặc định dùng cùng server và user, không cần extension; muốn tách thì xem [phần dưới](#dùng-server-riêng-cho-geodata). User không có quyền tạo database thì tạo sẵn: `CREATE DATABASE geodata OWNER <user>`.
 - `demo` và job init không thử TLS khi sslmode là `prefer`, khác với libpq. Server ngoài nên đặt `require` trở lên.
 - Chạy bằng `bash scripts/start-stack.sh`: script không khởi động `nominatim-db`. Trên PowerShell chạy `docker compose up -d --no-deps nominatim` rồi `docker compose up -d --build demo`; `up nominatim` không có `--no-deps` sẽ khởi động thêm `nominatim-db` không dùng đến.
 - Đặt server gần container Nominatim: mỗi lượt tìm chạy nhiều truy vấn, nên độ trễ mạng cộng dồn.
 - `POSTGRES_*` chỉ áp dụng cho `nominatim-db`; server riêng tự cấu hình bộ nhớ.
-- Khi import bị ngắt, Nominatim dừng với thông báo thay vì tự xóa database. Kiểm tra rồi tự `DROP DATABASE nominatim` trước khi chạy lại.
+- Khi import bị ngắt, lần chạy sau xóa phần dở dang rồi import lại. Nếu database có dữ liệu không do script import, script dừng với thông báo và không xóa gì.
 
 ### Dùng server riêng cho geodata
 
